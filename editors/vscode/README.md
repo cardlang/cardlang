@@ -22,6 +22,9 @@ New to CardLang? [Chapter 1 of the CardLang Guide](https://cardlang.github.io/ca
 | **CardLang: Build Applet** | Checks and compiles the applet |
 | **CardLang: Run Scenario** | Runs the open scenario and shows each step and its result |
 | **CardLang: Debug Scenario** | Runs the open scenario in the debugger. F5 does the same |
+| **CardLang: Debug Card** | Puts the open card file's applets in a virtual smart card reader and attaches the debugger. F5 does the same |
+| **CardLang: Run Card** | Puts the card in the reader without the debugger, in a terminal |
+| **CardLang: Tap Card** | Takes the running card out of the reader and puts it back. **Remove Card** and **Insert Card** do it in two steps |
 | **CardLang: Set Up Toolchain** | Runs the setup again |
 
 If you debug the same scenario often, keep it in `.vscode/launch.json`: <!-- linkcheck: ignore -->
@@ -34,6 +37,12 @@ If you debug the same scenario often, keep it in `.vscode/launch.json`: <!-- lin
   "scenario": "${workspaceFolder}/pin.scenario"
 }
 ```
+
+## Debugging a card
+
+A card file lists applets and the AIDs a host selects them by. Open one and press F5, and its applets go into a virtual smart card reader with the debugger attached. Now use them from real software, a browser registering a passkey for instance, and a breakpoint in an applet stops the card in the middle of that software's command. The Debug Console shows each command and its answer.
+
+The reader is vsmartcard's vpcd, which you install once, as the [virtual card's README](https://github.com/cardlang/cardlang/blob/main/src/cardlang/card/README.md#setting-up-the-reader) explains. When a browser asks for your security key, click **Tap card** in the status bar. While the card is stopped, the software waits for its answer, and if you take too long it may give up.
 
 ## Settings
 

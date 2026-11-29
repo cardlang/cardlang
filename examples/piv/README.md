@@ -25,7 +25,7 @@ A PIV card application (NIST SP 800-73-5) for the contact interface, written in 
 
 A real issuer would personalise the card instead.
 
-**Not yet done:** testing against real host software, such as OpenSC and `pkcs11-tool`. That needs a bridge to a virtual reader, or the C VM on a device.
+**Against real host software.** Behind a virtual smart card reader, OpenSC recognises the applet as a PIV card. `piv-tool` loads a certificate using the administration key. `pkcs11-tool` then logs in with the PIN and signs with the P-256 key, and the signature checks out against the certificate. `tests/reader_check.py` does all of this in CI, through `clc card` and vsmartcard's reader, which `src/cardlang/card/README.md` describes.
 
 ## Files
 

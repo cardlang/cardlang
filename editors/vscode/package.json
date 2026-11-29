@@ -143,6 +143,33 @@
         "command": "cardlang.setUpToolchain",
         "title": "Set Up Toolchain",
         "category": "CardLang"
+      },
+      {
+        "command": "cardlang.debugCard",
+        "title": "Debug Card",
+        "category": "CardLang",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "cardlang.runCard",
+        "title": "Run Card",
+        "category": "CardLang",
+        "icon": "$(play)"
+      },
+      {
+        "command": "cardlang.tapCard",
+        "title": "Tap Card",
+        "category": "CardLang"
+      },
+      {
+        "command": "cardlang.removeCard",
+        "title": "Remove Card",
+        "category": "CardLang"
+      },
+      {
+        "command": "cardlang.insertCard",
+        "title": "Insert Card",
+        "category": "CardLang"
       }
     ],
     "menus": {
@@ -161,6 +188,16 @@
           "command": "cardlang.debugScenario",
           "when": "editorLangId == cardlang-scenario",
           "group": "navigation"
+        },
+        {
+          "command": "cardlang.runCard",
+          "when": "cardlang.isCardFile",
+          "group": "navigation"
+        },
+        {
+          "command": "cardlang.debugCard",
+          "when": "cardlang.isCardFile",
+          "group": "navigation"
         }
       ],
       "commandPalette": [
@@ -171,6 +208,26 @@
         {
           "command": "cardlang.debugScenario",
           "when": "editorLangId == cardlang-scenario"
+        },
+        {
+          "command": "cardlang.debugCard",
+          "when": "cardlang.isCardFile"
+        },
+        {
+          "command": "cardlang.runCard",
+          "when": "cardlang.isCardFile"
+        },
+        {
+          "command": "cardlang.tapCard",
+          "when": "cardlang.cardRunning"
+        },
+        {
+          "command": "cardlang.removeCard",
+          "when": "cardlang.cardRunning"
+        },
+        {
+          "command": "cardlang.insertCard",
+          "when": "cardlang.cardRunning"
         }
       ]
     },
@@ -266,13 +323,10 @@
         ],
         "configurationAttributes": {
           "launch": {
-            "required": [
-              "scenario"
-            ],
             "properties": {
               "scenario": {
                 "type": "string",
-                "description": "The scenario file that drives the applet.",
+                "description": "The scenario file that drives the applet. A launch names a scenario or a card.",
                 "default": "${file}"
               },
               "program": {
@@ -281,8 +335,32 @@
               },
               "stopOnEntry": {
                 "type": "boolean",
-                "description": "Stop before the scenario's first step.",
+                "description": "Stop before the scenario's first step, or a card's first command.",
                 "default": false
+              },
+              "card": {
+                "type": "string",
+                "default": "${file}",
+                "description": "A card file: debug its applets behind the virtual smart card reader, while host software talks to them. Instead of a scenario."
+              },
+              "state": {
+                "type": "string",
+                "description": "For a card: the state file, instead of the card file's."
+              },
+              "noState": {
+                "type": "boolean",
+                "default": false,
+                "description": "For a card: keep no state."
+              },
+              "port": {
+                "type": "number",
+                "default": 35963,
+                "description": "For a card: the virtual reader's port."
+              },
+              "host": {
+                "type": "string",
+                "default": "localhost",
+                "description": "For a card: the virtual reader's host."
               }
             }
           }
@@ -305,8 +383,25 @@
               "name": "Debug scenario",
               "scenario": "^\"\\${file}\""
             }
+          },
+          {
+            "label": "CardLang: Debug a card",
+            "description": "Debug a card file's applets behind the virtual smart card reader",
+            "body": {
+              "type": "cardlang",
+              "request": "launch",
+              "name": "Debug card",
+              "card": "^\"\\${workspaceFolder}/card.json\""
+            }
           }
         ]
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "cardlang.debugCard",
+        "key": "f5",
+        "when": "cardlang.isCardFile && !inDebugMode && editorTextFocus"
       }
     ]
   },

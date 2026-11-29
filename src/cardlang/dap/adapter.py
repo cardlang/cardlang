@@ -11,8 +11,18 @@ Stepping is by statement: step over, step in and step out compare frame pointers
 frames' saved return addresses and frame pointers (BC-22), with the scenario step as the bottom frame. Variables
 are the parameters and locals in scope, the globals, and the elements and fields of arrays, views and structs.
 
-Launch arguments: {"scenario": path, "program": project directory or .card file (default: the scenario's
-directory), "stopOnEntry": bool}. Run with: uv run cardlang-dap
+The adapter itself knows the protocol and the VM: breakpoints in `.card` files, stepping, frames and values. What a
+session runs is its driver's business:
+- the scenario driver runs a scenario file;
+- the card driver serves a card file's card to the virtual smart card reader vpcd (src/cardlang/card/README.md), so
+  real host software sends the commands, and a breakpoint stops the card in the middle of one. Its bottom frame is
+  the command in progress; the exception filter "Each command" stops before an applet sees a command; the custom
+  requests tap, remove and insert take the card out of the reader and put it back.
+
+Launch arguments, for a scenario: {"scenario": path, "program": project directory or .card file (default: the
+scenario's directory), "stopOnEntry": bool}. For a card: {"card": card file, "state": state file (default: the card
+file's), "noState": bool, "host": vpcd's host, "port": vpcd's port, "stopOnEntry": bool}.
+Run with: uv run cardlang-dap
 """
 import sys, os, struct, pathlib, threading, traceback
 from cardlang import jsonrpc
@@ -25,19 +35,172 @@ REGION = {"STACK": vm.STACK, "PERSISTENT": vm.PERSISTENT, "SESSION": vm.SESSION,
 class Abort(Exception):
     """Raised in the runner thread to end the session."""
 
+class LaunchError(Exception):
+    """A session that can't start: the message for VS Code, and diagnostics for the Debug Console."""
+    def __init__(self, message, details=()):
+        super().__init__(message); self.details = list(details)
+
+class ScenarioDriver:
+    """A session that runs a scenario file against one applet. Its scenario lines take breakpoints too, which stop
+    before that step, and its bottom frame is the scenario step that is running."""
+
+    def __init__(self, adapter, a):
+        from cardlang import cli as clc
+        from cardlang.harness import backends
+        from cardlang.front import diagnose
+        self.adapter = adapter
+        self.scenario = pathlib.Path(a["scenario"]).resolve()
+        given = a.get("program") or str(self.scenario.parent)
+        paths = given if isinstance(given, list) else [given]
+        prog = clc.Program([str(pathlib.Path(p).resolve()) for p in paths])
+        prog.files = [f.resolve() for f in prog.files]
+        ds = diagnose.check(prog.files, prog.binding, prog.kind)
+        if ds:
+            raise LaunchError("the program does not compile: " + diagnose.format_diagnostic(ds[0]),
+                              [diagnose.format_diagnostic(d) for d in ds])
+        self.program = prog
+        self.card = backends.build("pyvm", prog.files, prog.binding)
+        self.line = 0                   # the scenario line that is running
+
+    @staticmethod
+    def owns(path):
+        """Whether breakpoints in this file are the driver's, not code breakpoints."""
+        return path.endswith((".scenario", "scenario.txt")) or path.endswith(".txt")
+
+    def run(self):
+        """Run the scenario; return the exit status."""
+        from cardlang.harness import scenario
+        from cardlang import cli as clc
+        ad = self.adapter
+        def before(lineno, step_name, words):
+            self.line = lineno; ad.where = None
+            if lineno in ad.scenario_breaks or ad.mode == "entry": ad.stop("breakpoint" if ad.mode != "entry" else "entry")
+        def trace(lineno, step_name, words, outcome):
+            if step_name == "expect":
+                _, want, got = outcome
+                ad.out(f"{self.scenario.name}:{lineno}: {'ok  ' if want == got else 'FAIL'} expect {' '.join(words)}"
+                       + ("" if want == got else f"  (got {got})"))
+                if want != got and "expect" in ad.filters: ad.stop("exception", None, f"expect failed: got {got}")
+            else:
+                res = clc.describe(outcome)
+                if outcome and outcome[0] == "trap" and self.card.trap_position():
+                    f, l = self.card.trap_position(); res += f" at {pathlib.Path(f).name}:{l}"
+                ad.out(f"{self.scenario.name}:{lineno}: {step_name} {' '.join(words)[:60]}" + (f"  -> {res}" if res else ""))
+        failed = scenario.run_scenario(self.card, self.scenario.read_text(encoding="utf-8"), trace, before)
+        ad.out(f"{self.scenario.name}: " + ("passed" if failed is None else "FAILED, " + failed) + " (pyvm)")
+        return 0 if failed is None else 1
+
+    def applets(self):
+        """The applets the session runs: (name, VM card)."""
+        return [(self.program.name or "applet", self.card)]
+
+    def bottom_frame(self):
+        return {"id": 1000, "name": "scenario step", "line": self.line, "column": 1,
+                "source": {"name": self.scenario.name, "path": str(self.scenario)}}
+
+class CardDriver:
+    """A session that serves a card file's card to vpcd. Each applet runs on the Python VM. The commands come from
+    whatever host software talks to the reader; the session ends when VS Code stops it."""
+
+    def __init__(self, adapter, a):
+        from cardlang.card import card as cards, state
+        from cardlang.harness import backends
+        self.adapter = adapter
+        self.file = pathlib.Path(a["card"]).resolve()
+        try:
+            self.vc = cards.load(self.file, "pyvm")
+        except (cards.CardFileError, backends.BuildError) as e:
+            raise LaunchError(f"the card can't be built: {e}") from None
+        self.vc.seed(os.urandom(32))
+        path = None if a.get("noState") else (pathlib.Path(a["state"]).resolve() if a.get("state") else self.vc.state_file)
+        try:
+            results = self.vc.open(path)
+        except state.StateError as e:
+            raise LaunchError(str(e)) from None
+        self.state, self.installs = path, results
+        self.host, self.port = a.get("host", "localhost"), int(a.get("port", 35963))
+        self.link = None
+        self.command = None             # the APDU being handled, or None between commands
+
+    owns = staticmethod(lambda path: False)
+
+    def applets(self):
+        names = [a.name for a in self.vc.applets]
+        return [(a.name if names.count(a.name) == 1 else f"{a.name} {a.aid.hex().upper()}", a.backend)
+                for a in self.vc.applets]
+
+    def run(self):
+        from cardlang.card import vpcd
+        ad = self.adapter
+        for name, outcome in self.installs:
+            if outcome[0] != "ok": ad.out(f"{name} did not install: {outcome}", "stderr")
+        for a in self.vc.applets:
+            ad.out(f"{a.name:12} AID {a.aid.hex(' ').upper()}" + ("" if a.installed else "  (not installed)"))
+        ad.out(f"state: {self.state} (it holds private keys in the clear: test keys only)" if self.state else
+               "state: none, nothing is kept")
+        names = {vpcd.POWER_OFF: "power off", vpcd.POWER_ON: "power on", vpcd.RESET: "reset", vpcd.GET_ATR: "ATR"}
+        def trace(direction, data):
+            if direction == "*": ad.out(names.get(data[0], f"control {data[0]:02X}")); return
+            ad.out(f"{direction} {data.hex(' ').upper()}")
+            if direction == ">":
+                self.command = bytes(data)
+                if "commands" in ad.filters or ad.mode == "entry":
+                    selected = self.vc.selected
+                    target = next((t for t in ad.targets if selected and t.card is selected.backend), None)
+                    ad.stop("exception" if ad.mode != "entry" else "entry", None,
+                            f"command {data[:4].hex(' ').upper()}", target)
+            else:
+                self.command = None
+        self.vc.log = lambda text: ad.out(f"  {text}")
+        self.link = vpcd.Link(self.vc, self.host, self.port, log=ad.out, trace=trace)
+        self.link.serve()
+        return 0
+
+    def stop(self):
+        if self.link: self.link.stop()
+
+    def tap(self, what):
+        """tap, remove or insert, on the link: tap takes a second, so it runs on a thread of its own."""
+        if self.link is None: return False
+        if what == "tap": threading.Thread(target=self.link.tap, daemon=True).start()
+        elif what == "remove": self.link.remove()
+        elif what == "insert": self.link.insert()
+        else: return False
+        return True
+
+    def bottom_frame(self):
+        name = f"command {self.command.hex(' ').upper()}" if self.command else "waiting for a command"
+        return {"id": 1000, "name": name[:80], "line": 0, "column": 0, "presentationHint": "label"}
+
 def addr(region, off): return (region << 29) | off
+
+class Target:
+    """One applet being debugged: its VM card, its debug information, the code offsets where statements start, and
+    the code breakpoints set in it."""
+    def __init__(self, name, card):
+        self.name, self.card = name, card
+        self.info = debuginfo.DebugInfo.of(card.image)
+        self.row_offsets = {off for off, _, _ in self.info.lines}
+        self.code_breaks = set()
 
 class Adapter:
     def __init__(self, channel):
         self.ch = channel; self.seq = 1
-        self.breakpoints = {}          # normalised .card path -> {line: [code offsets]}
-        self.code_breaks = set()       # code offsets
+        self.breakpoints = {}          # normalised .card path -> {line: [(Target, code offset)]}
         self.scenario_breaks = set()   # scenario line numbers
+        self.targets = []              # the applets, one Target each
+        self.by_ctx = {}               # id of an applet's VM context -> its Target
+        self.target = None             # the applet that stopped, or the first one
         self.filters = {"traps", "expect"}
         self.resume = threading.Event(); self.mode = "run"; self.start_fp = 0; self.skip_pc = None
-        self.paused = False; self.aborted = False; self.scenario_line = 0; self.where = None
-        self.refs = {}; self.card = None; self.info = None; self.args = {}
+        self.paused = False; self.aborted = False; self.where = None; self.driver = None
+        self.refs = {}; self.args = {}; self.step_target = None
         self.bp_ids = {}               # (path, requested line) -> breakpoint id, so later resolution can update it
+
+    @property
+    def info(self):
+        """The debug information of the applet that stopped."""
+        return self.target.info if self.target else None
 
     # ---------------------------------------------------------------- protocol
     def send(self, m):
@@ -65,14 +228,17 @@ class Adapter:
                                "supportsTerminateRequest": True,
                                "exceptionBreakpointFilters": [
                                    {"filter": "traps", "label": "Traps", "default": True},
-                                   {"filter": "expect", "label": "Failed expectations", "default": True}]})
+                                   {"filter": "expect", "label": "Failed expectations", "default": True},
+                                   {"filter": "commands", "label": "Each command", "default": False,
+                                    "description": "On a card: stop when a command arrives, before an applet sees it"}]})
             self.event("initialized")
         elif cmd == "launch": self.launch(req, a)
         elif cmd == "setBreakpoints": self.respond(req, {"breakpoints": self.set_breakpoints(a)})
         elif cmd == "setExceptionBreakpoints": self.filters = set(a.get("filters", [])); self.respond(req, {})
         elif cmd == "configurationDone":
             self.respond(req); threading.Thread(target=self.run, daemon=True).start()
-        elif cmd == "threads": self.respond(req, {"threads": [{"id": THREAD, "name": "applet"}]})
+        elif cmd == "threads":
+            self.respond(req, {"threads": [{"id": THREAD, "name": "card" if isinstance(self.driver, CardDriver) else "applet"}]})
         elif cmd == "stackTrace":
             frames = self.frames(); self.respond(req, {"stackFrames": frames, "totalFrames": len(frames)})
         elif cmd == "scopes": self.respond(req, {"scopes": self.scopes(a["frameId"])})
@@ -82,8 +248,13 @@ class Adapter:
             self.go({"continue": "run", "next": "over", "stepIn": "in", "stepOut": "out"}[cmd])
             self.respond(req, {"allThreadsContinued": True} if cmd == "continue" else None)
         elif cmd == "pause": self.mode = "pause"; self.respond(req)
+        elif cmd in ("tap", "remove", "insert"):
+            ok = hasattr(self.driver, "tap") and self.driver.tap(cmd)
+            self.respond(req, ok=ok, message=None if ok else "only a card session has a card to tap")
         elif cmd in ("disconnect", "terminate"):
-            self.aborted = True; self.resume.set(); self.respond(req)
+            self.aborted = True; self.resume.set()
+            if hasattr(self.driver, "stop"): self.driver.stop()
+            self.respond(req)
             if cmd == "disconnect": self.finish(0)
             else: self.event("terminated")
         else: self.respond(req, ok=False, message=f"not supported: {cmd}")
@@ -93,24 +264,15 @@ class Adapter:
 
     # ---------------------------------------------------------------- launching
     def launch(self, req, a):
-        from cardlang import cli as clc
-        from cardlang.harness import backends
-        from cardlang.front import diagnose
         self.args = a
         try:
-            self.scenario = pathlib.Path(a["scenario"]).resolve()
-            given = a.get("program") or str(self.scenario.parent)
-            paths = given if isinstance(given, list) else [given]
-            prog = clc.Program([str(pathlib.Path(p).resolve()) for p in paths])
-            prog.files = [f.resolve() for f in prog.files]
-            ds = diagnose.check(prog.files, prog.binding, prog.kind)
-            if ds:
-                for d in ds: self.out(diagnose.format_diagnostic(d), "stderr")
-                self.respond(req, ok=False, message="the program does not compile: " + diagnose.format_diagnostic(ds[0])); return
-            self.card = backends.build("pyvm", prog.files, prog.binding)
-            self.info = debuginfo.DebugInfo.of(self.card.image)
-            self.row_offsets = {off for off, _, _ in self.info.lines}
-            self.program = prog
+            self.driver = self.make_driver(a)
+            self.targets = [Target(name, card) for name, card in self.driver.applets()]
+            self.by_ctx = {id(tg.card.ctx): tg for tg in self.targets}
+            self.target = self.targets[0]
+        except LaunchError as e:
+            for d in e.details: self.out(d, "stderr")
+            self.respond(req, ok=False, message=str(e)); return
         except Exception as e:
             self.respond(req, ok=False, message=f"launch failed: {e}"); self.out(traceback.format_exc(), "stderr"); return
         self.mode = "entry" if a.get("stopOnEntry") else "run"
@@ -118,40 +280,47 @@ class Adapter:
         for path in list(self.breakpoints):                     # set before the program was built: verify them now
             for bp in self.resolve(path): self.event("breakpoint", {"reason": "changed", "breakpoint": bp})
 
+    def make_driver(self, a):
+        """The driver for a launch request's arguments: a card file's card, or a scenario."""
+        return CardDriver(self, a) if a.get("card") else ScenarioDriver(self, a)
+
     def set_breakpoints(self, a):
         path = a["source"].get("path", ""); lines = [b["line"] for b in a.get("breakpoints", [])]
         key = os.path.normcase(os.path.abspath(path))
-        if key.endswith((".scenario", "scenario.txt")) or key.endswith(".txt"):
+        if ScenarioDriver.owns(key):
             self.scenario_breaks = set(lines)
             return [{"verified": True, "line": l} for l in lines]
-        for offs in self.breakpoints.get(key, {}).values(): self.code_breaks -= set(offs)   # the file's old ones
+        for hits in self.breakpoints.get(key, {}).values():                      # the file's old ones
+            for tg, off in hits: tg.code_breaks.discard(off)
         self.breakpoints[key] = {l: [] for l in lines}
         return self.resolve(key)
 
     def resolve(self, key):
-        """Map a file's breakpoint lines to code offsets: a line with no statement moves to the next one that has."""
+        """Map a file's breakpoint lines to code offsets, in every applet built from that file. A line with no
+        statement moves to the next one that has."""
         result = []
-        self.code_breaks -= {o for offs in self.breakpoints[key].values() for o in offs}
+        for hits in self.breakpoints[key].values():
+            for tg, off in hits: tg.code_breaks.discard(off)
         new = {}
         for line in list(self.breakpoints[key]):
-            if self.info is None:
+            if not self.targets:
                 bid = self.bp_ids.setdefault((key, line), len(self.bp_ids) + 1)
                 result.append({"id": bid, "verified": False, "line": line, "message": "the program is not built yet"})
                 new[line] = []; continue
-            actual, offs = line, []
+            actual, hits = line, []
             for l in range(line, line + 20):
-                offs = self.info.offsets(key, l)
-                if offs: actual = l; break
-            new[line] = offs; self.code_breaks |= set(offs)
+                hits = [(tg, off) for tg in self.targets for off in tg.info.offsets(key, l)]
+                if hits: actual = l; break
+            new[line] = hits
+            for tg, off in hits: tg.code_breaks.add(off)
             bid = self.bp_ids.setdefault((key, line), len(self.bp_ids) + 1)
-            result.append({"id": bid, "verified": True, "line": actual} if offs else
+            result.append({"id": bid, "verified": True, "line": actual} if hits else
                           {"id": bid, "verified": False, "line": line, "message": "no statement here"})
         self.breakpoints[key] = new
         return result
 
     # ---------------------------------------------------------------- running
     def run(self):
-        from cardlang.harness import scenario
         orig_step, orig_cleanup = vm.step, vm.cleanup_after_trap
         def step(ctx, name, ops, next_pc, natives):
             self.check(ctx); return orig_step(ctx, name, ops, next_pc, natives)
@@ -162,26 +331,8 @@ class Adapter:
                 self.stop("exception", ctx, f"trap {kind}")
             return orig_cleanup(ctx, natives)
         vm.step, vm.cleanup_after_trap = step, cleanup
-        failed = None
-        def before(lineno, step_name, words):
-            self.scenario_line = lineno; self.where = None
-            if lineno in self.scenario_breaks or self.mode == "entry": self.stop("breakpoint" if self.mode != "entry" else "entry")
-        def trace(lineno, step_name, words, outcome):
-            from cardlang import cli as clc
-            if step_name == "expect":
-                _, want, got = outcome
-                self.out(f"{self.scenario.name}:{lineno}: {'ok  ' if want == got else 'FAIL'} expect {' '.join(words)}"
-                         + ("" if want == got else f"  (got {got})"))
-                if want != got and "expect" in self.filters: self.stop("exception", None, f"expect failed: got {got}")
-            else:
-                res = clc.describe(outcome)
-                if outcome and outcome[0] == "trap" and self.card.trap_position():
-                    f, l = self.card.trap_position(); res += f" at {pathlib.Path(f).name}:{l}"
-                self.out(f"{self.scenario.name}:{lineno}: {step_name} {' '.join(words)[:60]}" + (f"  -> {res}" if res else ""))
         try:
-            failed = scenario.run_scenario(self.card, self.scenario.read_text(encoding="utf-8"), trace, before)
-            self.out(f"{self.scenario.name}: " + ("passed" if failed is None else "FAILED, " + failed) + " (pyvm)")
-            status = 0 if failed is None else 1
+            status = self.driver.run()
         except Abort:
             status = 1
         except Exception:
@@ -192,21 +343,27 @@ class Adapter:
 
     def check(self, ctx):
         """Before each instruction: stop if a breakpoint, a step or a pause asks for it."""
+        tg = self.by_ctx.get(id(ctx))
+        if tg is None: return                                              # not an applet of this session
         pc = ctx.pc
         if self.skip_pc is not None:
-            if pc == self.skip_pc and ctx.fp == self.start_fp: return          # the instruction we stopped at
+            if pc == self.skip_pc and ctx.fp == self.start_fp and tg is self.step_target: return   # where we stopped
             self.skip_pc = None
-        at_row = pc in self.row_offsets
-        if pc in self.code_breaks: self.stop("breakpoint", ctx); return
+        if pc in tg.code_breaks: self.stop("breakpoint", ctx); return
         m = self.mode
         if m == "pause" or m == "entry": self.stop("pause" if m == "pause" else "entry", ctx); return
-        if not at_row: return
+        if pc not in tg.row_offsets: return
+        if self.step_target is not None and tg is not self.step_target: return   # a step stays in its applet
         if m == "in" or (m == "over" and ctx.fp <= self.start_fp) or (m == "out" and ctx.fp < self.start_fp):
             self.stop("step", ctx)
 
-    def stop(self, reason, ctx=None, text=None):
+    def stop(self, reason, ctx=None, text=None, target=None):
+        """Stop and wait for VS Code. ctx is the VM that stopped, or None for a stop between commands or steps,
+        which then shows target's globals (by default, the applet that stopped last)."""
         self.where = (ctx.pc, ctx.fp) if ctx is not None else None
-        self.ctx = ctx if ctx is not None else self.card.ctx
+        if ctx is not None: self.target = self.by_ctx.get(id(ctx), self.target)
+        elif target is not None: self.target = target
+        self.ctx = ctx if ctx is not None else self.target.card.ctx
         self.refs = {}; self.paused = True; self.resume.clear()
         body = {"reason": reason, "threadId": THREAD, "allThreadsStopped": True}
         if text: body["text"] = text; body["description"] = text
@@ -217,8 +374,10 @@ class Adapter:
 
     def go(self, mode):
         self.mode = mode
-        if self.where is not None: self.start_fp = self.where[1]; self.skip_pc = self.where[0]
-        else: self.start_fp = 1 << 30; self.skip_pc = None                    # from a scenario step: any frame
+        if self.where is not None:
+            self.start_fp = self.where[1]; self.skip_pc = self.where[0]; self.step_target = self.target
+        else:                                                                  # from a scenario step: any frame
+            self.start_fp = 1 << 30; self.skip_pc = None; self.step_target = None
         self.resume.set()
 
     # ---------------------------------------------------------------- the stack
@@ -229,15 +388,15 @@ class Adapter:
             while True:
                 fn = self.info.function_at(pc)
                 pos = self.info.position(pc if k == 0 else max(pc - 1, 0))
-                frame = {"id": k, "name": self.info.functions[fn] if fn < len(self.info.functions) else f"f{fn}",
-                         "line": pos[1] if pos else 0, "column": 1}
+                name = self.info.functions[fn] if fn < len(self.info.functions) else f"f{fn}"
+                if len(self.targets) > 1: name = f"{self.target.name}: {name}"
+                frame = {"id": k, "name": name, "line": pos[1] if pos else 0, "column": 1}
                 if pos: frame["source"] = {"name": pathlib.Path(pos[0]).name, "path": str(pathlib.Path(pos[0]).resolve())}
                 out.append(frame); self.frame_state = getattr(self, "frame_state", {}); self.frame_state[k] = (fn, pc, fp)
                 ret_pc, caller_fp = struct.unpack_from("<II", ctx.stack, fp)
                 if ret_pc == vm.RET_NONE or k > 64: break
                 pc, fp = ret_pc, caller_fp; k += 1
-        out.append({"id": 1000, "name": f"scenario step", "line": self.scenario_line, "column": 1,
-                    "source": {"name": self.scenario.name, "path": str(self.scenario)}})
+        out.append(self.driver.bottom_frame())
         return out
 
     def scopes(self, frame_id):

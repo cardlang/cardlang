@@ -212,3 +212,25 @@ expect sw 6E00                      # a class it does not know
 ```
 
 `expect ok …` checks the data of a successful answer, while `expect sw …` checks the status word the host receives, whatever the outcome.
+
+## Talking to real software
+
+Scenarios drive an applet from the inside. To meet it the way host software does, put it in a *virtual smart card reader*. The operating system sees an ordinary reader with a card in it, so any program that works with smart cards can talk to your applet. The reader is *vpcd*, from the vsmartcard project. The [virtual card's README](https://github.com/cardlang/cardlang/blob/main/src/cardlang/card/README.md#setting-up-the-reader) explains how to install it.
+
+A small JSON file describes the card. Hosts find an applet by its AID, so the PIN applet needs one, and AIDs that start with `F` are free for anyone to use:
+
+```json
+{ "state": "build/pincheck.state", "applets": [ { "program": ".", "aid": "F0 43 4C 50 49 4E" } ] }
+```
+
+Save it as `pincheck-card.json` in the applet's folder, and serve the card from there:
+
+```bash
+uv run --project path/to/cardlang clc card pincheck-card.json --trace
+```
+
+The card is now in the reader. A host that selects `F0 43 4C 50 49 4E` gets the version from `on_select`, and what it sends after that goes to `process`, as in the scenarios. With `--trace`, each command and its answer are printed as they pass. The card keeps its persistent state in the file the card file names, so the count of tries survives a restart. Pressing Enter *taps* the card. It leaves the reader and comes back a second later, which some hosts ask for, as they would with a contactless card. Ctrl+C stops it.
+
+In VS Code, the card file gets buttons of its own. *Run Card* serves the card as above, and *Debug Card* does it with the debugger attached, so a breakpoint in `process` stops the card while the host waits for its answer. [Chapter 9](09-testing-and-debugging.md#the-debugger-in-full) says more about that.
+
+Only applets built for the ISO 7816 binding can go on a card like this, since the raw binding has no readers. The example applets work with real software the same way. [`examples/security-key.json`](https://github.com/cardlang/cardlang/blob/main/examples/security-key.json) puts the FIDO2 and PIV applets on one card, like a real security key. A browser can register a passkey with it and sign in, and OpenSC can sign with its PIV keys.

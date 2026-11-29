@@ -82,7 +82,7 @@ Download `cardlang-<version>.vsix` from the [latest release of the extension](ht
 | [`examples/`](examples/README.md) | The example applets, each self-contained, with its sources, scenarios, its own checker and a README |
 | [`examples/fido2/`](examples/fido2/README.md) | a FIDO2 (CTAP 2.0) authenticator, with PIN protocols two and one |
 | [`examples/piv/`](examples/piv/README.md) | a PIV card application (NIST SP 800-73-5, contact-interface subset) |
-| [`src/cardlang/`](src/cardlang/README.md) | The Python toolchain, one package installed by `uv sync`: the reference checkers (the front end), the compiler, the reference interpreter, the Python VM, the harness, the command line `clc`, the language server and the debug adapter |
+| [`src/cardlang/`](src/cardlang/README.md) | The Python toolchain, one package installed by `uv sync`: the reference checkers (the front end), the compiler, the reference interpreter, the Python VM, the harness, the virtual card that puts applets behind a smart card reader, the command line `clc`, the language server and the debug adapter |
 | [`tests/`](tests/README.md) | `run_checks.py`, and the checks of the tools and of the definition |
 | [`editors/`](editors/README.md) | The VS Code extension, in `editors/vscode/` |
 | [`vm/`](vm/README.md) | The VM's design (execution model, HAL, bytecode, image format) and the C VM (`vm/c/`) |
@@ -100,3 +100,6 @@ The repository contains no third-party code. The tools fetch these components, e
 | [cffi](https://cffi.readthedocs.io/) | the harness, to drive the C VM from Python | MIT-0 |
 | [vscode-languageclient](https://github.com/microsoft/vscode-languageserver-node) | the VS Code extension, bundled into its package | MIT |
 | [@vscode/vsce](https://github.com/microsoft/vscode-vsce) | packaging the extension | MIT |
+| [uv](https://github.com/astral-sh/uv) | the VS Code extension's own setup, downloaded and checked against its SHA-256 | MIT or Apache-2.0 |
+| [python-fido2](https://github.com/Yubico/python-fido2), with [cryptography](https://github.com/pyca/cryptography) | the checks: an independent FIDO2 client and server for the FIDO2 example | BSD-2-Clause; Apache-2.0 or BSD-3-Clause |
+| [pyscard](https://github.com/LudovicRousseau/pyscard) | talking to a smart card reader, in the `reader` dependency group | LGPL-2.1-or-later |

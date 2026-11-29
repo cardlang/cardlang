@@ -14,6 +14,7 @@ It is installed, editable, into the repository's uv environment by `uv sync`, an
 | `interp/` | The reference interpreter |
 | `pyvm/` | The Python VM, its test HAL and natives, and the card that the harness drives |
 | `harness/` | The scenario runner and the backends: `interp`, `pyvm` and `cvm` (see its [README](harness/README.md)) |
+| `card/` | The virtual card: applets behind the ISO 7816 binding, driven by APDUs (see its [README](card/README.md)) |
 | `cli` | `clc`: check, build, disassemble, and run a scenario |
 | `lsp/`, `dap/`, `jsonrpc` | The language server and the debug adapter, and the protocol framing they share |
 
@@ -27,7 +28,7 @@ uv run clc build examples/fido2
 uv run clc run examples/fido2/getinfo.scenario --backend pyvm
 ```
 
-`cardlang-lsp` and `cardlang-dap` are the language server and the debug adapter, which the editor starts. Any module with its own entry runs as `uv run python -I -m cardlang.<module>`.
+`uv run clc card examples/security-key.json` serves a virtual card to a virtual smart card reader, so other software can talk to the applets (see [`card/README.md`](card/README.md)). `cardlang-lsp` and `cardlang-dap` are the language server and the debug adapter, which the editor starts. Any module with its own entry runs as `uv run python -I -m cardlang.<module>`.
 
 ## Run everything
 
