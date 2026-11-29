@@ -83,8 +83,8 @@ GitHub builds and checks the extension on every push or pull request that touche
 2. Tag that commit `vscode-v<version>` and push the tag:
 
    ```bash
-   git tag vscode-v0.2.0
-   git push origin vscode-v0.2.0
+   git tag vscode-v0.3.0
+   git push origin vscode-v0.3.0
    ```
 
 The workflow builds `cardlang-<version>.vsix`, runs the self-test, checks that the tag matches `package.json`'s version, and creates the GitHub Release with the `.vsix` attached.
