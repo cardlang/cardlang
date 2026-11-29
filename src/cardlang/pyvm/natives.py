@@ -164,6 +164,17 @@ class Natives:
     def n_crypto_encrypt(self, key, alg, iv, data, output): return self.cipher(key, iv, data, output, False)
     def n_crypto_decrypt(self, key, alg, iv, data, output): return self.cipher(key, iv, data, output, True)
 
+    def n_crypto_encrypt_aead(self, key, alg, nonce, aad, plaintext, output):
+        self.key(key, self.AES); nonce = self.data(nonce)
+        if len(nonce) != 12: raise NativeError("Malformed")
+        return self.out(output, self.hal.aead(key, nonce, self.data(aad), self.data(plaintext), False))
+
+    def n_crypto_decrypt_aead(self, key, alg, nonce, aad, data, output):
+        self.key(key, self.AES); nonce, text = self.data(nonce), self.data(data)
+        if len(nonce) != 12 or len(text) < 16: raise NativeError("Malformed")
+        if output[1] < len(text) - 16: raise NativeError("Capacity")            # before the tag (BP-8)
+        return self.out(output, self.hal.aead(key, nonce, self.data(aad), text, True))
+
     def begin(self, op, purpose, key, lifetime):
         e = None
         if purpose != "digest":

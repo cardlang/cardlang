@@ -85,6 +85,48 @@ def aes_cbc(key, iv, data, decrypt=False):
             prev = aes_block(key, [a ^ b for a, b in zip(block, prev)]); out += prev
     return out
 
+def _gf_mult(x, y):
+    """Multiplication in GF(2^128) with GCM's bit order (SP 800-38D, algorithm 1)."""
+    z, v = 0, y
+    for i in range(127, -1, -1):
+        if (x >> i) & 1: z ^= v
+        v = (v >> 1) ^ (0xE1 << 120) if v & 1 else v >> 1
+    return z
+
+def _ghash(h, aad, ciphertext):
+    def blocks(data):
+        data = bytes(data)
+        return [int.from_bytes(data[i:i + 16].ljust(16, b"\0"), "big") for i in range(0, len(data), 16)]
+    y = 0
+    for b in blocks(aad) + blocks(ciphertext): y = _gf_mult(y ^ b, h)
+    lengths = (len(aad) * 8).to_bytes(8, "big") + (len(ciphertext) * 8).to_bytes(8, "big")
+    return _gf_mult(y ^ int.from_bytes(lengths, "big"), h)
+
+def aes_gcm(key, nonce, aad, data, decrypt=False):
+    """AES-GCM with a 12-byte nonce and a 16-byte tag (SP 800-38D). Encrypting returns the ciphertext followed by the
+    tag; decrypting takes them that way and returns the plaintext, or None if the tag does not verify."""
+    nonce, aad, data = bytes(nonce), bytes(aad), bytes(data)
+    assert len(nonce) == 12, "a 12-byte nonce"
+    h = int.from_bytes(bytes(aes_block(key, [0] * 16)), "big")
+    j0 = nonce + b"\0\0\0\1"
+    def ctr(text):
+        out, counter = b"", int.from_bytes(j0[12:], "big")
+        for i in range(0, len(text), 16):
+            counter = (counter + 1) & 0xFFFFFFFF
+            stream = bytes(aes_block(key, list(j0[:12] + counter.to_bytes(4, "big"))))
+            out += bytes(a ^ b for a, b in zip(text[i:i + 16], stream))
+        return out
+    def tag(ciphertext):
+        s = _ghash(h, aad, ciphertext) ^ int.from_bytes(bytes(aes_block(key, list(j0))), "big")
+        return s.to_bytes(16, "big")
+    if not decrypt:
+        c = ctr(data)
+        return list(c + tag(c))
+    if len(data) < 16: return None
+    c, t = data[:-16], data[-16:]
+    if not hmac.compare_digest(tag(c), t): return None
+    return list(ctr(c))
+
 # ------------------------------------------------------------------ HMAC, HKDF
 def hmac_sha256(key, data): return list(hmac.new(bytes(key), bytes(data), hashlib.sha256).digest())
 

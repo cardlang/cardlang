@@ -427,11 +427,20 @@ class Card:
             length = num(4)
             if not 1 <= length <= 8160: return err("Malformed")
             return write(5, testcrypto.hkdf_sha256(data(1), data(2), data(3), length))
-        if name in ("mac", "sign", "verify", "agree", "encrypt", "decrypt", "sign_digest", "verify_digest"):
+        if name in ("mac", "sign", "verify", "agree", "encrypt", "decrypt", "sign_digest", "verify_digest",
+                    "encrypt_aead", "decrypt_aead"):
             types = {"mac": ("Hmac256",), "sign": ("EcP256Private",), "verify": EC, "agree": ("EcP256Private",),
-                     "encrypt": AES, "decrypt": AES, "sign_digest": ("EcP256Private",), "verify_digest": EC}[name]
+                     "encrypt": AES, "decrypt": AES, "sign_digest": ("EcP256Private",), "verify_digest": EC,
+                     "encrypt_aead": AES, "decrypt_aead": AES}[name]
             key, e = get_key(num(0), types)
             if e: return e
+            if name in ("encrypt_aead", "decrypt_aead"):                       # BP-29: AES-GCM
+                nonce, aad, text = data(2), data(3), data(4)
+                if len(nonce) != 12 or (name == "decrypt_aead" and len(text) < 16): return err("Malformed")
+                if name == "encrypt_aead": return write(5, testcrypto.aes_gcm(key[1], nonce, aad, text))
+                if view(5).length < len(text) - 16: return err("Capacity")       # before the tag (BP-8)
+                plain = testcrypto.aes_gcm(key[1], nonce, aad, text, decrypt=True)
+                return err("AuthenticationFailed") if plain is None else write(5, plain)
             if name in ("sign_digest", "verify_digest"):                       # BP-29: the digest as is
                 digest = data(2)
                 if len(digest) != 32: return err("Malformed")

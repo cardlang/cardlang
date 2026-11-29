@@ -390,6 +390,27 @@ cl_status cl_hal_cipher(cl_hal *hal, uint32_t key, cl_cipher_alg alg, cl_directi
     return put_out(out, hal->out, input->len, written);
 }
 
+cl_status cl_hal_aead(cl_hal *hal, uint32_t key, cl_aead_alg alg, cl_direction direction, const cl_in *nonce,
+                      const cl_in *aad, const cl_in *input, const cl_out *out, uint32_t *written) {
+    (void)alg;
+    const cl_host_key *k = find(hal, key);
+    if (k == NULL) return CL_ERR_NOT_FOUND;
+    if (nonce->len != 12 || (direction == CL_DECRYPT && input->len < 16)) return CL_ERR_MALFORMED;
+    uint32_t n = direction == CL_ENCRYPT ? input->len + 16 : input->len - 16;
+    if (n > out->cap || n > CL_HOST_SCRATCH) return CL_ERR_CAPACITY;      /* before the tag is checked (BP-8) */
+    IN(v, nonce, 0); IN(a, aad, 1); IN(d, input, 2);
+    psa_key_id_t id; size_t len = 0;
+    if (load(k->type, k->m, k->len, PSA_ALG_GCM, PSA_KEY_USAGE_ENCRYPT | PSA_KEY_USAGE_DECRYPT, &id) != PSA_SUCCESS)
+        return CL_FATAL;
+    psa_status_t s = direction == CL_ENCRYPT
+        ? psa_aead_encrypt(id, PSA_ALG_GCM, v, 12, a, aad->len, d, input->len, hal->out, CL_HOST_SCRATCH, &len)
+        : psa_aead_decrypt(id, PSA_ALG_GCM, v, 12, a, aad->len, d, input->len, hal->out, CL_HOST_SCRATCH, &len);
+    psa_destroy_key(id);
+    if (s == PSA_ERROR_INVALID_SIGNATURE) return CL_ERR_AUTH_FAILED;      /* nothing is written (HAL-8) */
+    if (s != PSA_SUCCESS || len != n) return CL_FATAL;
+    return put_out(out, hal->out, n, written);
+}
+
 /* ------------------------------------------------------------------ multi-part cryptography (HAL-26, HAL-27) */
 typedef struct {
     uint8_t purpose;                 /* cl_op_purpose */

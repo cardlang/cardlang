@@ -6,6 +6,8 @@
 3. Through the language server: a semanticTokens/full request returns the same tokens, in the LSP's encoding.
 Usage: uv run python -I tests/semantic_check.py .
 """
+from cardlang.bytecode import isa
+from cardlang.platform.errors import CARD_ERROR_CODES
 import sys, pathlib
 HERE = pathlib.Path(__file__).resolve().parent
 from cardlang.lsp import semantic
@@ -148,7 +150,7 @@ def main(repo):
         if item is None: missing.append(path); continue
         want = name + "(" + ", ".join((f"{m} " if m else "") + f"${{{k}:{p}}}" for k, (p, m, _) in enumerate(e["params"], 1)) + ")"
         if item["insertText"] != want or item["insertTextFormat"] != 2: wrong.append(path)
-    check("completion: every catalog API, with a snippet per argument and its mode", not missing and not wrong and len(catalog) == 36,
+    check("completion: every catalog API, with a snippet per argument and its mode", not missing and not wrong and len(catalog) == len(isa.BASE_NATIVES),
           f"{len(catalog)} APIs; missing {missing[:3]}, wrong {wrong[:3]}")
     d = next(i for i in comp("card.crypto.") if i["label"] == "digest")
     check("completion: an API's signature and documentation", d["detail"] == "card.crypto.digest(alg: DigestAlgorithm, ref data: u8[], inout out: u8[]) -> u32"
@@ -156,7 +158,7 @@ def main(repo):
     check("completion: no test-only APIs", comp("card.test.") == [] and "test" not in labels, "")
     got = {o: [i["label"] for i in comp(f"x = {o}.", {str(SAMPLE): text})] for o in ("Mode", "AppError", "KeyType", "CardError")}
     check("completion: members of the program's and the Base Profile's enums and error sets",
-          got["Mode"] == ["Idle", "Active"] and got["AppError"] == ["Busy"] and "EcP256Private" in got["KeyType"] and len(got["CardError"]) == 11, got)
+          got["Mode"] == ["Idle", "Active"] and got["AppError"] == ["Busy"] and "EcP256Private" in got["KeyType"] and set(got["CardError"]) == set(CARD_ERROR_CODES), got)
     import importlib.util                                   # the editor-session client of lsp_check, beside this file
     spec = importlib.util.spec_from_file_location("lsp_check", pathlib.Path(__file__).with_name("lsp_check.py"))
     lsp_check = importlib.util.module_from_spec(spec); spec.loader.exec_module(lsp_check); Client = lsp_check.Client

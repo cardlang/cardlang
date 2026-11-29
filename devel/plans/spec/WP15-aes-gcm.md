@@ -104,3 +104,26 @@ api card.crypto.decrypt_aead
 5. **The device vault's plan (WP14)** switches sealing to AES-256-GCM, with the blob's header as associated data: the format byte, the counter number and the counter value.
 
 Each step ends with `run_checks` passing, and is committed on its own when the user asks.
+
+## 7. Progress
+
+**Steps 1 to 4 built 2026-11-29.**
+- **The profile:** `AeadAlgorithm.AesGcm`, `card.crypto.encrypt_aead` and `decrypt_aead`, `CardError.AuthenticationFailed` (`0x0022`) last in BP-8, and BP-29's rules. `profilecheck.py` passes (12 errors, 14 types, 38 catalog entries), and the guide's platform reference is regenerated.
+- **The test crypto:** `testcrypto.aes_gcm`, in the standard library only. `tests/crypto_check.py`, a new row of `run_checks`, compares it with `cryptography` on random inputs, together with AES-CBC, and checks that every change fails the tag.
+- **The backends:**
+  - the interpreter and the Python VM have both natives, with the output's capacity checked before the tag;
+  - the C VM has natives 37 and 38, and a single `BASE_NATIVES` count replaces three separate bounds, one of which (`cl_native_known`) was missed at first;
+  - `cl_hal_aead` and `CL_ERR_AUTH_FAILED` are in `cl_hal.h`, and the host HAL uses PSA's one-shot AEAD calls. It checks the output's capacity before decrypting, because BP-8 now puts `Capacity` before `AuthenticationFailed`;
+  - `vm/hal.md` (HAL-10, HAL-25 and the catalog map) and `vm/bytecode.md` (BC-32's table and the change log) say so.
+- **The conformance tests:**
+  - `run-034-aes-gcm` runs GCM test cases 1, 2, 4, 13, 14 and 16 from McGrew and Viega, both ways. It checks that a changed ciphertext, tag, associated data, nonce or key fails, and each error in BP-8's order, including `Capacity` before the tag. It passes on interp, pyvm and cvm;
+  - `valid/plt-012-aead` turns a failed tag into an applet error with `match`;
+  - `invalid/plt-119` and `plt-120` mix up `CipherAlgorithm` and `AeadAlgorithm` (CE-EXP-1).
+
+Step 5, the device vault, is WP14's sealing step. Its plan already seals with AES-256-GCM.
+
+The full suite found two things:
+- **A step name outside `devel/`:** "WP15" had gone into `isa.py`'s comment and `vm/bytecode.md`'s change log, and is gone from both.
+- **Pinned counts:** `semantic_check.py` pinned the catalog at 36 APIs and `CardError` at 11 members. It now takes them from the native list and from the profile's table, so a profile that grows doesn't break it.
+
+All 54 rows of `run_checks` pass.

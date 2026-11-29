@@ -56,6 +56,7 @@ RUNS = [
     ("tests/speccheck.py", None, "rules and marks, references, CE classes, traps, tables, fragments, B.12, D.2, D.3, index, test marks"),
     # The CardLang Base Profile (platform/).
     ("tests/profilecheck.py", None, "Base Profile rules, CardError table, types and catalog"),
+    ("tests/crypto_check.py", None, "test crypto: AES-GCM and AES-CBC against cryptography, on random inputs"),
     # Annex A, checked mechanically: an Earley recognizer built from the EBNF in the annex.
     ("cardlang.front.grammar", None, "Annex A derives every test except CE-SYN-1 ones"),
     ("cardlang.front.grammar", "--notes", "Annex A derives every checker-accepted design-note block"),

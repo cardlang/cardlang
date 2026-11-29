@@ -45,7 +45,7 @@ These conventions hold for every API in the catalog, unless its entry says other
 
 The application can therefore retry, or handle the error, without cleaning up.
 
-**BP-8 Error precedence.** When more than one error applies, the API returns the first in this order: `NotFound`, `AlreadyExists`, `WrongResourceType`, `InvalidState`, `Unsupported`, `Malformed`, `Capacity`. Each catalog entry lists its errors in this order.
+**BP-8 Error precedence.** When more than one error applies, the API returns the first in this order: `NotFound`, `AlreadyExists`, `WrongResourceType`, `InvalidState`, `Unsupported`, `Malformed`, `Capacity`, `AuthenticationFailed`. Each catalog entry lists its errors in this order. A message's authentication is checked only when nothing else about the call is wrong.
 
 **BP-9 Errors, not traps.** An API never traps because of its arguments' values. Every failure it can detect is an `Err`. Traps still happen where the language requires them: preparing the arguments (FUN-11), and exceeding a runtime capacity (TXN-16, STA-13).
 
@@ -65,6 +65,7 @@ The application can therefore retry, or handle the error, without cleaning up.
 | `SignatureAlgorithm` | `EcdsaP256Sha256` (ES256) | §8 |
 | `KdfAlgorithm` | `HkdfSha256` | §8 |
 | `CipherAlgorithm` | `AesCbcNoPadding` | §8 |
+| `AeadAlgorithm` | `AesGcm` | §8 |
 | `OperationLifetime` | `Command`, `Session` (B5) | §8 |
 | `CborMajor` | The eight CBOR major types | §9 |
 | `CborHead` | A decoded CBOR head: major type, argument and size | §9 |
@@ -90,6 +91,7 @@ Each family adds its own types in its section, for example `Algorithm`, `CborHea
 | `Capacity` | `0x0014` | Not enough resource capacity, or an output view too short (BP-6) |
 | `Unsupported` | `0x0020` | An algorithm, size or value the platform does not provide |
 | `Malformed` | `0x0021` | Input that is not well-formed, or not canonical where canonical form is required |
+| `AuthenticationFailed` | `0x0022` | A message whose authentication tag does not verify (BP-29) |
 
 ## 5. Resources
 
@@ -185,6 +187,7 @@ Material of the wrong length, or with an invalid value, is `Err(CardError.Malfor
 | `SignatureAlgorithm.EcdsaP256Sha256` | ECDSA over P-256, with SHA-256 of the message (ES256) |
 | `KdfAlgorithm.HkdfSha256` | HKDF-SHA-256 (RFC 5869) |
 | `CipherAlgorithm.AesCbcNoPadding` | AES in CBC mode, without padding, with an `Aes128` or `Aes256` key |
+| `AeadAlgorithm.AesGcm` | AES in GCM mode (NIST SP 800-38D), with a 96-bit nonce and a 128-bit tag, and an `Aes128` or `Aes256` key, whose type gives the key size |
 
 **BP-28 Keys and their types.** An API that takes a key returns `Err(CardError.NotFound)` when the identifier names no key, and `Err(CardError.WrongResourceType)` when it names another kind of resource, or a key of a type the API does not accept (BP-19).
 
@@ -202,8 +205,12 @@ Material of the wrong length, or with an invalid value, is `Err(CardError.Malfor
 | `card.crypto.derive(alg, ref secret, ref salt, ref info, length, inout out) -> u32` | — | The first `length` bytes of HKDF output. `length` must be between 1 and 8160, otherwise `Err(CardError.Malformed)`. An empty `salt` means the default salt of RFC 5869 |
 | `card.crypto.encrypt(key, alg, ref iv, ref input, inout output) -> u32` | `Aes128`, `Aes256` | The CBC encryption of `input`, the same length as `input` |
 | `card.crypto.decrypt(key, alg, ref iv, ref input, inout output) -> u32` | `Aes128`, `Aes256` | The CBC decryption of `input`, the same length as `input` |
+| `card.crypto.encrypt_aead(key, alg, ref nonce, ref aad, ref plaintext, inout output) -> u32` | `Aes128`, `Aes256` | The GCM ciphertext of `plaintext`, followed by its 16-byte tag over the ciphertext and `aad`: 16 bytes longer than `plaintext` |
+| `card.crypto.decrypt_aead(key, alg, ref nonce, ref aad, ref input, inout output) -> u32` | `Aes128`, `Aes256` | `input` is a ciphertext followed by its 16-byte tag. When the tag verifies over the ciphertext and `aad`, the plaintext, 16 bytes shorter than `input`; otherwise `Err(CardError.AuthenticationFailed)` |
 
 - **The cipher inputs.** For `encrypt` and `decrypt`, `iv` must be 16 bytes, and the length of `input` must be a multiple of 16. Anything else is `Err(CardError.Malformed)`.
+- **The AEAD inputs.** For `encrypt_aead` and `decrypt_aead`, `nonce` must be 12 bytes, and the `input` of `decrypt_aead` at least 16 bytes. Anything else is `Err(CardError.Malformed)`. `plaintext` and `aad` may be empty. A nonce must never be used twice with the same key; the API cannot detect it, and avoiding it is the application's responsibility.
+- **Nothing before the tag.** `decrypt_aead` writes nothing unless the tag verifies, so no plaintext of a forged message is ever released (BP-7). Its time does not depend on how much of a tag matches (PLT-31).
 - **Overlapping views.** `output` may overlap `input`. The result is as if the input were read completely before any output is written.
 - **Output size.** A result that does not fit its output view is `Err(CardError.Capacity)`, and nothing is written (BP-6, BP-7).
 

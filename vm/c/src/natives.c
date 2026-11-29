@@ -43,7 +43,8 @@ static int st(cl_status s) {
 /* ------------------------------------------------------------------ signatures (BC-34)
  * One string per native: a character per parameter ('s' a scalar cell, 'v' a view of two cells), then the result:
  * 'n' none, 'c' a cell pushed back (u32 or bool), 'h' a struct written through an extra slot-address cell. */
-static const char *const SIG[37] = {
+#define BASE_NATIVES 38      /* the Base Profile's natives, 1 to BASE_NATIVES (isa.py BASE_NATIVES) */
+static const char *const SIG[BASE_NATIVES + 1] = {
     NULL,
     "ssn", "ssvn", "svc", "sn",                                 /* 1-4    card.key */
     "svvc", "ssvvc", "ssvvc", "ssvvc", "svvc", "svvvsvc",      /* 5-10   digest, mac, sign, verify, agree, derive */
@@ -56,13 +57,14 @@ static const char *const SIG[37] = {
     "ssvc", "vvc", "vc",                                        /* 30-32  card.der */
     "svvc", "svc",                                              /* 33-34  cbor.write_string, write_bool */
     "ssvvc", "ssvvc",                                           /* 35-36  sign_digest, verify_digest */
+    "ssvvvvc", "ssvvvvc",                                       /* 37-38  encrypt_aead, decrypt_aead */
 };
 #ifdef CL_TEST_CATALOG
 static const char *const TEST_SIG[5] = {"ssn", "sn", "sc", "ssn", "svvc"};   /* 0xF000-0xF004 (V-33) */
 #endif
 
 static const char *signature(uint16_t number) {
-    if (number >= 1 && number <= 36) return SIG[number];
+    if (number >= 1 && number <= BASE_NATIVES) return SIG[number];
 #ifdef CL_TEST_CATALOG
     if (number >= 0xF000 && number <= 0xF004) return TEST_SIG[number - 0xF000];
 #endif
@@ -70,7 +72,7 @@ static const char *signature(uint16_t number) {
 }
 
 bool cl_native_known(uint16_t number, bool test_natives) {
-    if (number >= 1 && number <= 36) return true;
+    if (number >= 1 && number <= BASE_NATIVES) return true;
     return test_natives && number >= 0xF000 && signature(number) != NULL;
 }
 
@@ -573,6 +575,14 @@ static NOINLINE int one_shot(cl_vm *vm, uint16_t number, const uint32_t *c, uint
         HAL_OUT(c[6], c[7], c[5], cl_hal_cipher(hal, c[0], (cl_cipher_alg)c[1], number == 11 ? CL_ENCRYPT : CL_DECRYPT,
                                                 &in, &in2, &out, &n_));
         return 0;
+    case 37: case 38:                                   /* AES-GCM: the output's capacity comes before the tag (BP-8) */
+        TRY(need_key(vm, c[0], M_AES, NULL));
+        if (c[3] != 12 || (number == 38 && c[7] < 16)) return ERR(CL_ERR_MALFORMED);
+        TRY(in_view(vm, c[2], c[3], &in, &r)); TRY(in_view(vm, c[4], c[5], &in2, &r2));
+        TRY(in_view(vm, c[6], c[7], &in3, &r3));
+        HAL_OUT(c[8], c[9], number == 37 ? c[7] + 16 : c[7] - 16,
+                cl_hal_aead(hal, c[0], (cl_aead_alg)c[1], number == 37 ? CL_ENCRYPT : CL_DECRYPT, &in, &in2, &in3, &out, &n_));
+        return 0;
     default: return CL_TRAP_VM;
     }
 }
@@ -721,7 +731,7 @@ static NOINLINE int test_catalog(cl_vm *vm, uint16_t number, const uint32_t *c, 
 
 static int dispatch(cl_vm *vm, uint16_t number, const uint32_t *c, uint32_t *res, uint32_t slot) {
     if (number <= 4) return keys(vm, number, c, res, slot);
-    if (number <= 12 || number == 35 || number == 36) return one_shot(vm, number, c, res, slot);
+    if (number <= 12 || (number >= 35 && number <= 38)) return one_shot(vm, number, c, res, slot);
     if (number <= 21) return multi_part(vm, number, c, res, slot);
     if (number <= 34) return codecs(vm, number, c, res, slot);
 #ifdef CL_TEST_CATALOG

@@ -13,7 +13,7 @@ import sys, pathlib, hashlib
 from cardlang.platform import p256, testcrypto
 
 CL_TXN_CAPACITY, CL_COMMIT_FAILED, CL_FATAL = 0x0100, 0x0101, 0x01FF
-NOT_FOUND, WRONG_RESOURCE, INVALID_STATE, CAPACITY, MALFORMED = 0x0010, 0x0012, 0x0013, 0x0014, 0x0021
+NOT_FOUND, WRONG_RESOURCE, INVALID_STATE, CAPACITY, MALFORMED, AUTH_FAILED = 0x0010, 0x0012, 0x0013, 0x0014, 0x0021, 0x0022
 
 class HalStatus(Exception):
     def __init__(self, code): super().__init__(hex(code)); self.code = code
@@ -184,6 +184,13 @@ class TestHal:
 
     def cipher(self, ident, iv, data, decrypt):
         return bytes(testcrypto.aes_cbc(self.key(ident).material, list(iv), list(data), decrypt=decrypt))
+
+    def aead(self, ident, nonce, aad, data, decrypt):
+        """AES-GCM (HAL-25): the ciphertext and its tag, or the plaintext. A tag that doesn't verify raises
+        AUTH_FAILED, and nothing is returned to write."""
+        out = testcrypto.aes_gcm(self.key(ident).material, nonce, aad, data, decrypt=decrypt)
+        if out is None: raise HalStatus(AUTH_FAILED)
+        return bytes(out)
 
     # ---- multi-part cryptography (HAL-26), on a context the caller provides (a dict standing for its bytes)
     def op_begin(self, ctx, purpose, ident):

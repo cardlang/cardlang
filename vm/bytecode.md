@@ -447,6 +447,8 @@ Nothing else changes it.
 | 10 | `card.crypto.derive` | 22 | `card.cbor.validate` | 34 | `card.cbor.write_bool` |
 | | | | | 35 | `card.crypto.sign_digest` |
 | | | | | 36 | `card.crypto.verify_digest` |
+| | | | | 37 | `card.crypto.encrypt_aead` |
+| | | | | 38 | `card.crypto.decrypt_aead` |
 | 11 | `card.crypto.encrypt` | 23 | `card.cbor.head` | | |
 | 12 | `card.crypto.decrypt` | 24 | `card.cbor.skip` | | |
 
@@ -518,6 +520,7 @@ The VM relies on these, and checks none of them (VEX-1).
 | 2026-11-21 | `SLICEFK` (`95`) | All code 25,693 → 25,499 |
 | 2026-11-21 | Compiler only: shared error exits, no new instruction | All code 25,499 → 25,443. The second revision in all: 27,268 → 25,443 (−6.7%); FIDO2 7,021 → 6,687 (−4.8%); PIV 4,505 → 4,104 (−8.9%) |
 | 2026-11-21 | The debug section (IMG-10) gains a filled line table, types, variables and globals; no change to the code | `tests/debug_check.py` |
+| 2026-11-29 | BC-32: natives 37 `card.crypto.encrypt_aead` and 38 `card.crypto.decrypt_aead`, appended | AES-GCM in the Base Profile |
 
 ## Annex A: compiling the language constructs
 

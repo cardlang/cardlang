@@ -376,3 +376,23 @@ api card.crypto.verify_digest
     on-failure  nothing changes (BP-7)
     permission  -
     summary     Whether signature is a valid signature of a 32-byte digest (BP-29).
+
+api card.crypto.encrypt_aead
+    params      key: u32, alg: AeadAlgorithm, nonce: ref u8[], aad: ref u8[], plaintext: ref u8[], output: inout u8[]
+    payload     u32
+    transaction immediate
+    errors      NotFound, WrongResourceType, Malformed, Capacity
+    resources   uses Key(key)
+    on-failure  nothing changes (BP-7)
+    permission  -
+    summary     Write the AES-GCM ciphertext of plaintext, followed by its 16-byte tag (BP-29).
+
+api card.crypto.decrypt_aead
+    params      key: u32, alg: AeadAlgorithm, nonce: ref u8[], aad: ref u8[], input: ref u8[], output: inout u8[]
+    payload     u32
+    transaction immediate
+    errors      NotFound, WrongResourceType, Malformed, Capacity, AuthenticationFailed
+    resources   uses Key(key)
+    on-failure  nothing changes (BP-7)
+    permission  -
+    summary     Verify the 16-byte tag at the end of input, and write the plaintext of the ciphertext before it (BP-29).

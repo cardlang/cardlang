@@ -64,9 +64,10 @@ A function writes an output only once it can no longer fail, other than with `CL
 **HAL-10 Error precedence.** Each HAL function applies the order of BP-8 among the errors it detects. The native library checks the identifier-related errors (`NotFound`, `AlreadyExists`, `WrongResourceType`) and the purely syntactic ones (`Unsupported` for a combination the profile excludes; `Malformed` for a wrong length or an out-of-range argument) *before* calling the HAL. The HAL detects:
 - `Malformed` for an invalid value, such as a point not on the curve or a scalar out of range;
 - `InvalidState` for an operation whose key is gone;
-- `Capacity`, for a full key store or an output too small.
+- `Capacity`, for a full key store or an output too small;
+- `AuthenticationFailed`, for an AEAD tag that doesn't verify.
 
-It checks the output size last, so that `Malformed` wins over `Capacity` (BP-8).
+It checks the output size after everything but a tag, so that `Malformed` wins over `Capacity`, and `Capacity` over `AuthenticationFailed` (BP-8). An AEAD decryption therefore checks its output's capacity before it decrypts.
 *Serves: BP-8.*
 
 ## 3. Data descriptors
@@ -163,12 +164,14 @@ While a transaction is active, every atomic update and every persistent key chan
 | `cl_hal_agree(key, peer, out)` | `card.crypto.agree` | `Malformed` (a point not on the curve), `Capacity` |
 | `cl_hal_derive(alg, secret, salt, info, length, out)` | `card.crypto.derive` | `Capacity` |
 | `cl_hal_cipher(key, alg, direction, iv, input, out)` | `card.crypto.encrypt`, `card.crypto.decrypt` | `Capacity` |
+| `cl_hal_aead(key, alg, direction, nonce, aad, input, out)` | `card.crypto.encrypt_aead`, `card.crypto.decrypt_aead` | `Capacity`, then `AuthenticationFailed` (a tag that doesn't verify; nothing is written, HAL-8) |
 
 Results and formats are those of BP-29 and BP-30:
 - signatures are `r ‖ s`, 64 bytes;
 - the agreed secret is a 32-byte x-coordinate;
 - the derived output is `length` bytes;
-- the cipher output is as long as its input.
+- the cipher output is as long as its input;
+- the AEAD output is the ciphertext and its 16-byte tag when encrypting, and the plaintext when decrypting.
 
 The native library checks first: the identifiers, the key types, `length` from 1 to 8160, a 16-byte `iv`, and an `input` length that is a multiple of 16.
 *Serves: H9; BP-26 to BP-30.*
@@ -231,7 +234,7 @@ A production HAL does not provide them.
 | H10 Test hooks | HAL-31 |
 | H11 `CardError` codes | HAL-7 |
 
-**The catalog map** (all 36 APIs):
+**The catalog map** (all 38 APIs):
 
 | Catalog API | Native library (no cryptography) | HAL |
 |---|---|---|
@@ -248,6 +251,7 @@ A production HAL does not provide them.
 | `card.crypto.agree` | Key exists and is `EcP256Private`; `peer` is 65 bytes | `cl_hal_agree` |
 | `card.crypto.derive` | `length` from 1 to 8160 | `cl_hal_derive` |
 | `card.crypto.encrypt`, `decrypt` | Key exists and is AES; `iv` is 16 bytes; input length is a multiple of 16 | `cl_hal_cipher` |
+| `card.crypto.encrypt_aead`, `decrypt_aead` | Key exists and is AES; `nonce` is 12 bytes; a decryption's input is at least 16 bytes | `cl_hal_aead` |
 | `card.crypto.begin_digest`, `begin_mac`, `begin_sign`, `begin_verify` | Identifier 0; identifier in use; key type; a free slot, otherwise `Capacity` | `cl_hal_op_begin` |
 | `card.crypto.update` | Operation exists | `cl_hal_op_update` |
 | `card.crypto.finish` | Operation exists; purpose is not verify | `cl_hal_op_finish` |
@@ -258,4 +262,4 @@ A production HAL does not provide them.
 | `card.tlv.head`, `skip`, `validate` | All of it (HAL-2) | — |
 | `card.der.write_head`, `write_integer`, `integer_size` | All of it (HAL-2) | — |
 
-That is 23 APIs that call the HAL, and 13 handled entirely by the native library. A signature of the wrong length passed to `verify` or `finish_verify` is `false` (BP-10). The native library may decide that without calling the HAL, because it is a length check, not a verification.
+That is 25 APIs that call the HAL, and 13 handled entirely by the native library. A signature of the wrong length passed to `verify` or `finish_verify` is `false` (BP-10). The native library may decide that without calling the HAL, because it is a length check, not a verification.

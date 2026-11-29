@@ -375,6 +375,48 @@ Whether signature is a valid signature of a 32-byte digest (BP-29).
 - **In a transaction:** takes effect at once, even inside a transaction
 - **Resources:** uses Key(key)
 
+### `card.crypto.encrypt_aead`
+
+<!-- check: none -->
+```cardlang
+card.crypto.encrypt_aead(
+    key: u32,
+    alg: AeadAlgorithm,
+    nonce: ref u8[],
+    aad: ref u8[],
+    plaintext: ref u8[],
+    output: inout u8[]
+) -> u32
+```
+
+Write the AES-GCM ciphertext of plaintext, followed by its 16-byte tag (BP-29).
+
+- **Types:** [`AeadAlgorithm`](#aeadalgorithm)
+- **Errors:** [`NotFound`](#carderror-notfound), [`WrongResourceType`](#carderror-wrongresourcetype), [`Malformed`](#carderror-malformed), [`Capacity`](#carderror-capacity)
+- **In a transaction:** takes effect at once, even inside a transaction
+- **Resources:** uses Key(key)
+
+### `card.crypto.decrypt_aead`
+
+<!-- check: none -->
+```cardlang
+card.crypto.decrypt_aead(
+    key: u32,
+    alg: AeadAlgorithm,
+    nonce: ref u8[],
+    aad: ref u8[],
+    input: ref u8[],
+    output: inout u8[]
+) -> u32
+```
+
+Verify the 16-byte tag at the end of input, and write the plaintext of the ciphertext before it (BP-29).
+
+- **Types:** [`AeadAlgorithm`](#aeadalgorithm)
+- **Errors:** [`NotFound`](#carderror-notfound), [`WrongResourceType`](#carderror-wrongresourcetype), [`Malformed`](#carderror-malformed), [`Capacity`](#carderror-capacity), [`AuthenticationFailed`](#carderror-authenticationfailed)
+- **In a transaction:** takes effect at once, even inside a transaction
+- **Resources:** uses Key(key)
+
 ## Randomness: `card.random`
 
 ### `card.random.fill`
@@ -593,7 +635,7 @@ struct KeySpec {
 }
 ```
 
-<a id="digestalgorithm"></a> <a id="macalgorithm"></a> <a id="signaturealgorithm"></a> <a id="kdfalgorithm"></a> <a id="cipheralgorithm"></a>
+<a id="digestalgorithm"></a> <a id="macalgorithm"></a> <a id="signaturealgorithm"></a> <a id="kdfalgorithm"></a> <a id="cipheralgorithm"></a> <a id="aeadalgorithm"></a>
 
 Cryptographic operations (§8). One enum per family, so a wrong algorithm is a compile-time error.
 
@@ -617,6 +659,10 @@ enum KdfAlgorithm {
 
 enum CipherAlgorithm {
     AesCbcNoPadding;
+}
+
+enum AeadAlgorithm {
+    AesGcm;
 }
 ```
 
@@ -695,6 +741,7 @@ The members of `CardError`, with their codes (*BP-12*). The host sees category `
 | <a id="carderror-capacity"></a>`CardError.Capacity` | `0014` | Not enough resource capacity, or an output view too short (BP-6) |
 | <a id="carderror-unsupported"></a>`CardError.Unsupported` | `0020` | An algorithm, size or value the platform does not provide |
 | <a id="carderror-malformed"></a>`CardError.Malformed` | `0021` | Input that is not well-formed, or not canonical where canonical form is required |
+| <a id="carderror-authenticationfailed"></a>`CardError.AuthenticationFailed` | `0022` | A message whose authentication tag does not verify (BP-29) |
 
 ## Trap kinds
 

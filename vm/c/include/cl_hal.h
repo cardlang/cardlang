@@ -37,6 +37,7 @@ typedef uint16_t cl_status;
 #define CL_ERR_CAPACITY          ((cl_status)0x0014)
 #define CL_ERR_UNSUPPORTED       ((cl_status)0x0020)
 #define CL_ERR_MALFORMED         ((cl_status)0x0021)
+#define CL_ERR_AUTH_FAILED       ((cl_status)0x0022)   /* an authentication tag that does not verify (BP-29) */
 /* Statuses that the VM turns into traps or a security reset. */
 #define CL_TXN_CAPACITY          ((cl_status)0x0100)   /* trap(TXN-CAPACITY): VEX-29, TXN-16, BP-24 */
 #define CL_COMMIT_FAILED         ((cl_status)0x0101)   /* trap(COMMIT), transaction rolled back: TXN-12 */
@@ -80,6 +81,7 @@ typedef enum { CL_MAC_HMAC_SHA256 = 0 } cl_mac_alg;
 typedef enum { CL_SIG_ECDSA_P256_SHA256 = 0 } cl_sig_alg;
 typedef enum { CL_KDF_HKDF_SHA256 = 0 } cl_kdf_alg;
 typedef enum { CL_CIPHER_AES_CBC_NO_PADDING = 0 } cl_cipher_alg;
+typedef enum { CL_AEAD_AES_GCM = 0 } cl_aead_alg;
 typedef enum { CL_ENCRYPT = 0, CL_DECRYPT = 1 } cl_direction;
 
 /* ------------------------------------------------------------------ persistent storage (HAL-15 to HAL-20) */
@@ -127,6 +129,10 @@ cl_status cl_hal_derive(cl_hal *hal, cl_kdf_alg alg, const cl_in *secret, const 
                         uint32_t length, const cl_out *out, uint32_t *written);
 cl_status cl_hal_cipher(cl_hal *hal, uint32_t key, cl_cipher_alg alg, cl_direction direction, const cl_in *iv,
                         const cl_in *input, const cl_out *out, uint32_t *written);
+/* AES-GCM with a 12-byte nonce and a 16-byte tag. Encrypting writes the ciphertext followed by its tag; decrypting
+ * takes them that way and writes the plaintext, or returns CL_ERR_AUTH_FAILED and writes nothing (HAL-8). */
+cl_status cl_hal_aead(cl_hal *hal, uint32_t key, cl_aead_alg alg, cl_direction direction, const cl_in *nonce,
+                      const cl_in *aad, const cl_in *input, const cl_out *out, uint32_t *written);
 
 /* ------------------------------------------------------------------ multi-part cryptography (HAL-26, HAL-27) */
 
