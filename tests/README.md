@@ -43,7 +43,7 @@ It prints one line per run, with the number of tests that passed, and exits non-
 | `clc_check.py` | `clc`: check, build, disassemble and run, and that the compiler refuses an invalid program |
 | `lsp_check.py` | The language server, through a scripted editor session |
 | `semantic_check.py` | Semantic colouring, against a pinned sample in `testdata/`, and completion |
-| `dap_check.py` | The debug adapter: breakpoints, stepping, the stack, variables and traps |
+| `dap_check.py` | The debug adapter: breakpoints, stepping, the stack, variables and traps. Two applets in one session, and a card session against a stand-in vpcd, where a host's command stops at a breakpoint and the host gets its answer after continuing |
 | `fido2_client_check.py` | The FIDO2 example against Yubico's python-fido2, through the virtual card. Its client registers and authenticates and its server verifies the result. Then come both PIN protocols, a wrong PIN, a PIN change, and a reset. With pyscard installed (`uv sync --group reader`), python-fido2's own PC/SC device runs too |
 | `reader_check.py` | The security key behind vsmartcard's virtual reader and the system's PC/SC service, driven by python-fido2 over PC/SC and by OpenSC (`piv-tool`, `pkcs11-tool`), across a restart of `clc card`. It needs a reader, so `run_checks` leaves it out, and the *Virtual reader* workflow runs it on Linux |
 | `card_check.py` | The virtual card: APDU parsing, the ISO 7816 transport on an echo applet, state files, the link to vpcd and `clc card`, and the FIDO2 and PIV example checks replayed as APDUs |

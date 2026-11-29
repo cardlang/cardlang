@@ -124,3 +124,12 @@ The stand-in vpcd is now `tests/standin_vpcd.py`, shared by `card_check.py` and 
 There's no activation event for JSON files, which would start the language server in any workspace with JSON. Card files sit in CardLang workspaces, which activate the extension. `check_extension.py` checks the launch attributes, that menus and the keybinding name contributed commands, and that the extension sets every context key a menu uses. The `.vsix` packages. Not yet tried in VS Code: that's the user's check in step 6.
 
 **Step 6, on Windows (2026-11-29, by the user):** with the `.vsix` of step 4 installed, *Debug Card* on `examples/security-key.json` started the card. A passkey registration on webauthn.io stopped at a breakpoint in the FIDO2 applet, and after continuing, the passkey registered. The browser waited for the card while it was stopped, at least for as long as this pause lasted. Measuring the longer pauses of §4 is still to do.
+
+**Step 5 done 2026-11-29.**
+- **The extension's README:** the card commands join its commands table, and a short *Debugging a card* section says what happens, where the reader comes from, how to tap, and that a host may give up while the card is stopped.
+- **DEVELOPMENT.md:** *Card files* explains how the pieces connect: the context keys, Debug Card and the card driver, Run Card's terminal, the tap requests, and why there's no JSON activation event.
+- **The card README:** a paragraph on Run Card and Debug Card.
+- **The guide:** chapter 7's *Talking to real software* gains a paragraph on Debug Card, and chapter 9's *The debugger, in full* gains one on debugging a card, with the Each command switch and the timing caveat.
+- **The tests README:** the `dap_check.py` row covers the two-applet and card sessions.
+
+The guide's style measure shows no new patterns.

@@ -20,6 +20,12 @@ The second is the toolchain the extension carries. The `.vsix` holds the package
 
 If `cardlang.uvPath` names a uv, the extension uses it and downloads none. Otherwise it uses its own uv once it has one, else `uv` on the `PATH`. The C VM backend (`cardlang.scenarioBackend: cvm`) needs the repository, with the C VM built.
 
+## Card files
+
+The extension treats a `.json` file as a card file when its top level lists applets, each with a `program` and an `aid`, and sets the context key `cardlang.isCardFile` while one is the active editor. *Debug Card*, and F5 through a keybinding limited to card files, launch the debug adapter with `{"card": file}`. Its card driver serves the card to vpcd and stops wherever a host's command meets a breakpoint. *Run Card* opens a terminal running `clc card` on the file instead.
+
+*Tap Card*, *Remove Card* and *Insert Card* send the custom requests `tap`, `remove` and `insert` to a card being debugged, or the matching words to the Run Card terminal. While either kind of card runs, the context key `cardlang.cardRunning` is set and the status bar shows a *Tap card* button. The extension has no activation event for JSON files, so the card buttons appear once a CardLang workspace has activated it.
+
 ## Running it from the repository
 
 VS Code can load the extension straight from the repository:
@@ -90,7 +96,7 @@ The workflow builds `cardlang-<version>.vsix`, runs the self-test, checks that t
 | Grammars, snippets, commands, the language client and the debugger contribution | `editors/vscode/`: `package.json`, `extension.js`, `syntaxes/`, `snippets/` |
 | The setup of the bundled toolchain | `editors/vscode/toolchain.js`, with `uv.json`, `bundle.py` and `pin_uv.py` |
 | The language server: diagnostics, semantic tokens, definitions and completion | `cardlang.lsp`: `server.py`, `semantic.py`, `complete.py` |
-| The debug adapter | `cardlang.dap.adapter` |
+| The debug adapter, with its scenario and card drivers | `cardlang.dap.adapter` |
 | The JSON-RPC framing both use | `src/cardlang/jsonrpc.py` |
 | The command line | `cardlang.cli`, the command `clc` |
 | Diagnostics with positions | `src/cardlang/front/diagnose.py` |

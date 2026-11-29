@@ -231,4 +231,6 @@ uv run --project path/to/cardlang clc card pincheck-card.json --trace
 
 The card is now in the reader. A host that selects `F0 43 4C 50 49 4E` gets the version from `on_select`, and what it sends after that goes to `process`, as in the scenarios. With `--trace`, each command and its answer are printed as they pass. The card keeps its persistent state in the file the card file names, so the count of tries survives a restart. Pressing Enter *taps* the card. It leaves the reader and comes back a second later, which some hosts ask for, as they would with a contactless card. Ctrl+C stops it.
 
+In VS Code, the card file gets buttons of its own. *Run Card* serves the card as above, and *Debug Card* does it with the debugger attached, so a breakpoint in `process` stops the card while the host waits for its answer. [Chapter 9](09-testing-and-debugging.md#the-debugger-in-full) says more about that.
+
 Only applets built for the ISO 7816 binding can go on a card like this, since the raw binding has no readers. The example applets work with real software the same way. [`examples/security-key.json`](https://github.com/cardlang/cardlang/blob/main/examples/security-key.json) puts the FIDO2 and PIV applets on one card, like a real security key. A browser can register a passkey with it and sign in, and OpenSC can sign with its PIV keys.

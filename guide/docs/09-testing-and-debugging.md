@@ -133,6 +133,8 @@ The Breakpoints panel has two extra switches. **Traps** stops where a trap happe
 
 The debugger runs the compiled image on the Python VM, the same code that runs on a device.
 
+It works on a card in a virtual reader too, as [chapter 7](07-host.md#talking-to-real-software) sets one up. Open the card file and press F5. Breakpoints in the applets work as usual, and when software on your computer sends the card a command, a breakpoint stops the applet in the middle of it. The call stack then ends in that command instead of a scenario step, and a third switch in the Breakpoints panel, **Each command**, stops at every command before the applet sees it. While the card is stopped, the software is waiting for its answer, so it may give up if you take too long.
+
 ## Inside the image
 
 `clc build`, or Build Applet, prints a summary of the compiled image. For the vault it looks something like this:
