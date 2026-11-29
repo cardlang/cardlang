@@ -90,3 +90,12 @@ Each step ends with `run_checks` passing, and is committed on its own when the u
 ## 7. Progress
 
 **Step 1 done 2026-11-29.** The adapter's scenario logic is now `ScenarioDriver` in `src/cardlang/dap/adapter.py`: building the program, which files take driver breakpoints (`owns`), running the scenario with its `before` and `trace` hooks, and the bottom frame. A failed build raises `LaunchError`, with the diagnostics for the Debug Console. The adapter keeps the protocol and the VM side, and asks its driver for the rest. `dap_check.py` passes unchanged (16 checks), and a launch whose program doesn't compile still reports the first error to VS Code and each diagnostic to the Debug Console.
+
+**Step 2 done 2026-11-29.** The adapter debugs several applets.
+- **Targets:** each applet is a `Target` in `src/cardlang/dap/adapter.py`, with its VM card, its debug information, its statement offsets and its own code breakpoints. The driver lists its applets with `applets()`, and the scenario driver has one.
+- **Breakpoints:** a breakpoint in a `.card` file resolves in every applet built from that file.
+- **Stops:** the patched `vm.step` finds the target from the VM context it runs on, and a stop makes that applet the current one for frames, scopes and values. A step stays in the applet it started in.
+- **Frames** carry the applet's name when there's more than one, as `fido2: ctap`.
+- **Drivers:** `launch` gets its driver from `make_driver`, which the card driver will use.
+
+`dap_check.py` keeps its 16 checks and gains 6, with an in-process adapter and a driver of the check's own, over two copies of the echo applet.

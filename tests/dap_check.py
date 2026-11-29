@@ -7,9 +7,12 @@ Starts the debug adapter, cardlang.dap.adapter, as VS Code would, and debugs two
   with the breakpoint removed, the scenario runs to its end and passes.
 - run-001 (integer traps): the overflow stops as an exception on line 15, before the VM cleans up, so `a` is
   still 255; continuing finishes the scenario.
+- two applets, in-process, with a driver of the check's own: two copies of the echo applet (tests/testdata/echo/).
+  One breakpoint resolves in both; a command to each stops in that applet, with frames named after it; a step stays in
+  the applet it started in.
 Usage: uv run python -I tests/dap_check.py .
 """
-import sys, json, pathlib, subprocess, queue, time
+import sys, json, pathlib, subprocess, queue, time, threading
 HERE = pathlib.Path(__file__).resolve().parent
 from cardlang import jsonrpc
 from cardlang import layout
@@ -52,6 +55,72 @@ class Client:
         self.request("disconnect", {})
         try: self.p.wait(timeout=10)
         except subprocess.TimeoutExpired: self.p.kill()
+
+class Inbox:
+    """A channel for an in-process adapter: what it sends goes to a queue."""
+    def __init__(self): self.q = queue.Queue()
+    def write(self, m): self.q.put(m)
+
+def two_applets(repo, check):
+    from cardlang.dap import adapter
+    from cardlang.harness import backends
+    echo = layout.at(repo).tests / "testdata" / "echo" / "echo.card"
+    line = next(n for n, l in enumerate(echo.read_text(encoding="utf-8").splitlines(), 1) if "response[0..n] = request" in l)
+    cards = []
+    for _ in range(2):
+        c = backends.build("pyvm", [echo.resolve()], "iso7816"); c.install(); c.session_start(); c.select(); cards.append(c)
+
+    class Driver:
+        """Two applets; run() sends one echo command to each, then a counting command to the first."""
+        owns = staticmethod(lambda path: False)
+        def __init__(self): self.current = "-"
+        def applets(self): return [("first", cards[0]), ("second", cards[1])]
+        def run(self):
+            for name, card, req in (("first", cards[0], [0, 1, 0, 0, 0xAA]), ("second", cards[1], [0, 1, 0, 0, 0xBB])):
+                self.current = name; card.command(req, 256)
+            return 0
+        def bottom_frame(self): return {"id": 1000, "name": f"command to {self.current}", "line": 0, "column": 1}
+
+    class TwoApplets(adapter.Adapter):
+        def make_driver(self, a): return Driver()
+
+    inbox = Inbox(); ad = TwoApplets(inbox); seq = [0]
+    def request(command, arguments=None):
+        seq[0] += 1; ad.handle({"seq": seq[0], "type": "request", "command": command, "arguments": arguments or {}})
+        while True:
+            m = inbox.q.get(timeout=30)
+            if m.get("type") == "response" and m["request_seq"] == seq[0]: return m
+            if m.get("type") == "event": events.append(m)
+    events = []
+    def wait(name):
+        end = time.time() + 30
+        while time.time() < end:
+            for i, e in enumerate(events):
+                if e["event"] == name: return events.pop(i)
+            try: events.append(inbox.q.get(timeout=0.2))
+            except queue.Empty: pass
+        raise TimeoutError(name)
+    def top(): return request("stackTrace", {"threadId": 1})["body"]["stackFrames"]
+
+    request("initialize", {"adapterID": "cardlang"})
+    check("two applets: launch", request("launch", {})["success"])
+    r = request("setBreakpoints", {"source": {"path": str(echo)}, "breakpoints": [{"line": line}]})
+    check("two applets: one breakpoint resolves in both", r["body"]["breakpoints"][0]["verified"]
+          and all(tg.code_breaks for tg in ad.targets), [len(tg.code_breaks) for tg in ad.targets])
+    request("setExceptionBreakpoints", {"filters": []}); request("configurationDone")
+    wait("stopped"); st = top()
+    check("two applets: the first applet's command stops there, in that applet",
+          st[0]["name"] == "first: process" and st[0]["line"] == line and st[-1]["name"] == "command to first",
+          [(f["name"], f["line"]) for f in st])
+    request("next", {"threadId": 1}); wait("stopped"); st = top()
+    check("two applets: a step stays in the applet", st[0]["name"].startswith("first: ") and st[0]["line"] > line,
+          [(f["name"], f["line"]) for f in st])
+    request("continue", {"threadId": 1}); wait("stopped"); st = top()
+    check("two applets: the second applet's command stops at the same line, in the second applet",
+          st[0]["name"] == "second: process" and st[0]["line"] == line and st[-1]["name"] == "command to second",
+          [(f["name"], f["line"]) for f in st])
+    request("continue", {"threadId": 1})
+    check("two applets: the session ends", wait("exited")["body"]["exitCode"] == 0)
 
 def main(repo):
     ok = True
@@ -118,6 +187,7 @@ def main(repo):
     c.request("setBreakpoints", {"source": {"path": str(app / "ctap.card")}, "breakpoints": []}); c.request("continue", {"threadId": 1})
     e = c.wait("exited"); check("and its scenario passes", e["body"]["exitCode"] == 0, c.output[-1:])
     c.close()
+    two_applets(repo, check)
     print("ALL PASS" if ok else "FAILURES")
     return ok
 
