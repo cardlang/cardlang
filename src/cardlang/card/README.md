@@ -47,7 +47,11 @@ response = c.transmit(bytes.fromhex("00A4040008A0000006472F0001"))   # SELECT th
 uv run clc card examples/security-key.json
 ```
 
-It builds the applets, restores or installs them, and connects to vpcd on `localhost`, port 35963, its default. It reconnects whenever the reader service restarts, and waits while vpcd isn't there. Ctrl+C stops it. Its options:
+It builds the applets, restores or installs them, and connects to vpcd on `localhost`, port 35963, its default. It reconnects whenever the reader service restarts, and waits while vpcd isn't there. Ctrl+C or `quit` stops it.
+
+While it runs, **Enter taps the card**: it's taken out of the reader and put back a second later. vpcd shows a card exactly while a card process is connected, so taking it out closes the connection and putting it back opens a new one. A host that wants the card presented after it asks needs this, as Windows' WebAuthn does with a security key, as if the card were tapped on an NFC reader. `remove` and `insert` hold the card out and bring it back.
+
+Its options:
 
 | Option | What it does |
 |---|---|
@@ -56,6 +60,19 @@ It builds the applets, restores or installs them, and connects to vpcd on `local
 | `--backend B` | Another backend than the card file's |
 | `--seed HEX` | A fixed seed for the random generator, for tests. Without it, the generator is seeded from the operating system |
 | `--trace` | Print every APDU, every response and every card event, with the source line of any trap |
+
+### Setting up the reader
+
+**Linux.** Install `pcscd` and `vsmartcard-vpcd` from the distribution. pcscd then offers two readers, `Virtual PCD 00 00` on port 35963 and `Virtual PCD 00 01` on 35964. The [*Virtual reader* workflow](../../../.github/workflows/virtual-reader.yml) shows a complete setup, with OpenSC.
+
+**Windows.** Install the driver from [vsmartcard's releases](https://github.com/frankmorgner/vsmartcard/releases) (`virtualsmartcard-win-x64.zip`). Read its install script before running it. It imports the project's own certificate into the machine's *Trusted Root* and *Trusted Publishers* stores, and it may ask for Windows' test-signing mode, which weakens driver signing for the whole machine. Its uninstall script undoes the installation. The reader is `Virtual Smart Card Architecture Virtual PCD 0`, and its port is set in `C:\Windows\BixVReader.ini`, 35963 by default.
+
+Two things are different on Windows:
+- **FIDO2.** Windows keeps FIDO authenticators for its own WebAuthn service. A program that isn't running as administrator gets "access denied" (`SCARD_E_NO_ACCESS`) when it sends a FIDO command to the card. Browsers reach the card through Windows itself: a passkey registers and signs in on webauthn.io with the FIDO2 example. When Windows asks for the security key, press Enter in `clc card` to tap the card.
+- **PIV.** Windows has PIV support of its own, which reads the card as soon as it appears: the trace shows its SELECT and GET DATA commands. It recognises the card as an *Identity Device (NIST SP 800-73 [PIV])* and reads its certificate. But `certutil -scinfo` finds no key container for the example's P-256 key (`NTE_BAD_KEYSET`), even with a CHUID on the card. OpenSC's PKCS#11 module signs with that key on Windows as on Linux.
+- **One card per reader.** Run one `clc card` per vpcd port. Windows' driver accepts a second connection without an error, but the second card gets no commands.
+
+**Python clients** need pyscard: `uv sync --group reader`. [`tests/reader_check.py`](../../../tests/reader_check.py) drives the whole path on any system. It skips the PIV part without OpenSC, and the FIDO2 part where Windows refuses it, and says so.
 
 vpcd speaks a small protocol over its socket. Every message, both ways, is a 2-byte big-endian length followed by that many bytes. A one-byte message from vpcd is a control code: `00` power off, `01` power on, `02` reset, or `04` for the ATR, which the card sends back. Anything longer is a command APDU, answered with the response APDU.
 

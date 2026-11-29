@@ -19,9 +19,10 @@ run runs a scenario file (src/cardlang/harness/README.md), printing every step a
 --program, or else the scenario's own directory.
 card serves a virtual card (src/cardlang/card/README.md), described by a card file, to the virtual smart card reader
 vpcd, until it is stopped with Ctrl+C. Its state is kept in the card file's state file, or --state; its random
-generator is seeded from the operating system unless --seed is given. --trace prints every APDU.
+generator is seeded from the operating system unless --seed is given. --trace prints every APDU. While it runs,
+Enter taps the card (takes it out of the reader and puts it back), and `remove`, `insert` and `quit` do what they say.
 """
-import sys, json, pathlib, argparse
+import sys, json, pathlib, argparse, threading
 from cardlang.front import diagnose
 from cardlang.front.lexcheck import header
 
@@ -153,6 +154,23 @@ def cmd_card(a):
     def trace(direction, data):
         say(f"{names.get(data[0], f'control {data[0]:02X}')}" if direction == "*" else f"{direction} {data.hex(' ').upper()}")
     link = vpcd.Link(vc, a.host, a.port, log=say, trace=trace if a.trace else None)
+
+    def keyboard():
+        """Enter taps the card; remove, insert and quit, by their first letters too. Stops reading at the end of input."""
+        for line in sys.stdin:
+            word = line.strip().lower()
+            if word in ("", "t", "tap"):
+                say("tap: the card is taken out, and put back in a second"); link.tap()
+            elif word in ("r", "remove"):
+                say("the card is taken out of the reader"); link.remove()
+            elif word in ("i", "insert"):
+                say("the card is put back in the reader"); link.insert()
+            elif word in ("q", "quit"):
+                link.stop(); return
+            else:
+                say("Enter taps the card; remove, insert and quit do what they say")
+    say("Enter taps the card (takes it out of the reader and puts it back); remove, insert and quit do what they say")
+    threading.Thread(target=keyboard, daemon=True).start()
     try:
         link.serve()
     except KeyboardInterrupt:

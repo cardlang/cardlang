@@ -246,6 +246,23 @@ def vpcd_checks(tmp):
         reader.drop()
         reader.accept()
         check("vpcd: after the connection drops, the card connects again", reader.atr() == iso7816.DEFAULT_ATR)
+
+        def closed():
+            """Whether the card's side has closed the connection: the card is out of the reader."""
+            try: reader.receive(); return False
+            except OSError: return True
+        link.remove()
+        out = closed(); reader.drop()
+        reader.server.settimeout(1.5)
+        try: reader.server.accept(); back = True
+        except (socket.timeout, TimeoutError): back = False
+        check("vpcd: remove() takes the card out: the connection closes, and stays closed", out and not back)
+        link.insert()
+        reader.accept()
+        check("vpcd: insert() puts it back: the card connects again", reader.atr() == iso7816.DEFAULT_ATR)
+        tapping = threading.Thread(target=link.tap, kwargs={"seconds": 0.3}); tapping.start()
+        out = closed(); reader.drop(); reader.accept(); tapping.join(5)
+        check("vpcd: tap() takes the card out and puts it back", out and reader.atr() == iso7816.DEFAULT_ATR)
     except OSError as e:
         check("vpcd: the conversation", False, repr(e))
     finally:
@@ -266,7 +283,7 @@ def vpcd_checks(tmp):
     proc = subprocess.Popen([sys.executable, "-I", "-m", "cardlang.cli", "card", str(L.examples / "security-key.json"),
                              "--host", "127.0.0.1", "--port", str(reader.port), "--state", str(key_state),
                              "--backend", BACKEND if BACKEND == "pyvm" else "pyvm", "--trace"],
-                            cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+                            cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
     try:
         reader.accept(timeout=120)
         reader.control(vpcd.POWER_ON)
@@ -278,10 +295,19 @@ def vpcd_checks(tmp):
         r = reader.apdu(apdu.build(0x00, 0xA4, 0x04, 0x00, bytes.fromhex("A000000308"), 256))
         check("clc card: SELECT of the PIV applet by its short AID", sw(r) == 0x9000 and data(r)[:1] == b"\x61", r.hex())
         check("clc card: the state file is written", key_state.exists())
+        proc.stdin.write("\n"); proc.stdin.flush()                  # Enter: a tap
+        try: reader.receive(); tapped = False
+        except OSError: tapped = True
+        reader.drop(); reader.accept(timeout=30)
+        check("clc card: Enter taps the card: out of the reader, and back", tapped and reader.atr() == iso7816.DEFAULT_ATR)
+        proc.stdin.write("quit\n"); proc.stdin.flush()
+        try: proc.wait(20); quitted = proc.returncode == 0
+        except subprocess.TimeoutExpired: quitted = False
+        check("clc card: quit stops it", quitted)
     except OSError as e:
         check("clc card: the conversation", False, repr(e))
     finally:
-        proc.terminate()
+        if proc.poll() is None: proc.terminate()
         try: out = proc.communicate(timeout=20)[0]
         except subprocess.TimeoutExpired: proc.kill(); out = proc.communicate()[0]
         reader.close()

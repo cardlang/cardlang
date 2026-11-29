@@ -88,11 +88,19 @@ def find_card(timeout=90):
     return None, sorted(seen)
 
 # ------------------------------------------------------------------ FIDO2, with python-fido2 over PC/SC
+class WindowsKeepsFido(Exception):
+    """Windows answers a FIDO command over PC/SC with "access denied" unless the process runs as administrator: it keeps
+    FIDO authenticators for its own WebAuthn service. Then the FIDO2 part can't run, which is not the card's fault."""
+
 def fido2_device(reader):
+    """python-fido2's PC/SC device on the card, or None. Raises WindowsKeepsFido where Windows refuses access."""
     from fido2.pcsc import CtapPcscDevice
-    for device in CtapPcscDevice.list_devices(str(reader)):
-        return device
-    return None
+    try:
+        return CtapPcscDevice(reader.createConnection(), str(reader))
+    except Exception as e:
+        if os.name == "nt" and "0x80100027" in str(e): raise WindowsKeepsFido() from None   # SCARD_E_NO_ACCESS
+        print(f"(python-fido2's PC/SC device: {e!r})", flush=True)
+        return None
 
 def fido2_server():
     from fido2.server import Fido2Server
@@ -105,7 +113,11 @@ def fido2_client(device):
 
 def fido2_register(reader):
     from fido2.webauthn import PublicKeyCredentialUserEntity
-    device = fido2_device(reader)
+    try: device = fido2_device(reader)
+    except WindowsKeepsFido:
+        print("(FIDO2 skipped: Windows lets only an administrator send FIDO commands to a card; run this check elevated,"
+              " or test FIDO2 through a browser, which goes through Windows' own WebAuthn)", flush=True)
+        return "skipped"
     check("FIDO2: python-fido2 finds the card as a PC/SC authenticator", device is not None)
     if device is None: return None
     server = fido2_server()
@@ -121,6 +133,7 @@ def fido2_register(reader):
         device.close()
 
 def fido2_authenticate(reader, credential):
+    if credential == "skipped": return
     device = fido2_device(reader)
     if device is None or credential is None:
         check("FIDO2: after a restart, the credential authenticates", False, "no device or no credential"); return
@@ -135,7 +148,18 @@ def fido2_authenticate(reader, credential):
         device.close()
 
 # ------------------------------------------------------------------ PIV, with OpenSC
+# OpenSC's Windows installer puts its tools here, without adding the folder to the PATH.
+OPENSC_WINDOWS = pathlib.Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "OpenSC Project" / "OpenSC" / "tools"
+
+def tool(name):
+    """The path of one of OpenSC's tools, or None."""
+    found = shutil.which(name)
+    if found: return found
+    candidate = OPENSC_WINDOWS / f"{name}.exe"
+    return str(candidate) if os.name == "nt" and candidate.exists() else None
+
 def run(args, **kw):
+    args = [tool(args[0]) or args[0], *args[1:]]
     r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, **kw)
     return r.returncode, (r.stdout + r.stderr).strip()
 
@@ -260,7 +284,7 @@ def piv_sign(work, public, label):
 def main():
     work = pathlib.Path(tempfile.mkdtemp(prefix="cardlang-reader-"))
     card = CardProcess(work)
-    have_opensc = all(shutil.which(t) for t in ("opensc-tool", "piv-tool", "pkcs11-tool"))
+    have_opensc = all(tool(t) for t in ("opensc-tool", "piv-tool", "pkcs11-tool"))
     if not have_opensc: print("(OpenSC is not installed, so the PIV part is skipped)")
     try:
         card.start()

@@ -10,7 +10,9 @@ and then that many bytes:
 - anything longer is a command APDU, which the card answers with the response APDU.
 
 The link reconnects whenever the connection drops, as it does when the reader service restarts, and waits while
-vpcd isn't there.
+vpcd isn't there. vpcd shows a card in its reader exactly while a card process is connected, so taking the card out
+is closing the connection, and putting it back is connecting again: remove(), insert() and tap(). A host that wants
+the card presented after it asks, as Windows' WebAuthn does, as if the card were tapped on an NFC reader, needs that.
 """
 import socket, threading, time
 
@@ -26,14 +28,33 @@ class Link:
         self.trace = trace                          # if set, trace(direction, bytes) for every APDU and control
         self.stopping = threading.Event()
         self.connected = threading.Event()
+        self.present = threading.Event()            # the card is in the reader; cleared by remove()
+        self.present.set()
 
     def stop(self):
         self.stopping.set()
+
+    def remove(self):
+        """Take the card out of the reader: the connection closes, and the card is powered off."""
+        self.present.clear()
+
+    def insert(self):
+        """Put the card back: the link connects again."""
+        self.present.set()
+
+    def tap(self, seconds=1.0):
+        """Take the card out and put it back after a moment, as when a card is tapped on a contactless reader."""
+        self.remove()
+        self.stopping.wait(seconds)
+        self.insert()
 
     def serve(self, retry=1.0):
         """Connect, serve, and reconnect, until stopped."""
         waiting = False
         while not self.stopping.is_set():
+            if not self.present.is_set():
+                self.present.wait(0.2)
+                continue
             try:
                 sock = socket.create_connection((self.host, self.port), timeout=2)
             except OSError:
@@ -52,12 +73,14 @@ class Link:
             finally:
                 sock.close(); self.connected.clear()
                 self.card.power_off()
-            if not self.stopping.is_set():
+            if not self.present.is_set():
+                self.log("the card is out of the reader")
+            elif not self.stopping.is_set():
                 self.log("disconnected; reconnecting")
 
     def _session(self, sock):
-        sock.settimeout(0.5)                        # so stop() is noticed between messages
-        while not self.stopping.is_set():
+        sock.settimeout(0.5)                        # so stop() and remove() are noticed between messages
+        while not self.stopping.is_set() and self.present.is_set():
             message = self._receive(sock)
             if message is None: return              # vpcd closed the connection
             if len(message) == 1:
@@ -89,7 +112,7 @@ class Link:
             try:
                 chunk = sock.recv(n - len(data))
             except socket.timeout:
-                if self.stopping.is_set(): return None
+                if self.stopping.is_set() or not self.present.is_set(): return None
                 continue
             if not chunk:
                 if data or started: raise OSError("the connection closed in the middle of a message")
