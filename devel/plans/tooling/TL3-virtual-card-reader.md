@@ -153,3 +153,9 @@ The *Virtual reader* workflow runs it on Ubuntu 24.04. pcscd runs in the foregro
 - **A browser passkey through Windows' WebAuthn: works.** On webauthn.io, a passkey registered and signed in with the FIDO2 example (user-verified, 2026-11-27). Windows treats the card like an NFC key: it wants the card presented after its prompt, and a card already in the reader doesn't count. `clc card` therefore gained a tap. Enter takes the card out of the reader and puts it back, and `remove` and `insert` do it in two steps. The link closes its connection to vpcd, which then shows no card, and connects again. `vpcd.Link` has `remove()`, `insert()` and `tap()`, and `card_check.py` checks them, and Enter and `quit` through `clc card`'s input.
 
 Step 6 is done, apart from Windows' own PIV support (`NTE_BAD_KEYSET`), which is left open as described above.
+
+**Step 7 dropped 2026-11-29,** by the user's decision. The C VM is meant to be clean reference code for microcontrollers, and exporting its state to files doesn't fit it. Its persistent storage belongs to the device. A card on the C VM runs with `--no-state`, and `VirtualCard.open()` refuses a state file for it, with a hint to use pyvm. The Linux reader job runs on pyvm only.
+
+**Step 8 done 2026-11-29.** The guide's chapter 7 ends with *Talking to real software*. It covers the virtual reader, a card file giving `pincheck` a proprietary AID, `clc card` with `--trace`, tapping, and the example security key, and it points to the card README for installing the reader. The FIDO2 example's README says what works against real clients, as the PIV one already does. The root README's layout lists the virtual card. The card README explains why only the Python VM saves its state. The extension's DEVELOPMENT.md is about the extension, so it gets no line.
+
+TL3 is done, apart from Windows' own PIV support (step 6), which is left open.

@@ -25,6 +25,10 @@ A FIDO2 authenticator for CTAP 2.0 over NFC, written in CardLang against the Bas
 - The signature counter is checked arithmetic. At 2^32 it traps, and every later assertion fails.
 - The PIN token is kept in `session` state, as bytes as well as a key. It is cleared at power-on and reset, but sits in application memory between commands.
 
+## Against real host software
+
+Behind a virtual smart card reader, the applet works with real FIDO2 clients. Yubico's python-fido2 registers a WebAuthn credential over PC/SC and authenticates with it, and its own server verifies both steps. On Windows, a browser registers a passkey on webauthn.io and signs in with it, going through Windows' WebAuthn. The checks do the same in `tests/fido2_client_check.py` and `tests/reader_check.py`. To serve the applet to a reader yourself, see `clc card` in `src/cardlang/card/README.md`.
+
 ## Files
 
 In the order of `cardlang.json`:
