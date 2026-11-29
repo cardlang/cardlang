@@ -12,10 +12,17 @@ frames' saved return addresses and frame pointers (BC-22), with the scenario ste
 are the parameters and locals in scope, the globals, and the elements and fields of arrays, views and structs.
 
 The adapter itself knows the protocol and the VM: breakpoints in `.card` files, stepping, frames and values. What a
-session runs is its driver's business. The scenario driver runs a scenario file.
+session runs is its driver's business:
+- the scenario driver runs a scenario file;
+- the card driver serves a card file's card to the virtual smart card reader vpcd (src/cardlang/card/README.md), so
+  real host software sends the commands, and a breakpoint stops the card in the middle of one. Its bottom frame is
+  the command in progress; the exception filter "Each command" stops before an applet sees a command; the custom
+  requests tap, remove and insert take the card out of the reader and put it back.
 
-Launch arguments: {"scenario": path, "program": project directory or .card file (default: the scenario's
-directory), "stopOnEntry": bool}. Run with: uv run cardlang-dap
+Launch arguments, for a scenario: {"scenario": path, "program": project directory or .card file (default: the
+scenario's directory), "stopOnEntry": bool}. For a card: {"card": card file, "state": state file (default: the card
+file's), "noState": bool, "host": vpcd's host, "port": vpcd's port, "stopOnEntry": bool}.
+Run with: uv run cardlang-dap
 """
 import sys, os, struct, pathlib, threading, traceback
 from cardlang import jsonrpc
@@ -91,6 +98,80 @@ class ScenarioDriver:
         return {"id": 1000, "name": "scenario step", "line": self.line, "column": 1,
                 "source": {"name": self.scenario.name, "path": str(self.scenario)}}
 
+class CardDriver:
+    """A session that serves a card file's card to vpcd. Each applet runs on the Python VM. The commands come from
+    whatever host software talks to the reader; the session ends when VS Code stops it."""
+
+    def __init__(self, adapter, a):
+        from cardlang.card import card as cards, state
+        from cardlang.harness import backends
+        self.adapter = adapter
+        self.file = pathlib.Path(a["card"]).resolve()
+        try:
+            self.vc = cards.load(self.file, "pyvm")
+        except (cards.CardFileError, backends.BuildError) as e:
+            raise LaunchError(f"the card can't be built: {e}") from None
+        self.vc.seed(os.urandom(32))
+        path = None if a.get("noState") else (pathlib.Path(a["state"]).resolve() if a.get("state") else self.vc.state_file)
+        try:
+            results = self.vc.open(path)
+        except state.StateError as e:
+            raise LaunchError(str(e)) from None
+        self.state, self.installs = path, results
+        self.host, self.port = a.get("host", "localhost"), int(a.get("port", 35963))
+        self.link = None
+        self.command = None             # the APDU being handled, or None between commands
+
+    owns = staticmethod(lambda path: False)
+
+    def applets(self):
+        names = [a.name for a in self.vc.applets]
+        return [(a.name if names.count(a.name) == 1 else f"{a.name} {a.aid.hex().upper()}", a.backend)
+                for a in self.vc.applets]
+
+    def run(self):
+        from cardlang.card import vpcd
+        ad = self.adapter
+        for name, outcome in self.installs:
+            if outcome[0] != "ok": ad.out(f"{name} did not install: {outcome}", "stderr")
+        for a in self.vc.applets:
+            ad.out(f"{a.name:12} AID {a.aid.hex(' ').upper()}" + ("" if a.installed else "  (not installed)"))
+        ad.out(f"state: {self.state} (it holds private keys in the clear: test keys only)" if self.state else
+               "state: none, nothing is kept")
+        names = {vpcd.POWER_OFF: "power off", vpcd.POWER_ON: "power on", vpcd.RESET: "reset", vpcd.GET_ATR: "ATR"}
+        def trace(direction, data):
+            if direction == "*": ad.out(names.get(data[0], f"control {data[0]:02X}")); return
+            ad.out(f"{direction} {data.hex(' ').upper()}")
+            if direction == ">":
+                self.command = bytes(data)
+                if "commands" in ad.filters or ad.mode == "entry":
+                    selected = self.vc.selected
+                    target = next((t for t in ad.targets if selected and t.card is selected.backend), None)
+                    ad.stop("exception" if ad.mode != "entry" else "entry", None,
+                            f"command {data[:4].hex(' ').upper()}", target)
+            else:
+                self.command = None
+        self.vc.log = lambda text: ad.out(f"  {text}")
+        self.link = vpcd.Link(self.vc, self.host, self.port, log=ad.out, trace=trace)
+        self.link.serve()
+        return 0
+
+    def stop(self):
+        if self.link: self.link.stop()
+
+    def tap(self, what):
+        """tap, remove or insert, on the link: tap takes a second, so it runs on a thread of its own."""
+        if self.link is None: return False
+        if what == "tap": threading.Thread(target=self.link.tap, daemon=True).start()
+        elif what == "remove": self.link.remove()
+        elif what == "insert": self.link.insert()
+        else: return False
+        return True
+
+    def bottom_frame(self):
+        name = f"command {self.command.hex(' ').upper()}" if self.command else "waiting for a command"
+        return {"id": 1000, "name": name[:80], "line": 0, "column": 0, "presentationHint": "label"}
+
 def addr(region, off): return (region << 29) | off
 
 class Target:
@@ -147,14 +228,17 @@ class Adapter:
                                "supportsTerminateRequest": True,
                                "exceptionBreakpointFilters": [
                                    {"filter": "traps", "label": "Traps", "default": True},
-                                   {"filter": "expect", "label": "Failed expectations", "default": True}]})
+                                   {"filter": "expect", "label": "Failed expectations", "default": True},
+                                   {"filter": "commands", "label": "Each command", "default": False,
+                                    "description": "On a card: stop when a command arrives, before an applet sees it"}]})
             self.event("initialized")
         elif cmd == "launch": self.launch(req, a)
         elif cmd == "setBreakpoints": self.respond(req, {"breakpoints": self.set_breakpoints(a)})
         elif cmd == "setExceptionBreakpoints": self.filters = set(a.get("filters", [])); self.respond(req, {})
         elif cmd == "configurationDone":
             self.respond(req); threading.Thread(target=self.run, daemon=True).start()
-        elif cmd == "threads": self.respond(req, {"threads": [{"id": THREAD, "name": "applet"}]})
+        elif cmd == "threads":
+            self.respond(req, {"threads": [{"id": THREAD, "name": "card" if isinstance(self.driver, CardDriver) else "applet"}]})
         elif cmd == "stackTrace":
             frames = self.frames(); self.respond(req, {"stackFrames": frames, "totalFrames": len(frames)})
         elif cmd == "scopes": self.respond(req, {"scopes": self.scopes(a["frameId"])})
@@ -164,8 +248,13 @@ class Adapter:
             self.go({"continue": "run", "next": "over", "stepIn": "in", "stepOut": "out"}[cmd])
             self.respond(req, {"allThreadsContinued": True} if cmd == "continue" else None)
         elif cmd == "pause": self.mode = "pause"; self.respond(req)
+        elif cmd in ("tap", "remove", "insert"):
+            ok = hasattr(self.driver, "tap") and self.driver.tap(cmd)
+            self.respond(req, ok=ok, message=None if ok else "only a card session has a card to tap")
         elif cmd in ("disconnect", "terminate"):
-            self.aborted = True; self.resume.set(); self.respond(req)
+            self.aborted = True; self.resume.set()
+            if hasattr(self.driver, "stop"): self.driver.stop()
+            self.respond(req)
             if cmd == "disconnect": self.finish(0)
             else: self.event("terminated")
         else: self.respond(req, ok=False, message=f"not supported: {cmd}")
@@ -192,8 +281,8 @@ class Adapter:
             for bp in self.resolve(path): self.event("breakpoint", {"reason": "changed", "breakpoint": bp})
 
     def make_driver(self, a):
-        """The driver for a launch request's arguments."""
-        return ScenarioDriver(self, a)
+        """The driver for a launch request's arguments: a card file's card, or a scenario."""
+        return CardDriver(self, a) if a.get("card") else ScenarioDriver(self, a)
 
     def set_breakpoints(self, a):
         path = a["source"].get("path", ""); lines = [b["line"] for b in a.get("breakpoints", [])]

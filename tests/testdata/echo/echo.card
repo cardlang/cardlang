@@ -53,6 +53,12 @@ command process(request: ref u8[], response: inout u8[]) -> u32 {
     } else if ins == 0x06 {
         // The persistent key's public point.
         return card.key.export_public(KEY, inout response);
+    } else if ins == 0x07 {
+        // P1 plus one, which traps when P1 is FF: a trap for the debugger's checks.
+        var value: u8 = request[2];
+        value += 1;
+        response[0] = value;
+        return Ok(1);
     }
     return Err(EchoError.InsNotSupported);
 }

@@ -99,3 +99,18 @@ Each step ends with `run_checks` passing, and is committed on its own when the u
 - **Drivers:** `launch` gets its driver from `make_driver`, which the card driver will use.
 
 `dap_check.py` keeps its 16 checks and gains 6, with an in-process adapter and a driver of the check's own, over two copies of the echo applet.
+
+**Step 3 done 2026-11-29.** `CardDriver` in `src/cardlang/dap/adapter.py` takes `{"card": file}`, with optional `state`, `noState`, `host`, `port` and `stopOnEntry`.
+- **Building:** it builds the card on the Python VM, seeds it from the operating system, and opens the state file, then serves the card with `vpcd.Link` on the runner thread.
+- **The Debug Console** gets the applets, the state file, and the link's connection events. It also gets each APDU and response, and the card's log, with the source line of any trap.
+- **Frames:** the bottom frame is the command in progress, or "waiting for a command". Applets that share a name are told apart by their AIDs.
+- **Each command,** a new exception filter that's off by default, stops before an applet sees a command. `stopOnEntry` stops at the first command.
+- **Requests:** the custom requests `tap`, `remove` and `insert` reach the link. `disconnect` and `terminate` stop it.
+- **The thread** is called "card".
+
+The stand-in vpcd is now `tests/standin_vpcd.py`, shared by `card_check.py` and `dap_check.py`. The echo applet gained INS 07, which traps when P1 is FF. `dap_check.py` gains a card session against the stand-in, playing the host, with 11 checks:
+- a breakpoint stops the second applet in the middle of the host's command, with the command as the bottom frame and the locals readable;
+- after continuing, the host gets its answer;
+- Each command stops before the applet runs;
+- a trap stops at its line, and the host gets `6F00`;
+- `tap` takes the card out and puts it back.

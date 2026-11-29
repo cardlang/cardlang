@@ -10,6 +10,10 @@ Starts the debug adapter, cardlang.dap.adapter, as VS Code would, and debugs two
 - two applets, in-process, with a driver of the check's own: two copies of the echo applet (tests/testdata/echo/).
   One breakpoint resolves in both; a command to each stops in that applet, with frames named after it; a step stays in
   the applet it started in.
+- a card session: the adapter serves tests/testdata/echo-card.json to a stand-in for vpcd (tests/standin_vpcd.py),
+  which plays the host. A breakpoint stops the second applet in the middle of the host's command, with the command as
+  the bottom frame; after continuing, the host gets its answer. "Each command" stops before the applet runs; a trap
+  stops at its line; the tap request takes the card out of the reader and puts it back.
 Usage: uv run python -I tests/dap_check.py .
 """
 import sys, json, pathlib, subprocess, queue, time, threading
@@ -122,6 +126,73 @@ def two_applets(repo, check):
     request("continue", {"threadId": 1})
     check("two applets: the session ends", wait("exited")["body"]["exitCode"] == 0)
 
+def card_session(repo, check):
+    sys.path.insert(0, str(HERE))                                   # python -I leaves the tests' folder out
+    from standin_vpcd import StandInVpcd
+    from cardlang.card import apdu, vpcd
+    L = layout.at(repo)
+    echo = (L.tests / "testdata" / "echo" / "echo.card").resolve()
+    lines = echo.read_text(encoding="utf-8").splitlines()
+    echo_line = next(n for n, l in enumerate(lines, 1) if "response[0..n] = request" in l)
+    trap_line = next(n for n, l in enumerate(lines, 1) if "value += 1;" in l)
+    second = bytes.fromhex("F0434C020100")
+    reader = StandInVpcd()
+    c = Client(repo)
+    def host(raw):
+        """Send a command from a thread, since the answer waits while the card is stopped."""
+        box = {}
+        th = threading.Thread(target=lambda: box.update(r=reader.apdu(raw)), daemon=True); th.start()
+        return th, box
+    try:
+        c.request("initialize", {"adapterID": "cardlang"}); c.wait("initialized")
+        r = c.request("launch", {"card": str(L.tests / "testdata" / "echo-card.json"), "noState": True,
+                                 "host": "127.0.0.1", "port": reader.port})
+        check("card: launch", r["success"], r.get("message"))
+        r = c.request("setBreakpoints", {"source": {"path": str(echo)}, "breakpoints": [{"line": echo_line}]})
+        check("card: the breakpoint is verified", r["body"]["breakpoints"][0]["verified"], r["body"])
+        c.request("setExceptionBreakpoints", {"filters": ["traps"]}); c.request("configurationDone")
+        reader.accept(); reader.control(vpcd.POWER_ON)
+        r = reader.apdu(apdu.build(0x00, 0xA4, 0x04, 0x00, second, 256))
+        check("card: the host selects the second applet", r[-2:] == b"\x90\x00", r.hex())
+
+        th, box = host(apdu.build(0x00, 0x01, 0, 0, b"abc", 256))
+        e = c.wait("stopped"); st = c.stack(); v = c.locals()
+        check("card: the host's command stops at the breakpoint, in the second applet, with the command as the bottom frame",
+              e["body"]["reason"] == "breakpoint" and st[0]["name"] == "echo F0434C020100: process" and st[0]["line"] == echo_line
+              and st[-1]["name"].startswith("command 00 01 00 00 03 61 62 63"), [(f["name"], f["line"]) for f in st])
+        check("card: its locals read", v.get(("Locals", "n")) == "3", v)
+        c.request("setBreakpoints", {"source": {"path": str(echo)}, "breakpoints": []})
+        c.request("continue", {"threadId": 1}); th.join(30)
+        check("card: after continuing, the host gets its answer", box.get("r") == b"abc\x90\x00", box)
+
+        c.request("setExceptionBreakpoints", {"filters": ["traps", "commands"]})
+        th, box = host(apdu.build(0x00, 0x02, 0, 0, ne=256))
+        e = c.wait("stopped"); st = c.stack()
+        check("card: Each command stops before the applet runs", e["body"]["reason"] == "exception"
+              and e["body"].get("text") == "command 00 02 00 00" and len(st) == 1, (e["body"], st))
+        c.request("setExceptionBreakpoints", {"filters": ["traps"]}); c.request("continue", {"threadId": 1}); th.join(30)
+        check("card: and the command then runs", (box.get("r") or b"")[-2:] == b"\x90\x00", box)
+
+        th, box = host(apdu.build(0x00, 0x07, 0xFF, 0, ne=256))
+        e = c.wait("stopped"); st = c.stack()
+        check("card: a trap stops at its line", e["body"].get("text") == "trap OVERFLOW" and st[0]["line"] == trap_line,
+              (e["body"], [(f["name"], f["line"]) for f in st]))
+        c.request("continue", {"threadId": 1}); th.join(30)
+        check("card: and the host gets the trap's status word", box.get("r") == b"\x6F\x00", box)
+
+        r = c.request("tap", {})
+        try: reader.receive(); out = False
+        except OSError: out = True
+        reader.drop(); reader.accept()
+        check("card: the tap request takes the card out of the reader and puts it back",
+              r["success"] and out and reader.atr() == bytes.fromhex("3B888001436172644C616E6719"), r)
+    except (OSError, TimeoutError, KeyError) as e:
+        check("card: the session", False, repr(e))
+    finally:
+        try: c.close()
+        except Exception: c.p.kill()
+        reader.close()
+
 def main(repo):
     ok = True
     def check(name, passed, detail=""):
@@ -188,6 +259,7 @@ def main(repo):
     e = c.wait("exited"); check("and its scenario passes", e["body"]["exitCode"] == 0, c.output[-1:])
     c.close()
     two_applets(repo, check)
+    card_session(repo, check)
     print("ALL PASS" if ok else "FAILURES")
     return ok
 
