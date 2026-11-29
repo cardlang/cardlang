@@ -5,7 +5,9 @@
 //   package in the CardLang repository, started through uv and spoken to with vscode-languageclient.
 // - Build Applet, Check Applet and Run Scenario run the command clc as tasks; build errors also go to the Problems
 //   panel through the $cardlang problem matcher.
-// - Debugging runs the command cardlang-dap.
+// - Debugging runs the command cardlang-dap, on a scenario or on a card file.
+// - A card file (a .json with a list of applets) gets Debug Card and Run Card: its applets behind the virtual smart
+//   card reader, debugged, or served by clc card in a terminal. Tap, Remove and Insert Card act on either.
 // Each command runs through uv, in one of two environments:
 // - the CardLang repository's, when the workspace is the repository or cardlang.repository names it: uv run --project;
 // - else the toolchain bundled in this extension (toolchain/), once the user has agreed to set it up: toolchain.js
@@ -23,6 +25,9 @@ let output = null;
 let tools = null;          // how to run a command: { uv, run(command, args) -> { args, env }, cwd }, or null
 let settingUp = null;      // the setup in progress, if any
 const DECLINED = "cardlang.setupDeclined";
+let cardTerminal = null;   // the Run Card terminal, while it's open
+const cardSessions = new Set();   // card debug sessions that are running
+let tapButton = null;      // the status bar button, shown while a card runs
 
 /** Whether dir holds the CardLang repository: a pyproject.toml whose project is named cardlang. */
 function isRepository(dir) {
@@ -164,6 +169,45 @@ function activeFile(languageId) {
   return editor.document;
 }
 
+/** Whether a document is a card file: JSON whose top level lists applets, each with a program and an AID. */
+function isCardDocument(doc) {
+  if (!doc || doc.uri.scheme !== "file" || !/\.jsonc?$/i.test(doc.uri.fsPath)) return false;
+  try {
+    const card = JSON.parse(doc.getText());
+    return !!card && Array.isArray(card.applets) && card.applets.length > 0 &&
+      card.applets.every((a) => a && typeof a.program === "string" && typeof a.aid === "string");
+  } catch (e) { return false; }
+}
+
+function updateCardContext() {
+  const editor = vscode.window.activeTextEditor;
+  vscode.commands.executeCommand("setContext", "cardlang.isCardFile", !!editor && isCardDocument(editor.document));
+}
+
+function updateCardRunning() {
+  const running = cardSessions.size > 0 || cardTerminal !== null;
+  vscode.commands.executeCommand("setContext", "cardlang.cardRunning", running);
+  if (tapButton) running ? tapButton.show() : tapButton.hide();
+}
+
+/** The card file to act on: the given one, else the active editor's, if it's a card file. */
+function cardFile(uri) {
+  if (uri && uri.fsPath) return uri.fsPath;
+  const editor = vscode.window.activeTextEditor;
+  if (editor && isCardDocument(editor.document)) return editor.document.uri.fsPath;
+  vscode.window.showInformationMessage("CardLang: open a card file first, a .json file that lists applets.");
+  return null;
+}
+
+/** Tap, remove or insert the card: in a card being debugged, else in the Run Card terminal. */
+async function actOnCard(what) {
+  const active = vscode.debug.activeDebugSession;
+  const session = active && cardSessions.has(active) ? active : [...cardSessions][0];
+  if (session) { await session.customRequest(what); return; }
+  if (cardTerminal) { cardTerminal.sendText(what === "tap" ? "" : what, true); return; }
+  vscode.window.showInformationMessage("CardLang: no card is running. Use Debug Card or Run Card on a card file.");
+}
+
 async function startClient() {
   const run = tools.run("cardlang-lsp", []);
   const server = { command: tools.uv, args: run.args, options: { cwd: tools.cwd, env: { ...process.env, ...run.env } } };
@@ -190,6 +234,54 @@ async function activate(context) {
     if (save) await vscode.workspace.saveAll(false);
     return programOf(doc.uri.fsPath);
   };
+  // Card files: the buttons follow the active editor; the tap button follows the running cards.
+  tapButton = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
+  tapButton.text = "$(credit-card) Tap card";
+  tapButton.tooltip = "Take the card out of the virtual reader and put it back";
+  tapButton.command = "cardlang.tapCard";
+  context.subscriptions.push(
+    tapButton,
+    vscode.window.onDidChangeActiveTextEditor(updateCardContext),
+    vscode.workspace.onDidChangeTextDocument((e) => {
+      const editor = vscode.window.activeTextEditor;
+      if (editor && e.document === editor.document) updateCardContext();
+    }),
+    vscode.debug.onDidStartDebugSession((s) => {
+      if (s.type === "cardlang" && s.configuration.card) { cardSessions.add(s); updateCardRunning(); }
+    }),
+    vscode.debug.onDidTerminateDebugSession((s) => { if (cardSessions.delete(s)) updateCardRunning(); }),
+    vscode.window.onDidCloseTerminal((term) => { if (term === cardTerminal) { cardTerminal = null; updateCardRunning(); } }),
+  );
+  updateCardContext();
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand("cardlang.debugCard", async (uri) => {
+      const file = cardFile(uri);
+      if (!file || !(await ready())) return;
+      await vscode.workspace.saveAll(false);
+      await vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file)),
+        { type: "cardlang", request: "launch", name: `Debug ${path.basename(file)}`, card: file });
+    }),
+    vscode.commands.registerCommand("cardlang.runCard", async (uri) => {
+      const file = cardFile(uri);
+      if (!file || !(await ready())) return;
+      if (cardTerminal) {
+        cardTerminal.show();
+        vscode.window.showInformationMessage("CardLang: a card is already running; close its terminal first.");
+        return;
+      }
+      await vscode.workspace.saveAll(false);
+      const run = tools.run("clc", ["card", file]);
+      cardTerminal = vscode.window.createTerminal({ name: `Card: ${path.basename(file)}`, shellPath: tools.uv,
+        shellArgs: run.args, cwd: path.dirname(file), env: run.env });
+      cardTerminal.show();
+      updateCardRunning();
+    }),
+    vscode.commands.registerCommand("cardlang.tapCard", () => actOnCard("tap")),
+    vscode.commands.registerCommand("cardlang.removeCard", () => actOnCard("remove")),
+    vscode.commands.registerCommand("cardlang.insertCard", () => actOnCard("insert")),
+  );
+
   context.subscriptions.push(
     vscode.commands.registerCommand("cardlang.build", async () => {
       const p = await program(true);
@@ -238,18 +330,22 @@ async function activate(context) {
       },
     }),
     vscode.debug.registerDebugConfigurationProvider("cardlang", {
-      // F5 without a launch.json: debug the scenario in the editor.
+      // F5 without a launch.json: debug the scenario or the card file in the editor.
       resolveDebugConfiguration(folder, config) {
         if (!config.type && !config.request && !config.name) {
+          const editor = vscode.window.activeTextEditor;
+          if (editor && isCardDocument(editor.document)) {
+            return { type: "cardlang", request: "launch", name: "Debug card", card: editor.document.uri.fsPath };
+          }
           const doc = activeFile("cardlang-scenario");
           if (!doc) {
-            vscode.window.showInformationMessage("CardLang: open a scenario file to debug, or add a launch configuration.");
+            vscode.window.showInformationMessage("CardLang: open a scenario or a card file to debug, or add a launch configuration.");
             return undefined;
           }
           return { type: "cardlang", request: "launch", name: "Debug scenario", scenario: doc.uri.fsPath };
         }
-        if (!config.scenario) {
-          vscode.window.showErrorMessage("CardLang: the launch configuration needs a \"scenario\".");
+        if (!config.scenario && !config.card) {
+          vscode.window.showErrorMessage("CardLang: the launch configuration needs a \"scenario\" or a \"card\".");
           return undefined;
         }
         return config;

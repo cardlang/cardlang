@@ -62,9 +62,18 @@ def main(repo):
     unregistered = [c for c in cmds if f'registerCommand("{c}"' not in js]
     check("every contributed command is registered in extension.js", not unregistered, str(unregistered))
     dbg = (contrib.get("debuggers") or [{}])[0]
-    check("the debugger contribution", dbg.get("type") == "cardlang" and dbg["configurationAttributes"]["launch"]["required"] == ["scenario"]
+    launch = dbg.get("configurationAttributes", {}).get("launch", {})
+    check("the debugger contribution: a launch names a scenario or a card", dbg.get("type") == "cardlang"
+          and {"scenario", "card", "state", "noState", "port", "host"} <= set(launch.get("properties", {})) and "required" not in launch
           and {b["language"] for b in contrib.get("breakpoints", [])} == {"cardlang", "cardlang-scenario"}
           and 'registerDebugAdapterDescriptorFactory("cardlang"' in js and 'tools.run("cardlang-dap"' in js, str(dbg.get("type")))
+    menus = [m for ms in contrib.get("menus", {}).values() for m in ms] + contrib.get("keybindings", [])
+    unknown = [m["command"] for m in menus if m["command"] not in cmds]
+    card_ui = {"cardlang.debugCard", "cardlang.runCard", "cardlang.tapCard", "cardlang.removeCard", "cardlang.insertCard"}
+    check("menus and keybindings name contributed commands, and the card commands are there", not unknown and card_ui <= set(cmds), str(unknown))
+    keys = {w for m in menus for w in re.findall(r"cardlang\.\w+", m.get("when", ""))}
+    unset = [k for k in keys if f'"setContext", "{k}"' not in js]
+    check("every context key a menu uses is set by the extension", not unset, str(unset))
     scripts = tomllib.loads((layout.at(repo).root / "pyproject.toml").read_text(encoding="utf-8")).get("project", {}).get("scripts", {})
     used = set(re.findall(r'tools\.run\("([\w-]+)"', js))
     check("the extension runs only commands the package installs", used == {"clc", "cardlang-lsp", "cardlang-dap"} and used <= set(scripts),

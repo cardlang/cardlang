@@ -114,3 +114,13 @@ The stand-in vpcd is now `tests/standin_vpcd.py`, shared by `card_check.py` and 
 - Each command stops before the applet runs;
 - a trap stops at its line, and the host gets `6F00`;
 - `tap` takes the card out and puts it back.
+
+**Step 4 built 2026-11-29.** The extension recognises a card file by its content: a `.json` file whose top level lists applets, each with a `program` and an `aid`. That sets the context key `cardlang.isCardFile` for the active editor.
+- **Buttons:** a card file gets *Debug Card* and *Run Card* in the editor title and the command palette. F5 runs *Debug Card*, through a keybinding limited to card files, not by declaring the debugger for every JSON file.
+- **Debug Card** starts a `cardlang` launch with `card`. Without a launch.json, F5's configuration provider also picks the card file in the editor. A launch configuration needs a `scenario` or a `card`, and the debugger contributes the card's attributes and a snippet.
+- **Run Card** opens a terminal running `clc card` on the file, through the toolchain lookup, so Enter in it taps the card.
+- **Tapping:** *Tap Card*, *Remove Card* and *Insert Card* send the custom request to a card being debugged, or the word to the Run Card terminal. While either runs, `cardlang.cardRunning` is set, and a status bar button, *Tap card*, is shown.
+
+There's no activation event for JSON files, which would start the language server in any workspace with JSON. Card files sit in CardLang workspaces, which activate the extension. `check_extension.py` checks the launch attributes, that menus and the keybinding name contributed commands, and that the extension sets every context key a menu uses. The `.vsix` packages. Not yet tried in VS Code: that's the user's check in step 6.
+
+**Step 6, on Windows (2026-11-29, by the user):** with the `.vsix` of step 4 installed, *Debug Card* on `examples/security-key.json` started the card. A passkey registration on webauthn.io stopped at a breakpoint in the FIDO2 applet, and after continuing, the passkey registered. The browser waited for the card while it was stopped, at least for as long as this pause lasted. Measuring the longer pauses of §4 is still to do.
