@@ -11,6 +11,9 @@ Stepping is by statement: step over, step in and step out compare frame pointers
 frames' saved return addresses and frame pointers (BC-22), with the scenario step as the bottom frame. Variables
 are the parameters and locals in scope, the globals, and the elements and fields of arrays, views and structs.
 
+The adapter itself knows the protocol and the VM: breakpoints in `.card` files, stepping, frames and values. What a
+session runs is its driver's business. The scenario driver runs a scenario file.
+
 Launch arguments: {"scenario": path, "program": project directory or .card file (default: the scenario's
 directory), "stopOnEntry": bool}. Run with: uv run cardlang-dap
 """
@@ -25,6 +28,65 @@ REGION = {"STACK": vm.STACK, "PERSISTENT": vm.PERSISTENT, "SESSION": vm.SESSION,
 class Abort(Exception):
     """Raised in the runner thread to end the session."""
 
+class LaunchError(Exception):
+    """A session that can't start: the message for VS Code, and diagnostics for the Debug Console."""
+    def __init__(self, message, details=()):
+        super().__init__(message); self.details = list(details)
+
+class ScenarioDriver:
+    """A session that runs a scenario file against one applet. Its scenario lines take breakpoints too, which stop
+    before that step, and its bottom frame is the scenario step that is running."""
+
+    def __init__(self, adapter, a):
+        from cardlang import cli as clc
+        from cardlang.harness import backends
+        from cardlang.front import diagnose
+        self.adapter = adapter
+        self.scenario = pathlib.Path(a["scenario"]).resolve()
+        given = a.get("program") or str(self.scenario.parent)
+        paths = given if isinstance(given, list) else [given]
+        prog = clc.Program([str(pathlib.Path(p).resolve()) for p in paths])
+        prog.files = [f.resolve() for f in prog.files]
+        ds = diagnose.check(prog.files, prog.binding, prog.kind)
+        if ds:
+            raise LaunchError("the program does not compile: " + diagnose.format_diagnostic(ds[0]),
+                              [diagnose.format_diagnostic(d) for d in ds])
+        self.program = prog
+        self.card = backends.build("pyvm", prog.files, prog.binding)
+        self.line = 0                   # the scenario line that is running
+
+    @staticmethod
+    def owns(path):
+        """Whether breakpoints in this file are the driver's, not code breakpoints."""
+        return path.endswith((".scenario", "scenario.txt")) or path.endswith(".txt")
+
+    def run(self):
+        """Run the scenario; return the exit status."""
+        from cardlang.harness import scenario
+        from cardlang import cli as clc
+        ad = self.adapter
+        def before(lineno, step_name, words):
+            self.line = lineno; ad.where = None
+            if lineno in ad.scenario_breaks or ad.mode == "entry": ad.stop("breakpoint" if ad.mode != "entry" else "entry")
+        def trace(lineno, step_name, words, outcome):
+            if step_name == "expect":
+                _, want, got = outcome
+                ad.out(f"{self.scenario.name}:{lineno}: {'ok  ' if want == got else 'FAIL'} expect {' '.join(words)}"
+                       + ("" if want == got else f"  (got {got})"))
+                if want != got and "expect" in ad.filters: ad.stop("exception", None, f"expect failed: got {got}")
+            else:
+                res = clc.describe(outcome)
+                if outcome and outcome[0] == "trap" and self.card.trap_position():
+                    f, l = self.card.trap_position(); res += f" at {pathlib.Path(f).name}:{l}"
+                ad.out(f"{self.scenario.name}:{lineno}: {step_name} {' '.join(words)[:60]}" + (f"  -> {res}" if res else ""))
+        failed = scenario.run_scenario(self.card, self.scenario.read_text(encoding="utf-8"), trace, before)
+        ad.out(f"{self.scenario.name}: " + ("passed" if failed is None else "FAILED, " + failed) + " (pyvm)")
+        return 0 if failed is None else 1
+
+    def bottom_frame(self):
+        return {"id": 1000, "name": "scenario step", "line": self.line, "column": 1,
+                "source": {"name": self.scenario.name, "path": str(self.scenario)}}
+
 def addr(region, off): return (region << 29) | off
 
 class Adapter:
@@ -35,7 +97,7 @@ class Adapter:
         self.scenario_breaks = set()   # scenario line numbers
         self.filters = {"traps", "expect"}
         self.resume = threading.Event(); self.mode = "run"; self.start_fp = 0; self.skip_pc = None
-        self.paused = False; self.aborted = False; self.scenario_line = 0; self.where = None
+        self.paused = False; self.aborted = False; self.where = None; self.driver = None
         self.refs = {}; self.card = None; self.info = None; self.args = {}
         self.bp_ids = {}               # (path, requested line) -> breakpoint id, so later resolution can update it
 
@@ -93,24 +155,15 @@ class Adapter:
 
     # ---------------------------------------------------------------- launching
     def launch(self, req, a):
-        from cardlang import cli as clc
-        from cardlang.harness import backends
-        from cardlang.front import diagnose
         self.args = a
         try:
-            self.scenario = pathlib.Path(a["scenario"]).resolve()
-            given = a.get("program") or str(self.scenario.parent)
-            paths = given if isinstance(given, list) else [given]
-            prog = clc.Program([str(pathlib.Path(p).resolve()) for p in paths])
-            prog.files = [f.resolve() for f in prog.files]
-            ds = diagnose.check(prog.files, prog.binding, prog.kind)
-            if ds:
-                for d in ds: self.out(diagnose.format_diagnostic(d), "stderr")
-                self.respond(req, ok=False, message="the program does not compile: " + diagnose.format_diagnostic(ds[0])); return
-            self.card = backends.build("pyvm", prog.files, prog.binding)
+            self.driver = ScenarioDriver(self, a)
+            self.card = self.driver.card
             self.info = debuginfo.DebugInfo.of(self.card.image)
             self.row_offsets = {off for off, _, _ in self.info.lines}
-            self.program = prog
+        except LaunchError as e:
+            for d in e.details: self.out(d, "stderr")
+            self.respond(req, ok=False, message=str(e)); return
         except Exception as e:
             self.respond(req, ok=False, message=f"launch failed: {e}"); self.out(traceback.format_exc(), "stderr"); return
         self.mode = "entry" if a.get("stopOnEntry") else "run"
@@ -121,7 +174,7 @@ class Adapter:
     def set_breakpoints(self, a):
         path = a["source"].get("path", ""); lines = [b["line"] for b in a.get("breakpoints", [])]
         key = os.path.normcase(os.path.abspath(path))
-        if key.endswith((".scenario", "scenario.txt")) or key.endswith(".txt"):
+        if ScenarioDriver.owns(key):
             self.scenario_breaks = set(lines)
             return [{"verified": True, "line": l} for l in lines]
         for offs in self.breakpoints.get(key, {}).values(): self.code_breaks -= set(offs)   # the file's old ones
@@ -151,7 +204,6 @@ class Adapter:
 
     # ---------------------------------------------------------------- running
     def run(self):
-        from cardlang.harness import scenario
         orig_step, orig_cleanup = vm.step, vm.cleanup_after_trap
         def step(ctx, name, ops, next_pc, natives):
             self.check(ctx); return orig_step(ctx, name, ops, next_pc, natives)
@@ -162,26 +214,8 @@ class Adapter:
                 self.stop("exception", ctx, f"trap {kind}")
             return orig_cleanup(ctx, natives)
         vm.step, vm.cleanup_after_trap = step, cleanup
-        failed = None
-        def before(lineno, step_name, words):
-            self.scenario_line = lineno; self.where = None
-            if lineno in self.scenario_breaks or self.mode == "entry": self.stop("breakpoint" if self.mode != "entry" else "entry")
-        def trace(lineno, step_name, words, outcome):
-            from cardlang import cli as clc
-            if step_name == "expect":
-                _, want, got = outcome
-                self.out(f"{self.scenario.name}:{lineno}: {'ok  ' if want == got else 'FAIL'} expect {' '.join(words)}"
-                         + ("" if want == got else f"  (got {got})"))
-                if want != got and "expect" in self.filters: self.stop("exception", None, f"expect failed: got {got}")
-            else:
-                res = clc.describe(outcome)
-                if outcome and outcome[0] == "trap" and self.card.trap_position():
-                    f, l = self.card.trap_position(); res += f" at {pathlib.Path(f).name}:{l}"
-                self.out(f"{self.scenario.name}:{lineno}: {step_name} {' '.join(words)[:60]}" + (f"  -> {res}" if res else ""))
         try:
-            failed = scenario.run_scenario(self.card, self.scenario.read_text(encoding="utf-8"), trace, before)
-            self.out(f"{self.scenario.name}: " + ("passed" if failed is None else "FAILED, " + failed) + " (pyvm)")
-            status = 0 if failed is None else 1
+            status = self.driver.run()
         except Abort:
             status = 1
         except Exception:
@@ -236,8 +270,7 @@ class Adapter:
                 ret_pc, caller_fp = struct.unpack_from("<II", ctx.stack, fp)
                 if ret_pc == vm.RET_NONE or k > 64: break
                 pc, fp = ret_pc, caller_fp; k += 1
-        out.append({"id": 1000, "name": f"scenario step", "line": self.scenario_line, "column": 1,
-                    "source": {"name": self.scenario.name, "path": str(self.scenario)}})
+        out.append(self.driver.bottom_frame())
         return out
 
     def scopes(self, frame_id):

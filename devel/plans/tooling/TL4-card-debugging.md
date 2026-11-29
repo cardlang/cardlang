@@ -86,3 +86,7 @@ Each step ends with `run_checks` passing, and is committed on its own when the u
 - **Hosts that give up** while the card is stopped (§4). The answer is to measure and document. It isn't a design change.
 - **Windows' own probing.** Windows reads a PIV card as soon as it's inserted, so a breakpoint in the PIV applet may stop on Windows' probe before the user's own software runs. *Each command* and the APDU frame make it clear who sent what. Disabling the breakpoint while inserting the card is the workaround.
 - **Thread safety.** The VS Code requests arrive on the adapter's main thread while the card runs on its runner thread, as they do for scenarios now. The tap requests touch only the link's events, which are thread-safe.
+
+## 7. Progress
+
+**Step 1 done 2026-11-29.** The adapter's scenario logic is now `ScenarioDriver` in `src/cardlang/dap/adapter.py`: building the program, which files take driver breakpoints (`owns`), running the scenario with its `before` and `trace` hooks, and the bottom frame. A failed build raises `LaunchError`, with the diagnostics for the Debug Console. The adapter keeps the protocol and the VM side, and asks its driver for the rest. `dap_check.py` passes unchanged (16 checks), and a launch whose program doesn't compile still reports the first error to VS Code and each diagnostic to the Debug Console.
