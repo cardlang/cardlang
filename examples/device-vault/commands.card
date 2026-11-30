@@ -1,0 +1,75 @@
+// The backend's key, the lock that ends provisioning, and commands signed by the backend. A signed command's
+// message is the command label, the device's public key (so a command is for one device only), the sequence number
+// (big-endian) and the payload. Its sequence number must be above the last one accepted, so it can't be replayed.
+
+// Copy the DER INTEGER at `at` into the 32 bytes of `out`, left-padded; the position after it.
+function copy_integer(der: ref u8[], at: u32, out: inout u8[]) -> u32 {
+    var head: TlvHead = attempt card.tlv.head(ref der[at..der.length]) else VaultError.BadSignature;
+    require (head.tag == 0x02) and ((head.length >= 1) and (head.length <= 33)) else VaultError.BadSignature;
+    var start: u32 = at + head.size;
+    var end: u32 = start + head.length;
+    require end <= der.length else VaultError.BadSignature;
+    if head.length == 33 {
+        require der[start] == 0 else VaultError.BadSignature;
+        start += 1;
+    }
+    var length: u32 = end - start;
+    out[32 - length..32] = der[start..end];
+    return Ok(end);
+}
+
+// The raw r || s of a DER ECDSA signature.
+function raw_signature(der: ref u8[], raw: inout u8[]) {
+    var outer: TlvHead = attempt card.tlv.head(ref der) else VaultError.BadSignature;
+    require (outer.tag == 0x30) and ((outer.size + outer.length) == der.length) else VaultError.BadSignature;
+    var at: u32 = attempt copy_integer(ref der, outer.size, inout raw[0..32]);
+    at = attempt copy_integer(ref der, at, inout raw[32..64]);
+    require at == der.length else VaultError.BadSignature;
+    return Ok();
+}
+
+// setBackendKey {1: the backend's 65-byte point}. It replaces a key set before.
+function set_backend_key(request: ref u8[], positions: ref u32[]) -> u32 {
+    var point: Span = attempt read_string(ref request, positions[1], CborMajor.Bytes, POINT_LENGTH, POINT_LENGTH);
+    transaction {
+        if has_backend_key {
+            attempt card.key.delete(BACKEND_KEY);
+        }
+        attempt card.key.import(BACKEND_KEY, BACKEND_KEY_SPEC, ref request[point.start..point.start + POINT_LENGTH]) else VaultError.Malformed;
+        has_backend_key = true;
+    }
+    return Ok(0);
+}
+
+// lock: the end of provisioning, for good. It needs the backend's key.
+function lock() -> u32 {
+    require has_backend_key else VaultError.NoBackendKey;
+    locked = true;
+    return Ok(0);
+}
+
+// verifyCommand {1: payload, 2: sequence number, 3: DER signature}: {1: SHA-256 of the payload}.
+function verify_command(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
+    var payload: Span = attempt read_string(ref request, positions[1], CborMajor.Bytes, 0, MAX_DATA);
+    var sequence: u32 = attempt read_unsigned(ref request, positions[2]);
+    var der: Span = attempt read_string(ref request, positions[3], CborMajor.Bytes, 8, 72);
+    require response.length >= 35 else VaultError.ResponseTooSmall;
+    var raw: u8[64];
+    attempt raw_signature(ref request[der.start..der.start + der.length], inout raw);
+    var point: u8[65];
+    var n: u32 = attempt card.key.export_public(DEVICE_KEY, inout point);
+    var number: u8[4] = encode_be(sequence);
+    attempt card.crypto.begin_verify(COMMAND_CHECK, BACKEND_KEY, SignatureAlgorithm.EcdsaP256Sha256, OperationLifetime.Command);
+    attempt card.crypto.update(COMMAND_CHECK, ref COMMAND_LABEL);
+    attempt card.crypto.update(COMMAND_CHECK, ref point);
+    attempt card.crypto.update(COMMAND_CHECK, ref number);
+    attempt card.crypto.update(COMMAND_CHECK, ref request[payload.start..payload.start + payload.length]);
+    var valid: bool = attempt card.crypto.finish_verify(COMMAND_CHECK, ref raw);
+    require valid else VaultError.BadSignature;
+    require sequence > last_sequence else VaultError.Replayed;
+    last_sequence = sequence;
+    var at: u32 = attempt write_map(1, inout response[0..response.length]);
+    at += attempt write_bytes_head(1, DIGEST_LENGTH, inout response[at..response.length]);
+    at += attempt card.crypto.digest(DigestAlgorithm.Sha256, ref request[payload.start..payload.start + payload.length], inout response[at..at + DIGEST_LENGTH]);
+    return Ok(at);
+}

@@ -1,0 +1,81 @@
+// Reading requests and writing responses. A request is a command byte, then optionally a CBOR map whose keys are
+// small unsigned integers. A response is a CBOR map.
+
+// Record where the value of each key of the request's map starts, in positions[key], or 0 for a key that is absent.
+// The map must be the whole rest of the request, and every key must be one the command accepts: bit k of `allowed`.
+function index_request(request: ref u8[], allowed: u32, positions: inout u32[]) -> u32 {
+    if request.length == 1 {
+        return Ok(0);
+    }
+    var size: u32 = attempt card.cbor.validate(ref request[1..request.length]) else VaultError.Malformed;
+    require size == (request.length - 1) else VaultError.Malformed;
+    var map: CborHead = attempt card.cbor.head(ref request[1..request.length]) else VaultError.Malformed;
+    require map.major == CborMajor.Map else VaultError.Malformed;
+    var cursor: u32 = 1 + map.size;
+    for pair: u32 in 0..map.argument {
+        var key: CborHead = attempt card.cbor.head(ref request[cursor..request.length]) else VaultError.Malformed;
+        require key.major == CborMajor.Unsigned else VaultError.Malformed;
+        require key.argument < positions.length else VaultError.Malformed;
+        var bit: u8 = truncate<u8>(key.argument);
+        require ((allowed >> bit) & 1) == 1 else VaultError.Malformed;
+        require positions[key.argument] == 0 else VaultError.Malformed;
+        cursor += key.size;
+        positions[key.argument] = cursor;
+        var value_size: u32 = attempt card.cbor.skip(ref request[cursor..request.length]) else VaultError.Malformed;
+        cursor += value_size;
+    }
+    return Ok(map.argument);
+}
+
+// The content of the string of the given major type (Bytes or Text) at `at`, with a length from `low` to `high`.
+function read_string(request: ref u8[], at: u32, major: CborMajor, low: u32, high: u32) -> Span {
+    require at != 0 else VaultError.Malformed;
+    var head: CborHead = attempt card.cbor.head(ref request[at..request.length]) else VaultError.Malformed;
+    require head.major == major else VaultError.Malformed;
+    require (head.argument >= low) and (head.argument <= high) else VaultError.Malformed;
+    return Ok(Span { start: at + head.size, length: head.argument });
+}
+
+// The unsigned integer at `at`.
+function read_unsigned(request: ref u8[], at: u32) -> u32 {
+    require at != 0 else VaultError.Malformed;
+    var head: CborHead = attempt card.cbor.head(ref request[at..request.length]) else VaultError.Malformed;
+    require head.major == CborMajor.Unsigned else VaultError.Malformed;
+    return Ok(head.argument);
+}
+
+// Write the head of a map of `pairs` pairs.
+function write_map(pairs: u32, out: inout u8[]) -> u32 {
+    return card.cbor.write_head(CborMajor.Map, pairs, inout out);
+}
+
+// Write `key: value` for an unsigned value.
+function write_unsigned(key: u32, value: u32, out: inout u8[]) -> u32 {
+    var at: u32 = attempt card.cbor.write_head(CborMajor.Unsigned, key, inout out[0..out.length]);
+    at += attempt card.cbor.write_head(CborMajor.Unsigned, value, inout out[at..out.length]);
+    return Ok(at);
+}
+
+// Write `key: value` for a byte string.
+function write_bytes(key: u32, value: ref u8[], out: inout u8[]) -> u32 {
+    var at: u32 = attempt card.cbor.write_head(CborMajor.Unsigned, key, inout out[0..out.length]);
+    at += attempt card.cbor.write_string(CborMajor.Bytes, ref value, inout out[at..out.length]);
+    return Ok(at);
+}
+
+// Write `key:` and the head of a byte string of `length` bytes, whose content the caller writes next.
+function write_bytes_head(key: u32, length: u32, out: inout u8[]) -> u32 {
+    var at: u32 = attempt card.cbor.write_head(CborMajor.Unsigned, key, inout out[0..out.length]);
+    at += attempt card.cbor.write_head(CborMajor.Bytes, length, inout out[at..out.length]);
+    return Ok(at);
+}
+
+// The size of the head of a byte string of `length` bytes.
+function bytes_head_size(length: u32) -> u32 {
+    if length < 24 {
+        return Ok(1);
+    } else if length < 256 {
+        return Ok(2);
+    }
+    return Ok(3);
+}

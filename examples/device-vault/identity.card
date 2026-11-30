@@ -1,0 +1,139 @@
+// The device's identity: its P-256 key, generated at installation, which never leaves the vault. The normal world
+// gets its public key, a certificate signing request for it, signatures over digests (a TLS client's handshake) and
+// signed attestations of a server's nonce. Every signature counts.
+
+// DER encodings the certificate signing request needs (RFC 2986, RFC 5480).
+const VERSION_ZERO: u8[3] = [0x02, 0x01, 0x00];
+const OID_COMMON_NAME: u8[5] = [0x06, 0x03, 0x55, 0x04, 0x03];
+const P256_ALGORITHM: u8[21] = [0x30, 0x13, 0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01,
+                                0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07];
+const ECDSA_SHA256: u8[12] = [0x30, 0x0A, 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02];
+const NO_ATTRIBUTES: u8[2] = [0xA0, 0x00];
+const MAX_NAME: u32 = 64;
+
+// The size of a DER head for content of `length` bytes.
+function der_head_size(length: u32) -> u32 {
+    if length < 128 {
+        return Ok(2);
+    } else if length < 256 {
+        return Ok(3);
+    }
+    return Ok(4);
+}
+
+// Write the DER form of a raw ECDSA signature r || s (profile BP-45).
+function der_signature(raw: ref u8[], out: inout u8[]) -> u32 {
+    var r_size: u32 = attempt card.der.integer_size(ref raw[0..32]);
+    var s_size: u32 = attempt card.der.integer_size(ref raw[32..64]);
+    var at: u32 = attempt card.der.write_head(0x30, r_size + s_size, inout out[0..out.length]);
+    at += attempt card.der.write_integer(ref raw[0..32], inout out[at..out.length]);
+    at += attempt card.der.write_integer(ref raw[32..64], inout out[at..out.length]);
+    return Ok(at);
+}
+
+// Count one more signature, without storing it yet: the caller stores it once the signature exists.
+function next_signature() -> u32 {
+    return Ok(attempt checked_add(signatures, 1) else VaultError.CounterExhausted);
+}
+
+// getPublicKey: {1: the 65-byte point}.
+function get_public_key(response: inout u8[]) -> u32 {
+    var point: u8[65];
+    var n: u32 = attempt card.key.export_public(DEVICE_KEY, inout point);
+    require response.length >= 70 else VaultError.ResponseTooSmall;
+    var at: u32 = attempt write_map(1, inout response[0..response.length]);
+    at += attempt write_bytes(1, ref point, inout response[at..response.length]);
+    return Ok(at);
+}
+
+// The CertificationRequestInfo of the device key with a subject of one common name, written to `info`.
+function request_info(name: ref u8[], info: inout u8[]) -> u32 {
+    var c: u32 = name.length;
+    var at: u32 = attempt card.der.write_head(0x30, 109 + c, inout info[0..info.length]);
+    info[at..at + 3] = VERSION_ZERO;
+    at += 3;
+    at += attempt card.der.write_head(0x30, 11 + c, inout info[at..info.length]);
+    at += attempt card.der.write_head(0x31, 9 + c, inout info[at..info.length]);
+    at += attempt card.der.write_head(0x30, 7 + c, inout info[at..info.length]);
+    info[at..at + 5] = OID_COMMON_NAME;
+    at += 5;
+    at += attempt card.der.write_head(0x0C, c, inout info[at..info.length]);
+    info[at..at + c] = name;
+    at += c;
+    at += attempt card.der.write_head(0x30, 89, inout info[at..info.length]);
+    info[at..at + 21] = P256_ALGORITHM;
+    at += 21;
+    at += attempt card.der.write_head(0x03, 66, inout info[at..info.length]);
+    info[at] = 0x00;
+    at += 1;
+    at += attempt card.key.export_public(DEVICE_KEY, inout info[at..at + POINT_LENGTH]);
+    info[at..at + 2] = NO_ATTRIBUTES;
+    at += 2;
+    return Ok(at);
+}
+
+// makeCsr {1: common name}: {1: a PKCS#10 certificate signing request for the device key, in DER}.
+function make_csr(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
+    var name: Span = attempt read_string(ref request, positions[1], CborMajor.Text, 1, MAX_NAME);
+    var info: u8[176];
+    var info_length: u32 = attempt request_info(ref request[name.start..name.start + name.length], inout info);
+    var raw: u8[64];
+    var n: u32 = attempt card.crypto.sign(DEVICE_KEY, SignatureAlgorithm.EcdsaP256Sha256, ref info[0..info_length], inout raw);
+    var signature: u8[72];
+    var signature_length: u32 = attempt der_signature(ref raw, inout signature);
+    var content: u32 = (info_length + 12) + (signature_length + 3);
+    var head: u32 = attempt der_head_size(content);
+    var csr_length: u32 = head + content;
+    var cbor_head: u32 = attempt bytes_head_size(csr_length);
+    require response.length >= ((2 + cbor_head) + csr_length) else VaultError.ResponseTooSmall;
+    var at: u32 = attempt write_map(1, inout response[0..response.length]);
+    at += attempt write_bytes_head(1, csr_length, inout response[at..response.length]);
+    at += attempt card.der.write_head(0x30, content, inout response[at..response.length]);
+    response[at..at + info_length] = info[0..info_length];
+    at += info_length;
+    response[at..at + 12] = ECDSA_SHA256;
+    at += 12;
+    at += attempt card.der.write_head(0x03, signature_length + 1, inout response[at..response.length]);
+    response[at] = 0x00;
+    at += 1;
+    response[at..at + signature_length] = signature[0..signature_length];
+    at += signature_length;
+    return Ok(at);
+}
+
+// sign {1: a 32-byte digest}: {1: the DER signature}. Counted.
+function sign(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
+    var digest: Span = attempt read_string(ref request, positions[1], CborMajor.Bytes, DIGEST_LENGTH, DIGEST_LENGTH);
+    require response.length >= 76 else VaultError.ResponseTooSmall;
+    var next: u32 = attempt next_signature();
+    var raw: u8[64];
+    var n: u32 = attempt card.crypto.sign_digest(DEVICE_KEY, SignatureAlgorithm.EcdsaP256Sha256, ref request[digest.start..digest.start + DIGEST_LENGTH], inout raw);
+    var signature: u8[72];
+    var length: u32 = attempt der_signature(ref raw, inout signature);
+    signatures = next;
+    var at: u32 = attempt write_map(1, inout response[0..response.length]);
+    at += attempt write_bytes(1, ref signature[0..length], inout response[at..response.length]);
+    return Ok(at);
+}
+
+// attest {1: a nonce of 16 to 64 bytes}: {1: the DER signature, 2: the signature count it signs}. The message signed
+// is the attestation label, the nonce, and the count, so an attestation can't pass for a signature over a digest.
+function attest(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
+    var nonce: Span = attempt read_string(ref request, positions[1], CborMajor.Bytes, 16, 64);
+    require response.length >= 82 else VaultError.ResponseTooSmall;
+    var next: u32 = attempt next_signature();
+    var message: u8[99];
+    message[0..31] = ATTEST_LABEL;
+    message[31..31 + nonce.length] = request[nonce.start..nonce.start + nonce.length];
+    var end: u32 = 35 + nonce.length;
+    message[31 + nonce.length..end] = encode_be(next);
+    var raw: u8[64];
+    var n: u32 = attempt card.crypto.sign(DEVICE_KEY, SignatureAlgorithm.EcdsaP256Sha256, ref message[0..end], inout raw);
+    var signature: u8[72];
+    var length: u32 = attempt der_signature(ref raw, inout signature);
+    signatures = next;
+    var at: u32 = attempt write_map(2, inout response[0..response.length]);
+    at += attempt write_bytes(1, ref signature[0..length], inout response[at..response.length]);
+    at += attempt write_unsigned(2, next, inout response[at..response.length]);
+    return Ok(at);
+}

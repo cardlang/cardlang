@@ -115,3 +115,25 @@ VM10's step 7 runs the corpus and the example checks on QEMU through the `tfm` b
 - **A clock:** expiring tokens and time-based rate limits need trusted time. Counters stand in for now.
 - **Building a CSR** by hand with DER calls works, but the OIDs and the structure are long. A profile helper, or a library of CardLang functions, may be worth having once a second applet needs it.
 - **Identifying the caller:** TF-M can tell secure callers from normal-world ones, and the profile has no notion of a caller. Here the whole normal world is one caller.
+
+## 8. Progress
+
+**Steps 1 to 4 built 2026-11-29**, in `examples/device-vault/`, as §2 and §3 describe.
+- **The applet:** seven files, 33 functions. The CSR's DER is built in a local buffer with `card.der` and signed with `card.crypto.sign`. A signed command is verified with a multi-part `begin_verify`, so the message (label, device key, sequence number, payload) is never copied into one buffer, and the backend's DER signature is turned into `r ‖ s` with `card.tlv.head`. Sealing uses AES-256-GCM from WP15, with the blob's 6-byte header as the associated data. The rollback check runs after the tag verifies, so a forged header answers `BadBlob`, never `RolledBack`.
+- **Single persistent writes stand on their own,** without a transaction, since each is atomic (STA-11). At first each was wrapped in a transaction of its own, because the harness's power cut could only interrupt a transaction's commit: a cut armed before a command with no transaction leaked into the next command that had one. The user pointed out that this was the harness's fault, not the applet's, and the hook now cuts any commit (2026-11-30):
+  - a commit is a transaction's commit, or an atomic persistent write or persistent key change outside a transaction, on all three backends (the interpreter checks before each write whether its target is persistent; the HALs count at `update_end` and at key changes);
+  - `interrupt during-commit n` cuts the `n`-th commit from now, so a test can cut the power between two writes;
+  - `run-035-interrupted-atomic-writes` checks it, and the guide's chapter 6 now cuts the third commit of a PIN change, and shows how removing the transaction breaks the vault by cutting the fourth.
+- **The check:** `check.py`, 99 checks, with its own CBOR codec and `cryptography` for the CSR (as X.509), the signatures and the backend's commands. Every power cut leaves the old state. It passes on interp, pyvm and cvm. One test was flaky at first: a padded DER signature is 73 bytes when the original is already 72, which is `Malformed` rather than `BadSignature`, so the test now picks a shorter signature, and a separate test covers 73 bytes.
+- **`basic.scenario`** passes on all three backends.
+- **The README,** and the device vault in the repository's README and in `examples/README.md`.
+
+**Measurement** (`clc build --json`, bytecode version 1):
+
+| Applet | Image | Code | Constants | Stack need | Persistent | Session | Functions | Natives used |
+|---|---|---|---|---|---|---|---|---|
+| FIDO2 | 18,791 | 6,761 | 149 | 842 | 22 | 33 | 35 | 22 |
+| PIV | 12,093 | 4,104 | 97 | 344 | 10,002 | 20 | 27 | 13 |
+| Device vault | 14,021 | 4,647 | 126 | 545 | 42 | 0 | 33 | 23 |
+
+The vault's stack need is mostly the CSR: `make_csr` holds the 176-byte `CertificationRequestInfo`, the raw and the DER signature at once. Its persistent state is the flags, the signature count, the eight counters and the last sequence number; the keys are in the platform's key store, outside the applet's globals.

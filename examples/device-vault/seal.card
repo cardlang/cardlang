@@ -1,0 +1,62 @@
+// Sealed storage. A blob is a 6-byte header (the format byte, the counter number, and the counter's value when the
+// data was sealed), a 12-byte random nonce, then the AES-256-GCM ciphertext of the data and its 16-byte tag. The
+// header is the associated data, so changing it fails the tag. A blob whose counter value is below the counter's
+// current one no longer opens: raising the counter retires every blob sealed before.
+
+const BLOB_OVERHEAD: u32 = 34;
+
+// seal {1: data, 2: counter}: {1: the blob}.
+function seal(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
+    var data: Span = attempt read_string(ref request, positions[1], CborMajor.Bytes, 0, MAX_DATA);
+    var number: u32 = attempt counter_number(ref request, positions[2]);
+    var blob_length: u32 = data.length + BLOB_OVERHEAD;
+    var head: u32 = attempt bytes_head_size(blob_length);
+    require response.length >= ((2 + head) + blob_length) else VaultError.ResponseTooSmall;
+    var header: u8[6];
+    header[0] = BLOB_FORMAT;
+    header[1] = truncate<u8>(number);
+    header[2..6] = encode_be(counters[number]);
+    var nonce: u8[12];
+    var filled: u32 = attempt card.random.fill(inout nonce);
+    var at: u32 = attempt write_map(1, inout response[0..response.length]);
+    at += attempt write_bytes_head(1, blob_length, inout response[at..response.length]);
+    response[at..at + HEADER_LENGTH] = header;
+    at += HEADER_LENGTH;
+    response[at..at + NONCE_LENGTH] = nonce;
+    at += NONCE_LENGTH;
+    at += attempt card.crypto.encrypt_aead(SEAL_KEY, AeadAlgorithm.AesGcm, ref nonce, ref header,
+                                           ref request[data.start..data.start + data.length],
+                                           inout response[at..response.length]);
+    return Ok(at);
+}
+
+// unseal {1: blob}: {1: the data}.
+function unseal(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
+    var blob: Span = attempt read_string(ref request, positions[1], CborMajor.Bytes, BLOB_OVERHEAD, MAX_DATA + BLOB_OVERHEAD);
+    var b: u32 = blob.start;
+    var end: u32 = b + blob.length;
+    require request[b] == BLOB_FORMAT else VaultError.BadBlob;
+    var number: u32 = convert<u32>(request[b + 1]);
+    require number < COUNTERS else VaultError.BadBlob;
+    var length: u32 = blob.length - BLOB_OVERHEAD;
+    var head: u32 = attempt bytes_head_size(length);
+    require response.length >= ((2 + head) + length) else VaultError.ResponseTooSmall;
+    var at: u32 = attempt write_map(1, inout response[0..response.length]);
+    at += attempt write_bytes_head(1, length, inout response[at..response.length]);
+    match card.crypto.decrypt_aead(SEAL_KEY, AeadAlgorithm.AesGcm, ref request[b + 6..b + 18], ref request[b..b + 6],
+                                   ref request[b + 18..end], inout response[at..response.length]) {
+        Ok(n) => {
+            at += n;
+        }
+        Err(CardError.AuthenticationFailed) => {
+            return Err(VaultError.BadBlob);
+        }
+        Err(error) => {
+            return Err(error);
+        }
+    }
+    // The header is authentic now, so its counter value can be trusted.
+    var sealed_at: u32 = decode_be<u32>(ref request[b + 2..b + 6]);
+    require sealed_at >= counters[number] else VaultError.RolledBack;
+    return Ok(at);
+}

@@ -1,0 +1,13 @@
+{
+  "name": "device-vault",
+  "files": [
+    "constants.card",
+    "cbor.card",
+    "identity.card",
+    "counters.card",
+    "seal.card",
+    "commands.card",
+    "entry.card"
+  ],
+  "binding": "raw"
+}
