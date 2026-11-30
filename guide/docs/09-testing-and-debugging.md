@@ -29,7 +29,7 @@ In a good scenario every `command` has an `expect` after it, and the failures ge
 | `reset` | A *security reset*: the platform's emergency stop, which ends every session (*RTF-9*) |
 | `select`, `deselect` | ISO 7816 only: select the applet, or another application |
 | `command <hex> [capacity n]` | Sends a request; `capacity` sets the room for the response, 256 bytes by default |
-| `interrupt during-commit` | Makes the next commit fail, as if the power were cut |
+| `interrupt during-commit [n]` | Makes the next commit fail, or the `n`-th from now, as if the power were cut. A commit is the end of a transaction, or a persistent write or key change made outside one |
 | `seed <hex>` | Restarts the test platform's random generator from a seed |
 
 ### Expectations

@@ -26,7 +26,7 @@ uv run python -I examples/fido2/check.py . --backend pyvm
 | `select()` | `select` | ISO 7816 SELECT: runs `on_select`, if declared, and returns its outcome (BP-50a). After a `deselect`, it first starts a new session (BP-56) |
 | `deselect()` | `deselect` | ISO 7816: another application is selected, which ends the session (BP-55, BP-56) |
 | `seed(data)` | `seed <hex>` | Test hook: seeds the deterministic random generator |
-| `interrupt_next_commit()` | `interrupt` | Test hook: the next commit is interrupted by a power loss |
+| `interrupt_next_commit(n=1)` | `interrupt during-commit [n]` | Test hook: the n-th commit from now is interrupted by a power loss. A commit is a transaction's end, or a write to persistent state or a persistent key change outside a transaction |
 | `command(request, capacity)` | `command <hex> [capacity n]` | Runs the command handler; returns its outcome |
 
 `install()`, `session_start()`, `select()` and `command()` return an *outcome*; a handler that is not declared gives `("ok", [])`:

@@ -88,7 +88,7 @@ class VmCard:
         self.hal.import_persistent(state); self.end_session(); self.ctx.state = vm.NO_SESSION
 
     def seed(self, data): self.hal.test_seed(data)
-    def interrupt_next_commit(self): self.hal.test_interrupt_next_commit()
+    def interrupt_next_commit(self, n=1): self.hal.test_interrupt_next_commit(n)
 
     def deselect(self):
         """ISO 7816: another application is selected; this one's session ends (BP-55, BP-56)."""

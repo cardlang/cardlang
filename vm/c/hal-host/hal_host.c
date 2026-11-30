@@ -1,8 +1,9 @@
 /*
  * hal_host.c - the host HAL (vm/hal.md), a port of the Python VM's src/cardlang/pyvm/hal.py:
  * - storage with atomic updates, transactions and recovery (HAL-15 to HAL-20). Recovery is immediate: a power loss
- *   injected at a commit (the interrupt hook) undoes the transaction, then the call returns CL_FATAL, which the VM
- *   reports as "no result" (VEX-43, HAL-6);
+ *   injected at a commit (the interrupt hook) undoes it, then the call returns CL_FATAL, which the VM reports as
+ *   "no result" (VEX-43, HAL-6). A commit is a transaction's end, or an atomic update or a persistent key change
+ *   made outside a transaction;
  * - the key store (HAL-21 to HAL-23);
  * - cryptography through Mbed TLS: PSA Crypto for hashes, HMAC, deterministic ECDSA (RFC 6979, as the
  *   Python VM), ECDH and AES-CBC; mbedtls_hkdf for HKDF; and the bignum module to reduce generated EC scalars;
@@ -67,8 +68,15 @@ cl_status cl_hal_update_write(cl_hal *hal, uint32_t off, const uint8_t *src, uin
     return CL_OK;
 }
 
+/* A commit is happening: whether the test hook cuts the power at this one. */
+static bool cut(cl_hal *hal) {
+    if (hal->cut_at == 0) return false;
+    return --hal->cut_at == 0;
+}
+
 cl_status cl_hal_update_end(cl_hal *hal) {
     if (!hal->update.open) return CL_FATAL;
+    if (!hal->in_txn && cut(hal)) { hal->update.open = false; return CL_FATAL; }   /* an update on its own commits */
     memcpy(view(hal) + hal->update.off, hal->update.data, hal->update.len);
     if (hal->in_txn) hal->pending += hal->update.len;
     hal->update.open = false;
@@ -102,8 +110,8 @@ cl_status cl_hal_txn_abort(cl_hal *hal) {
 
 cl_status cl_hal_txn_commit(cl_hal *hal) {
     if (!hal->in_txn) return CL_FATAL;
-    if (hal->interrupt) {                                      /* the test hook: power loss during the commit */
-        hal->interrupt = false; (void)cl_hal_txn_abort(hal);    /* ...and recovery undoes the transaction */
+    if (cut(hal)) {                                            /* the test hook: power loss during the commit */
+        (void)cl_hal_txn_abort(hal);                           /* ...and recovery undoes the transaction */
         return CL_FATAL;
     }
     memcpy(hal->partition, hal->shadow, CL_HOST_PARTITION);
@@ -187,6 +195,7 @@ static cl_status store(cl_hal *hal, uint32_t id, cl_key_type type, cl_key_storag
     unsigned cap = persistent ? CL_HOST_PKEYS : CL_HOST_VKEYS;
     for (unsigned i = 0; i < cap; i++) if (!t[i].used) { slot = &t[i]; break; }
     if (slot == NULL) return CL_ERR_CAPACITY;                    /* BP-25 */
+    if (persistent && !hal->in_txn && cut(hal)) return CL_FATAL;
     memset(slot, 0, sizeof *slot);
     slot->used = true; slot->id = id; slot->type = (uint8_t)type; slot->storage = (uint8_t)storage;
     slot->serial = ++hal->serial; slot->len = (uint8_t)len; memcpy(slot->m, m, len);
@@ -258,6 +267,7 @@ cl_status cl_hal_key_export_public(cl_hal *hal, uint32_t id, const cl_out *out, 
 cl_status cl_hal_key_delete(cl_hal *hal, uint32_t id) {
     cl_host_key *k = find(hal, id);
     if (k == NULL) return CL_ERR_NOT_FOUND;
+    if (k->storage == CL_STORAGE_PERSISTENT && !hal->in_txn && cut(hal)) return CL_FATAL;
     memset(k, 0, sizeof *k);
     return CL_OK;
 }
@@ -512,7 +522,7 @@ cl_status cl_hal_test_seed(cl_hal *hal, const uint8_t *seed, uint32_t len) {
     return CL_OK;
 }
 
-cl_status cl_hal_test_interrupt_next_commit(cl_hal *hal) { hal->interrupt = true; return CL_OK; }
+cl_status cl_hal_test_interrupt_commit(cl_hal *hal, uint32_t n) { hal->cut_at = n; return CL_OK; }
 
 static unsigned resource(cl_hal *hal, uint32_t id) {
     for (unsigned i = 0; i < CL_HOST_RESOURCES; i++) if (hal->res[i].used && hal->res[i].id == id) return i;

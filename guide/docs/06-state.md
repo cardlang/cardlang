@@ -368,13 +368,13 @@ command 20 39 38 37 36 35   # blocked, even with the right PIN
 expect err app 6
 ```
 
-This one cuts the power in the middle of changing the PIN. `interrupt` makes the next commit fail as though the power had gone, and `expect none` says the host got no answer at all:
+This one cuts the power in the middle of changing the PIN. A *commit* is the end of a transaction, or a persistent write made outside one, and `interrupt during-commit 3` makes the third commit from now fail as though the power had gone. `expect none` says the host got no answer at all. Changing the PIN makes three commits: `check_pin` lowers the tries and then restores them, two writes of their own, and then the transaction commits:
 
 <!-- check: scenario vault -->
 ```scenario
 install
 power_on
-interrupt during-commit
+interrupt during-commit 3
 command 24 04 31 32 33 34 39 38 37 36   # power lost during the change
 expect none
 power_on
@@ -386,4 +386,4 @@ expect ok
 
 The writes made before the transaction did happen. `check_pin` had accepted the old PIN, so the tries were restored. The transaction, which held the new PIN and its length, never committed, though, so the old PIN is still the PIN.
 
-You can see what the transaction is worth by taking it out of `change_pin` and running this scenario again. It fails, because `interrupt` cuts the power at a transaction's commit and there's no longer a commit to cut. On a real device the power can go at any instant, including between the two writes.
+You can see what the transaction is worth by taking it out of `change_pin`, changing the `3` to a `4`, and running the scenario again. The PIN's three writes are now commits of their own, and the fourth commit is the one that stores the new digits. `pin = fill(0)` has already cleared the old PIN by then, so neither the old PIN nor the new one works, and the scenario fails at its last step. On a real device the power can go at any instant, so a test that can cut it between any two writes is worth having.

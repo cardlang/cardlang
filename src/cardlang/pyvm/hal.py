@@ -6,7 +6,8 @@
 - the test hooks (HAL-31), and the fictional resources of the test-only catalog (card.test.*, V-33).
 
 Statuses are raised as HalStatus(code). A simulated power loss during a commit is raised as PowerLoss, after the HAL
-has done its recovery (the transaction is undone: HAL-6, HAL-19). The Python VM passes data as byte strings; the
+has done its recovery (HAL-6, HAL-19): the transaction, the atomic update or the key change never happened. A commit is
+a transaction's end, or an atomic update or a persistent key change made outside a transaction. The Python VM passes data as byte strings; the
 descriptors of HAL-11 and HAL-12 are a concern of the C interface.
 """
 import sys, pathlib, hashlib
@@ -35,7 +36,7 @@ class TestHal:
         self.shadow = None              # the active transaction's view of the partition, or None
         self.pending = 0
         self.update = None              # an open atomic update: [offset, length, bytearray]
-        self.interrupt = False
+        self.cut_at = 0                 # the test hook: the commit to cut the power at (1 = the next), or 0
         self.pkeys, self.vkeys = {}, {}  # the key store (HAL-21): id -> Key
         self.pkeys_saved = None         # the persistent keys as they were when the transaction began
         self.resources = {}             # the test-only catalog's resources: id -> [kind, value]
@@ -90,6 +91,7 @@ class TestHal:
 
     def update_end(self):
         off, length, data = self.update; self.update = None
+        if self.shadow is None and self._cut(): raise PowerLoss()     # an update outside a transaction is a commit
         self._view()[off:off + length] = data
         if self.shadow is not None: self.pending += length
 
@@ -104,8 +106,8 @@ class TestHal:
         self.pkeys_saved = dict(self.pkeys)                     # persistent key changes join it (HAL-19, BP-24)
 
     def txn_commit(self):
-        if self.interrupt:                                      # the test hook: power loss during the commit
-            self.interrupt = False; self.txn_abort(); raise PowerLoss()
+        if self._cut():                                         # the test hook: power loss during the commit
+            self.txn_abort(); raise PowerLoss()
         self.partition[:] = self.shadow; self.shadow = None; self.pkeys_saved = None
 
     def txn_abort(self):
@@ -113,7 +115,13 @@ class TestHal:
         if self.pkeys_saved is not None: self.pkeys = self.pkeys_saved; self.pkeys_saved = None
 
     # ---- test hooks (HAL-31)
-    def test_interrupt_next_commit(self): self.interrupt = True
+    def test_interrupt_next_commit(self, n=1): self.cut_at = n
+
+    def _cut(self):
+        """A commit is happening: whether the test hook cuts the power at this one."""
+        if not self.cut_at: return False
+        self.cut_at -= 1
+        return self.cut_at == 0
     def test_seed(self, data): self.drbg = (bytes(data), 0)
 
     # ---- randomness (HAL-28)
@@ -135,6 +143,7 @@ class TestHal:
     def _store(self, ident, key):
         store = self.pkeys if key.storage == "Persistent" else self.vkeys
         if len(store) >= (8 if key.storage == "Persistent" else 4): raise HalStatus(CAPACITY)     # BP-25
+        if key.storage == "Persistent" and self.shadow is None and self._cut(): raise PowerLoss()
         store[ident] = key
 
     def key_generate(self, ident, ktype, storage):
@@ -155,7 +164,9 @@ class TestHal:
 
     def key_export_public(self, ident): return bytes(p256.encode_point(self.key(ident).public()))
 
-    def key_delete(self, ident): (self.pkeys if ident in self.pkeys else self.vkeys).pop(ident)
+    def key_delete(self, ident):
+        if ident in self.pkeys and self.shadow is None and self._cut(): raise PowerLoss()
+        (self.pkeys if ident in self.pkeys else self.vkeys).pop(ident)
 
     def keys_drop(self, storage):
         """Volatile: every volatile and command key (session end). Command: the command keys (BP-14)."""

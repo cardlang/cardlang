@@ -62,7 +62,7 @@ def run_scenario(card, text, trace=None, before=None):
         elif step == "reset": card.reset()
         elif step == "select": pending = card.select()
         elif step == "deselect": card.deselect()                            # another application selected (BP-56)
-        elif step == "interrupt": card.interrupt_next_commit()
+        elif step == "interrupt": card.interrupt_next_commit(int(line[2]) if len(line) > 2 else 1)   # the n-th commit
         elif step == "seed": card.seed(bytes.fromhex("".join(line[1:])))
         elif step == "command":
             words = line[1:]; capacity = 256

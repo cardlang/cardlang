@@ -34,7 +34,8 @@ typedef struct {
 struct cl_hal {
     uint8_t partition[CL_HOST_PARTITION];
     uint8_t shadow[CL_HOST_PARTITION];         /* the active transaction's view of the partition */
-    bool exists, in_txn, interrupt;
+    bool exists, in_txn;
+    uint32_t cut_at;                 /* the test hook: the commit to cut the power at (1 = the next), or 0 */
     uint32_t size, pending;
     struct { bool open; uint32_t off, len; uint8_t data[CL_HOST_ATOMIC]; } update;
     uint8_t seed[64];
