@@ -64,10 +64,15 @@ target_compile_definitions(cardlang_hal_host PUBLIC CL_HAL_OP_CTX_SIZE=${CARDLAN
 target_link_libraries(cardlang_hal_host PUBLIC mbedcrypto)
 cardlang_warnings(cardlang_hal_host)
 
+# The storage journal (vm/journal.md): atomic updates, transactions and recovery on raw flash. No heap, no global state.
+add_library(cardlang_journal STATIC journal/cl_journal.c)
+target_include_directories(cardlang_journal PUBLIC journal)
+cardlang_warnings(cardlang_journal)
+
 # The shared library the harness drives through cffi: cvm.dll, cvm.so or cvm.dylib, always in the build tree's lib/
 # folder. The generator expression keeps multi-config generators from adding a Debug/ or Release/ folder.
 add_library(cvm SHARED test/cvm.c)
-target_link_libraries(cvm PRIVATE cardlang_vm cardlang_hal_host)
+target_link_libraries(cvm PRIVATE cardlang_vm cardlang_hal_host cardlang_journal)
 set_target_properties(cvm PROPERTIES PREFIX ""
     RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/lib>"
     LIBRARY_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/lib>")

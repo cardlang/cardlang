@@ -44,3 +44,5 @@ The VM is complete, and meets V-12: as the backend `cvm`, it passes every runtim
 - **Its code** is 16.3 KB on Cortex-M4.
 
 It has not yet run on a device: these figures come from cross-compiling for the targets.
+
+**The storage journal** (`journal/`, `vm/journal.md`) keeps a HAL's partitions and keys on raw flash, with atomic updates, transactions and recovery after a power cut. It's a port of the Python model in `src/cardlang/journal/`, and `tests/journal_check.py --journal c` checks it the same way, through the test library: a power cut at every flash operation, cuts during recovery, failed read-backs, and failing closed. No HAL uses it yet: the host HAL keeps its storage in RAM.

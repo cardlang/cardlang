@@ -13,6 +13,7 @@ It is installed, editable, into the repository's uv environment by `uv sync`, an
 | `compiler/` | The typer and the code generator. `compile_files` refuses a program that `diagnose` rejects |
 | `interp/` | The reference interpreter |
 | `pyvm/` | The Python VM, its test HAL and natives, and the card that the harness drives |
+| `journal/` | The storage journal of `vm/journal.md` as a working model, a simulated flash device that can cut the power at any write, and `cjournal`, the C journal behind the same interface |
 | `harness/` | The scenario runner and the backends: `interp`, `pyvm` and `cvm` (see its [README](harness/README.md)) |
 | `card/` | The virtual card: applets behind the ISO 7816 binding, driven by APDUs (see its [README](card/README.md)) |
 | `cli` | `clc`: check, build, disassemble, and run a scenario |

@@ -87,3 +87,21 @@ CVM_API uint32_t cvm_budget_used(cvm *c) { return c->vm.budget_cfg - c->vm.budge
 
 CVM_API int cvm_seed(cvm *c, const uint8_t *seed, uint32_t len) { return (int)cl_hal_test_seed(c->hal, seed, len); }
 CVM_API void cvm_interrupt_commit(cvm *c, uint32_t n) { (void)cl_hal_test_interrupt_commit(c->hal, n); }
+
+/* ------------------------------------------------------------------ the storage journal (vm/journal.md), for
+ * tests/journal_check.py: cardlang.journal.cjournal drives it with the Python flash simulator behind the callbacks. */
+#include "cl_journal.h"
+
+CVM_API uint32_t cvmj_size(void) { return (uint32_t)sizeof(cl_journal); }
+CVM_API int cvmj_open(cl_journal *j, const cl_flash *f, const cl_journal_layout *l) { return (int)cl_journal_open(j, f, l); }
+CVM_API int cvmj_read(cl_journal *j, uint32_t part, uint32_t off, uint8_t *dst, uint32_t n) { return (int)cl_journal_read(j, part, off, dst, n); }
+CVM_API int cvmj_update_begin(cl_journal *j, uint32_t part, uint32_t off, uint32_t n) { return (int)cl_journal_update_begin(j, part, off, n); }
+CVM_API int cvmj_update_write(cl_journal *j, uint32_t off, const uint8_t *src, uint32_t n) { return (int)cl_journal_update_write(j, off, src, n); }
+CVM_API int cvmj_update_end(cl_journal *j) { return (int)cl_journal_update_end(j); }
+CVM_API int cvmj_update_abort(cl_journal *j) { return (int)cl_journal_update_abort(j); }
+CVM_API int cvmj_txn_begin(cl_journal *j) { return (int)cl_journal_txn_begin(j); }
+CVM_API int cvmj_txn_commit(cl_journal *j) { return (int)cl_journal_txn_commit(j); }
+CVM_API int cvmj_txn_abort(cl_journal *j) { return (int)cl_journal_txn_abort(j); }
+CVM_API int cvmj_checkpoint(cl_journal *j) { return (int)cl_journal_checkpoint(j); }
+CVM_API int cvmj_idle(cl_journal *j) { return (int)cl_journal_idle(j); }
+CVM_API uint32_t cvmj_atomic_capacity(const cl_journal *j) { return cl_journal_atomic_capacity(j); }

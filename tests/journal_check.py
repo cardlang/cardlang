@@ -1,0 +1,332 @@
+"""The storage journal's model (src/cardlang/journal/) against power cuts at every flash operation (vm/journal.md JNL-30).
+
+For each layout and seed, a random sequence of operations runs against a model kept in memory. The sequence mixes
+updates on their own and transactions, aborted updates and transactions, idle checkpoints, updates as large as the
+atomic capacity, writes out of order, the same bytes written twice in one update, and a range written again inside
+itself in one commit. Then:
+- every cut point: the sequence runs again with the power cut at its first program or erase, then its second, and so on
+  to the last. A cut program leaves its units old, new, garbage, or unstable; a cut erase leaves anything. Some runs cut
+  the power again during the recovery that follows, once or three times in a row;
+- failed read-backs: the sequence runs again with each program, in turn, reading back wrong, with no power cut, and
+  some runs with a second failure soon after, or a power cut later. Some bits of a failed program don't take, and more
+  may be lost by a later start (JNL-3);
+- after every recovery the partitions must equal the model just before the change that was cut, or just after it, and
+  that state must stay put through more starts, some of them cut, while weak bits fade (JNL-25);
+- failing closed: a lost log, another layout, and a page with no copy must make the journal fail, not format (JNL-24).
+
+Usage: uv run python -I tests/journal_check.py [--seeds N] [--ops N] [--journal model|c]
+
+`--journal c` checks the C journal (vm/c/journal/) instead of the Python model, through cffi; it needs the C VM's shared
+library built.
+"""
+import sys, random, argparse
+from cardlang.journal.flash import Flash, PowerCut
+from cardlang.journal.journal import Journal, Layout, Fatal, OK
+
+LAYOUTS = {
+    "small sectors, 8-byte units, one spare": dict(partitions=[24, 200, 40], sector_size=256, unit=8, log_sectors=4,
+                                                   spares=1, staging=32, index_entries=24, allowance=10),
+    "16-byte units, two spares, four log sectors": dict(partitions=[60, 150], sector_size=512, unit=16, log_sectors=4,
+                                                         spares=2, staging=48, index_entries=16, allowance=8),
+    "1-byte units, a small capacity": dict(partitions=[30, 30, 30], sector_size=256, unit=1, log_sectors=5, spares=1,
+                                           staging=16, index_entries=12, allowance=6, capacity=150),
+    "three spares, a large staging buffer": dict(partitions=[100, 20], sector_size=512, unit=4, log_sectors=4, spares=3,
+                                                 staging=128, index_entries=20, allowance=8),
+    "six log sectors, large transactions": dict(partitions=[300, 100], sector_size=256, unit=4, log_sectors=6, spares=1,
+                                                staging=32, index_entries=40, allowance=16),
+}
+
+class Failure(Exception):
+    pass
+
+# ------------------------------------------------------------------ operations
+def segments_cost(lay, writes):
+    """An upper bound on the record bytes and segments some writes make (each write may start a new segment)."""
+    size = segs = 0
+    for _, data in writes:
+        for i in range(0, len(data), lay.Z):
+            size += lay.rup(20 + min(lay.Z, len(data) - i)); segs += 1
+        size += lay.R; segs += 1                         # a buffer may split a write once more
+    return size, segs
+
+def gen_update(rng, lay, room):
+    """One atomic update: (part, off, n, writes), its writes in the order they're made."""
+    part = rng.randrange(len(lay.parts))
+    size = lay.parts[part]
+    kind = rng.random()
+    if kind < 0.08:                                      # as large as the atomic capacity allows
+        n = min(size, lay.atomic)
+    else:
+        n = rng.randint(1, min(size, 40, lay.atomic))
+    off = rng.randrange(size - n + 1)
+    data = bytes(rng.getrandbits(8) for _ in range(n))
+    if kind < 0.08 or n < 2:
+        writes = [(off, data)]
+    elif kind < 0.3:                                     # out of order: the second half first
+        h = rng.randint(1, n - 1)
+        writes = [(off + h, data[h:]), (off, data[:h])]
+    elif kind < 0.45:                                    # the same bytes twice, as two segments
+        writes = [(off, data), (off, data)]
+    elif kind < 0.6:                                     # a range, then part of it again
+        a = rng.randrange(n); b = rng.randint(a + 1, n)
+        writes = [(off, data), (off + a, bytes(rng.getrandbits(8) for _ in range(b - a)))]
+    else:
+        h = rng.randint(0, n)
+        writes = [w for w in ((off, data[:h]), (off + h, data[h:])) if w[1]]
+    cost, segs = segments_cost(lay, writes)
+    if cost > room[0] or segs > room[1]:
+        return None
+    room[0] -= cost; room[1] -= segs
+    return part, off, n, writes
+
+def gen_ops(rng, lay, count):
+    ops = []
+    for _ in range(count):
+        r = rng.random()
+        room = [lay.T - lay.rup(16), lay.A]
+        if r < 0.35:
+            u = gen_update(rng, lay, room)
+            if u: ops.append(("update", u))
+        elif r < 0.7:
+            ups = []
+            for _ in range(rng.randint(1, 3)):
+                u = gen_update(rng, lay, room)
+                if u: ups.append((u, rng.random() < 0.15))
+            if ups: ops.append(("txn", ups, rng.random() < 0.15))
+        elif r < 0.8:                                    # an aborted update between committed ones
+            ups = []
+            for drop in (False, True, False):
+                u = gen_update(rng, lay, room)
+                if u: ups.append((u, drop))
+            if ups: ops.append(("txn", ups, False))
+        elif r < 0.9:                                    # as large as T and A allow
+            ups = []
+            for _ in range(12):
+                u = gen_update(rng, lay, room)
+                if u: ups.append((u, False))
+            if ups: ops.append(("txn", ups, False))
+        elif r < 0.95:
+            ops.append(("idle",))
+        else:
+            ops.append(("checkpoint",))
+    return ops
+
+def run_update(j, u):
+    part, off, n, writes = u
+    st = j.update_begin(part, off, n)
+    if st != OK: return st
+    for o, data in writes:
+        st = j.update_write(o, data)
+        if st != OK: return st
+    return OK
+
+def run_op(j, op):
+    if op[0] == "idle":
+        j.idle(); return [OK]
+    if op[0] == "checkpoint":
+        j.checkpoint(); return [OK]
+    if op[0] == "update":
+        st = run_update(j, op[1])
+        return [st if st != OK else j.update_end()]
+    _, ups, abort = op
+    j.txn_begin()
+    sts = []
+    for u, drop in ups:
+        sts.append(run_update(j, u))
+        if drop: j.update_abort()
+        else: sts.append(j.update_end())
+    if abort:
+        j.txn_abort(); return sts
+    sts.append(j.txn_commit())
+    return sts
+
+def effect(model, op):
+    after = {p: bytearray(b) for p, b in model.items()}
+    ups = [op[1]] if op[0] == "update" else [u for u, drop in op[1] if not drop] if op[0] == "txn" and not op[2] else []
+    for part, _, _, writes in ups:
+        for o, data in writes:
+            after[part][o:o + len(data)] = data
+    return after
+
+# ------------------------------------------------------------------ runs
+def snapshot(j, lay):
+    return {p: bytearray(j.read(p, 0, size)) for p, size in enumerate(lay.parts)}
+
+def start(f, lay, cuts, rng):
+    """Start the journal, cutting the power during the first `cuts` recoveries."""
+    for attempt in range(60):
+        f.restart()
+        if attempt < cuts:
+            f.cut_at = f.ops + rng.randint(1, 40)
+        try:
+            j = Journal(f, lay)
+            f.cut_at = None
+            return j
+        except PowerCut:
+            f.cut_at = None
+    raise Failure("recovery never finished")
+
+
+def run(lay, ops, seed, cut_at=None, recovery_cuts=0, fail_at=(), journal_class=Journal):
+    global Journal
+    saved, Journal = Journal, journal_class
+    try:
+        return _run(lay, ops, seed, cut_at, recovery_cuts, fail_at)
+    finally:
+        Journal = saved
+
+def _run(lay, ops, seed, cut_at, recovery_cuts, fail_at):
+    rng = random.Random(seed * 7919 + (cut_at or 0) * 31 + sum(fail_at))
+    f = Flash(lay.S, lay.sectors, lay.U, lay.E, seed=seed * 31 + (cut_at or 0) + 7 * sum(fail_at), drift=DRIFT)
+    f.cut_at, f.fail_at = cut_at, set(fail_at)
+    zero = {p: bytearray(size) for p, size in enumerate(lay.parts)}
+    try:
+        j = Journal(f, lay)
+    except Fatal:
+        if len(fail_at) >= 2: return f.ops             # two failures while formatting: CL_FATAL is right
+        raise
+    except PowerCut:
+        j = start(f, lay, recovery_cuts, rng)
+        if snapshot(j, lay) != zero: raise Failure("a format cut short didn't give zeros")
+    model = zero
+    trouble = False
+    aftermath = gen_ops(random.Random(seed + 77), lay, 6) + [("checkpoint",)] + gen_ops(random.Random(seed + 78), lay, 4)
+    k = 0
+    while k < len(ops) + (len(aftermath) if trouble else 0):
+        op = ops[k] if k < len(ops) else aftermath[k - len(ops)]
+        before, after = model, effect(model, op)
+        try:
+            sts = run_op(j, op)
+            if any(s != OK for s in sts):
+                if fail_at and all(s in (OK, "commit_failed") for s in sts) and sts[-1] == "commit_failed":
+                    pass                                 # two failures may fail a transaction, which then has no effect
+                else:
+                    raise Failure(f"op {k} {op[0]}: statuses {sts}")
+            else:
+                model = after
+        except PowerCut:
+            trouble = True
+            j = start(f, lay, recovery_cuts, rng)
+            state = snapshot(j, lay)
+            if state != before and state != after:
+                raise Failure(f"cut during op {k} ({op[0]}): neither before nor after")
+            model = state
+        except Fatal:
+            trouble = True
+            if len(fail_at) < 2: raise
+            j = start(f, lay, 0, rng)                    # two failures may make a commit undecided: CL_FATAL
+            state = snapshot(j, lay)
+            if state != before and state != after:
+                raise Failure(f"CL_FATAL during op {k} ({op[0]}): neither before nor after")
+            model = state
+        if snapshot(j, lay) != model:
+            raise Failure(f"op {k} ({op[0]}): reads differ from the model")
+        trouble = trouble or f.ops >= min(fail_at, default=f.ops + 1)
+        k += 1
+    for i in range(lay.L + 2):                           # it must stay put while unstable bits settle,
+        j = start(f, lay, 1 if trouble and i % 2 else 0, rng)   # and through more cuts at later starts
+        if snapshot(j, lay) != model:
+            raise Failure("the state changed at a later start")
+    return f.ops
+
+# ------------------------------------------------------------------ failing closed (JNL-24)
+def fail_closed(lay, ops, journal_class):
+    """A lost log, another layout, and a page with no copy must give CL_FATAL, never a format."""
+    results = []
+    def expect_fatal(name, f, layout):
+        f.restart()
+        try:
+            journal_class(f, layout)
+            results.append(f"{name}: opened instead of failing")
+        except Fatal:
+            pass
+    def prepared():
+        f = Flash(lay.S, lay.sectors, lay.U, lay.E, seed=5)
+        j = journal_class(f, lay)
+        for op in ops[:12]:
+            run_op(j, op)
+        j.checkpoint()
+        run_op(j, ("update", (0, 0, 1, [(0, b"\x5a")])))
+        return f
+    f = prepared()
+    for s in lay.log: f.erase(s)
+    expect_fatal("a lost log", f, lay)
+    f = prepared()
+    cfg = {k: v for k, v in LAYOUTS_BY_ID[id(lay)].items()}
+    cfg["staging"] = cfg["staging"] - 1
+    expect_fatal("another layout", f, Layout(**cfg))
+    f = prepared()
+    for s in lay.base: f.erase(s)
+    expect_fatal("no copy of a page", f, lay)
+    return results
+
+LAYOUTS_BY_ID = {}
+DRIFT = True
+
+# ------------------------------------------------------------------ the bench
+def bench(lay, seeds, count, journal_class=Journal, stop_early=False, quiet=False):
+    """Every check on one layout; returns (runs, failures, first failure)."""
+    runs = failures = 0
+    first = None
+    def attempt(desc, **kw):
+        nonlocal runs, failures, first
+        runs += 1
+        try:
+            run(lay, ops, seed, journal_class=journal_class, **kw)
+        except Fatal as e:
+            if len(kw.get("fail_at", ())) >= 2: return     # two failures may stop the device, as designed
+            failures += 1
+            msg = f"seed {seed}, {desc}: Fatal: {e}"
+            first = first or msg
+            if failures <= 6 and not quiet: print("   ", msg)
+        except Exception as e:
+            failures += 1
+            msg = f"seed {seed}, {desc}: {type(e).__name__}: {e}"
+            first = first or msg
+            if failures <= 6 and not quiet: print("   ", msg)
+    for seed in range(seeds):
+        ops = gen_ops(random.Random(seed), lay, count)
+        rng = random.Random(seed + 1000)
+        try:
+            total = run(lay, ops, seed, journal_class=journal_class)
+        except Exception as e:
+            failures += 1; first = first or f"seed {seed}, no cut: {type(e).__name__}: {e}"; continue
+        for cut in range(1, total + 1):
+            attempt(f"cut at {cut}", cut_at=cut, recovery_cuts=3 if cut % 7 == 0 else 1 if cut % 3 == 0 else 0)
+            if stop_early and failures: return runs, failures, first
+        for bad in range(1, total + 1):
+            attempt(f"read-back failure at {bad}", fail_at=(bad,))
+            if bad % 2 == 0:
+                second = bad + rng.randint(1, 6)
+                attempt(f"read-back failures at {bad} and {second}", fail_at=(bad, second))
+            if bad % 3 == 0:
+                attempt(f"read-back failure at {bad}, cut later", fail_at=(bad,), cut_at=bad + rng.randint(1, 30))
+            if stop_early and failures: return runs, failures, first
+        for problem in fail_closed(lay, ops, journal_class):
+            failures += 1; runs += 1; first = first or f"seed {seed}, failing closed: {problem}"
+    return runs, failures, first
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--seeds", type=int, default=2)
+    ap.add_argument("--ops", type=int, default=20)
+    ap.add_argument("--journal", choices=("model", "c"), default="model")
+    ap.add_argument("root", nargs="?", help="the repository root, as run_checks passes it")
+    args = ap.parse_args()
+    journal_class = Journal
+    if args.journal == "c":
+        from cardlang.journal.cjournal import CJournal
+        journal_class = CJournal
+    ok = True
+    for name, cfg in LAYOUTS.items():
+        lay = Layout(**cfg)
+        LAYOUTS_BY_ID[id(lay)] = cfg
+        runs, failures, first = bench(lay, args.seeds, args.ops, journal_class=journal_class)
+        good = failures == 0
+        ok &= good
+        print(("PASS " if good else "FAIL ") + f"{name}: {runs} runs" + ("" if good else f", {failures} failed; first: {first}"))
+    print("ALL PASS" if ok else "FAILURES")
+    return ok
+
+if __name__ == "__main__":
+    sys.exit(0 if main() else 1)

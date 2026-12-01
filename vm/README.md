@@ -37,6 +37,7 @@ The VM is a library (V-6): the platform calls it through `cl_vm.h` and it calls 
 | `hal.md` | The HAL interface (`HAL-n`): storage, keys, all cryptography, randomness, test hooks; the catalog map. Declarations in `c/include/cl_hal.h` and `cl_hal_test.h` | HAL-1 to HAL-31 |
 | `bytecode.md` | The instruction set, its encoding, the calling convention and the native numbers (`BC-n`); compiled examples | version 1: BC-1 to BC-40 (living until a public release, V-51) |
 | `image-format.md` | The application image and the load-time checks (`IMG-n`) | format 1: IMG-1 to IMG-13 |
+| `journal.md` | The storage journal (`JNL-n`): HAL-15 to HAL-20 and persistent keys on raw flash, with a log, checkpoints and recovery after a power cut | design: JNL-1 to JNL-30; a Python model in `src/cardlang/journal/`, and the C module in `c/journal/` |
 | `c/` | The product VM in C11, and a host HAL | complete: meets V-12 with MSVC and clang |
 
 The compiler is in `src/cardlang/compiler/`. The Python VM (`src/cardlang/pyvm/`) is the working model of the C VM: it runs the same images, and meets the same acceptance criteria as the harness backend `pyvm`.
