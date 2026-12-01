@@ -187,7 +187,8 @@ def main(argv=None):
     p = sub.add_parser("disasm", help="list an image's code"); program_arg(p)
     p = sub.add_parser("run", help="run a scenario against a program")
     p.add_argument("scenario"); p.add_argument("--program", nargs="+"); p.add_argument("--binding", choices=["iso7816", "raw"])
-    p.add_argument("--backend", default="pyvm", choices=["interp", "pyvm", "cvm"])
+    from cardlang.harness.backends import BACKENDS
+    p.add_argument("--backend", default="pyvm", choices=list(BACKENDS))
     p = sub.add_parser("card", help="serve a virtual card to the virtual smart card reader (vpcd)")
     p.add_argument("card", help="the card file")
     p.add_argument("--host", default="localhost"); p.add_argument("--port", type=int, default=35963)

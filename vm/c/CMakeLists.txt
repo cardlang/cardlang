@@ -57,17 +57,17 @@ target_include_directories(cardlang_vm PUBLIC include)
 target_compile_definitions(cardlang_vm PUBLIC CL_HAL_OP_CTX_SIZE=${CARDLANG_HOST_OP_CTX_SIZE}u PRIVATE CL_TEST_CATALOG=1)
 cardlang_warnings(cardlang_vm)
 
-# The host HAL for tests: storage, keys, crypto through Mbed TLS, and the test hooks.
-add_library(cardlang_hal_host STATIC hal-host/hal_host.c)
-target_include_directories(cardlang_hal_host PUBLIC include hal-host)
-target_compile_definitions(cardlang_hal_host PUBLIC CL_HAL_OP_CTX_SIZE=${CARDLANG_HOST_OP_CTX_SIZE}u)
-target_link_libraries(cardlang_hal_host PUBLIC mbedcrypto)
-cardlang_warnings(cardlang_hal_host)
-
 # The storage journal (vm/journal.md): atomic updates, transactions and recovery on raw flash. No heap, no global state.
 add_library(cardlang_journal STATIC journal/cl_journal.c)
 target_include_directories(cardlang_journal PUBLIC journal)
 cardlang_warnings(cardlang_journal)
+
+# The host HAL for tests: storage in RAM or in the journal, keys, crypto through Mbed TLS, and the test hooks.
+add_library(cardlang_hal_host STATIC hal-host/hal_host.c)
+target_include_directories(cardlang_hal_host PUBLIC include hal-host)
+target_compile_definitions(cardlang_hal_host PUBLIC CL_HAL_OP_CTX_SIZE=${CARDLANG_HOST_OP_CTX_SIZE}u)
+target_link_libraries(cardlang_hal_host PUBLIC mbedcrypto cardlang_journal)
+cardlang_warnings(cardlang_hal_host)
 
 # The shared library the harness drives through cffi: cvm.dll, cvm.so or cvm.dylib, always in the build tree's lib/
 # folder. The generator expression keeps multi-config generators from adding a Debug/ or Release/ folder.

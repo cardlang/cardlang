@@ -1,6 +1,6 @@
 # The execution harness
 
-One scenario runner for every CardLang execution backend (`vm/decisions.md` V-10). There are three backends, which run the same tests: `interp`, the reference interpreter; `pyvm`, the compiler and the Python VM; and `cvm`, the C VM as built by CMake, in `vm/c/build` or the tree `CARDLANG_CVM_BUILD` names (`cvm_backend.py`, through cffi).
+One scenario runner for every CardLang execution backend (`vm/decisions.md` V-10). There are four backends, which run the same tests: `interp`, the reference interpreter; `pyvm`, the compiler and the Python VM; `cvm`, the C VM as built by CMake, in `vm/c/build` or the tree `CARDLANG_CVM_BUILD` names (`cvm_backend.py`, through cffi); and `cvmj`, the same C VM with its partitions and keys in the storage journal on a simulated flash (`vm/c/README.md`). On `cvmj`, every session starts with a recovery from the flash, as after a restart, and an interrupted commit is a power cut in the flash simulator.
 
 - `scenario.py`: the scenario runner, the binding encoders (`status_word`, `raw_envelope`), and the command line.
 - `backends.py`: the backend table and `build(name, files, binding=None)`.

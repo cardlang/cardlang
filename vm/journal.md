@@ -688,7 +688,7 @@ A larger log means fewer checkpoints, at the cost of flash. More spares spread b
 - **cuts during recovery:** some runs cut the power again while recovery opens a log sector, copies the last commit, or runs a checkpoint, many times in a row, and recover once more. Recovery must end, and the number of sectors it uses must stay bounded;
 - **failing closed:** corrupting a page, losing the log of a region whose pages show a checkpoint, or presenting another layout, must make recovery fail, not format.
 
-The same simulator then backs the host HAL, so that the scenario corpus and the example checks run over the journal, and the `interrupt` step is a real power cut in the simulator.
+The C module backs the host HAL too, over a flash simulator of its own, so that the scenario corpus and the example checks run over the journal, and the `interrupt` step is a real power cut in the simulator.
 
 ## 13. The interface
 

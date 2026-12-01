@@ -8,7 +8,9 @@
  * - cryptography through Mbed TLS: PSA Crypto for hashes, HMAC, deterministic ECDSA (RFC 6979, as the
  *   Python VM), ECDH and AES-CBC; mbedtls_hkdf for HKDF; and the bignum module to reduce generated EC scalars;
  * - the deterministic generator of the test hook: SHA-256(seed || counter), as the Python VM's (HAL-31);
- * - the resources of the test-only catalog (V-33).
+ * - the resources of the test-only catalog (V-33);
+ * - storage in the journal, after cl_host_use_journal: the partition and the persistent keys on a simulated flash
+ *   (vm/journal.md), where the test hook's power cut is a real one, and recovery runs at the next call.
  *
  * Every function computes its result into the HAL's own memory first, and checks the output's capacity last
  * (HAL-8, HAL-10, HAL-13).
@@ -30,10 +32,13 @@ bool cl_host_hal_init(cl_hal *hal) {
     return psa_crypto_init() == PSA_SUCCESS;
 }
 
+static cl_status journal_format(cl_hal *hal, uint32_t size);
+
 void cl_host_create_partition(cl_hal *hal, uint32_t size) {
     memset(hal->partition, 0, sizeof hal->partition);           /* a new partition reads as zero (HAL-15) */
     memset(hal->pkeys, 0, sizeof hal->pkeys);
     hal->exists = true; hal->size = size; hal->in_txn = false; hal->update.open = false;
+    if (hal->journal_on) (void)journal_format(hal, size);
 }
 
 void cl_host_delete_partition(cl_hal *hal) {
@@ -43,17 +48,155 @@ void cl_host_delete_partition(cl_hal *hal) {
 
 static uint8_t *view(cl_hal *hal) { return hal->in_txn ? hal->shadow : hal->partition; }
 
+/* A commit is happening: whether the test hook cuts the power at this one. */
+static bool cut(cl_hal *hal) {
+    if (hal->cut_at == 0) return false;
+    return --hal->cut_at == 0;
+}
+
+/* ------------------------------------------------------------------ storage in the journal (vm/journal.md) */
+#define KEYMAP (CL_HOST_PKEYS * CL_HOST_KEY_SLOT)
+#define JTRY(x) do { cl_status s_ = (x); if (s_ != CL_OK) return s_; } while (0)
+
+static int fl_read(void *ctx, uint32_t addr, uint8_t *dst, uint32_t n) {
+    cl_hal *hal = (cl_hal *)ctx;
+    memcpy(dst, hal->flash_mem + addr, n);
+    return 0;
+}
+
+/* A commit program is a commit record or a self-committing segment (JNL-9). The test hook cuts the power there,
+ * before any of it reaches the flash: the commit is out, as the hook's scenarios expect, and the journal stops. */
+static int fl_program(void *ctx, uint32_t addr, const uint8_t *src, uint32_t n) {
+    cl_hal *hal = (cl_hal *)ctx;
+    bool commit = n >= 2 && (src[0] == 0xC0 || (src[0] == 0x5E && (src[1] & 1u)));
+    if (commit && cut(hal)) { hal->down = true; return 1; }
+    for (uint32_t i = 0; i < n; i++) hal->flash_mem[addr + i] &= src[i];     /* NOR flash: a program only clears bits */
+    return 0;
+}
+
+static int fl_erase(void *ctx, uint32_t sector) {
+    cl_hal *hal = (cl_hal *)ctx;
+    memset(hal->flash_mem + sector * CL_HOST_FLASH_SECTOR, 0xFF, CL_HOST_FLASH_SECTOR);
+    return 0;
+}
+
+/* The geometry: 4 KB sectors and 8-byte program units; 8 log sectors and one spare; a 256-byte staging buffer. It gives
+ * a transaction capacity of about 19 KB and an atomic capacity above CL_HOST_ATOMIC (JNL-29). */
+void cl_host_use_journal(cl_hal *hal) {
+    hal->journal_on = true;
+    hal->flash.sector_size = CL_HOST_FLASH_SECTOR; hal->flash.program_unit = 8; hal->flash.erase_value = 0xFF;
+    hal->flash.read = fl_read; hal->flash.program = fl_program; hal->flash.erase = fl_erase; hal->flash.ctx = hal;
+    hal->layout.part_count = 2;
+    hal->layout.log_sectors = 8; hal->layout.spares = 1; hal->layout.staging = 256;
+    hal->layout.index_entries = 128; hal->layout.allowance = 64; hal->layout.capacity = 0;
+}
+
+static cl_status jst(cl_hal *hal, cl_journal_status s) {
+    switch (s) {
+    case CL_JOURNAL_OK: return CL_OK;
+    case CL_JOURNAL_TXN_CAPACITY: return CL_TXN_CAPACITY;
+    case CL_JOURNAL_COMMIT_FAILED: return CL_COMMIT_FAILED;
+    default: hal->down = true; return CL_FATAL;
+    }
+}
+
+static void put32le(uint8_t *b, uint32_t v) { b[0] = (uint8_t)v; b[1] = (uint8_t)(v >> 8); b[2] = (uint8_t)(v >> 16); b[3] = (uint8_t)(v >> 24); }
+static uint32_t get32le(const uint8_t *b) { return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24); }
+
+/* A persistent key in the key map: used, type, storage, length, identifier, serial, material. The host has no secure
+ * key store, so its key map holds the material, where a device's holds a backend key's identifier (JNL-26). */
+static void key_to_slot(const cl_host_key *k, uint8_t *b) {
+    memset(b, 0, CL_HOST_KEY_SLOT);
+    b[0] = k->used; b[1] = k->type; b[2] = k->storage; b[3] = k->len;
+    put32le(b + 4, k->id); put32le(b + 8, k->serial);
+    memcpy(b + 12, k->m, sizeof k->m);
+}
+
+static void slot_to_key(const uint8_t *b, cl_host_key *k) {
+    memset(k, 0, sizeof *k);
+    k->used = b[0] != 0; k->type = b[1]; k->storage = b[2]; k->len = b[3];
+    k->id = get32le(b + 4); k->serial = get32le(b + 8);
+    memcpy(k->m, b + 12, sizeof k->m);
+}
+
+static cl_status load_keys(cl_hal *hal) {
+    uint8_t b[CL_HOST_KEY_SLOT];
+    for (unsigned i = 0; i < CL_HOST_PKEYS; i++) {
+        JTRY(jst(hal, cl_journal_read(&hal->journal, 1, i * CL_HOST_KEY_SLOT, b, CL_HOST_KEY_SLOT)));
+        slot_to_key(b, &hal->pkeys[i]);
+        if (hal->pkeys[i].used && hal->pkeys[i].serial > hal->serial) hal->serial = hal->pkeys[i].serial;
+    }
+    return CL_OK;
+}
+
+/* Persistent key slot i into the key map: one update, which joins the open transaction or commits on its own. */
+static cl_status save_key(cl_hal *hal, unsigned i) {
+    uint8_t b[CL_HOST_KEY_SLOT];
+    key_to_slot(&hal->pkeys[i], b);
+    cl_status s = jst(hal, cl_journal_update_begin(&hal->journal, 1, i * CL_HOST_KEY_SLOT, CL_HOST_KEY_SLOT));
+    if (s == CL_OK) s = jst(hal, cl_journal_update_write(&hal->journal, i * CL_HOST_KEY_SLOT, b, CL_HOST_KEY_SLOT));
+    if (s == CL_OK) return jst(hal, cl_journal_update_end(&hal->journal));
+    if (!hal->down) (void)cl_journal_update_abort(&hal->journal);
+    return s;
+}
+
+static cl_status journal_format(cl_hal *hal, uint32_t size) {
+    uint32_t data = size ? size : 1, page = CL_HOST_FLASH_SECTOR - 32u - 16u;
+    hal->layout.part_sizes[0] = data; hal->layout.part_sizes[1] = KEYMAP;
+    hal->flash.sector_count = (data + KEYMAP + page - 1) / page + hal->layout.spares + hal->layout.log_sectors;
+    if (hal->flash.sector_count > CL_HOST_FLASH_SECTORS) { hal->down = true; return CL_FATAL; }
+    memset(hal->flash_mem, 0xFF, sizeof hal->flash_mem);       /* a new device: the journal formats it (JNL-6) */
+    hal->down = false;
+    return jst(hal, cl_journal_open(&hal->journal, &hal->flash, &hal->layout));
+}
+
+/* After a power cut the device starts again: the journal recovers, and what was in RAM is gone (HAL-6, VEX-43). */
+static cl_status up(cl_hal *hal) {
+    if (!hal->journal_on || !hal->down || !hal->exists) return CL_OK;
+    hal->down = false; hal->in_txn = false; hal->update.open = false;
+    memset(hal->vkeys, 0, sizeof hal->vkeys);
+    JTRY(jst(hal, cl_journal_open(&hal->journal, &hal->flash, &hal->layout)));
+    return load_keys(hal);
+}
+
+void cl_host_restart(cl_hal *hal) {
+    if (hal->journal_on && hal->exists) hal->down = true;      /* the next call recovers, as after a power cut */
+}
+
+static cl_status j_read(cl_hal *hal, uint32_t off, uint8_t *dst, uint32_t n) {
+    JTRY(up(hal));
+    if (off > hal->size || n > hal->size - off) return CL_FATAL;
+    return jst(hal, cl_journal_read(&hal->journal, 0, off, dst, n));
+}
+
+static cl_status j_update_begin(cl_hal *hal, uint32_t off, uint32_t len) {
+    JTRY(up(hal));
+    if (hal->update.open || off > hal->size || len > hal->size - off) return CL_FATAL;
+    if (len > CL_HOST_ATOMIC) return CL_TXN_CAPACITY;
+    JTRY(jst(hal, cl_journal_update_begin(&hal->journal, 0, off, len)));
+    hal->update.open = true; hal->update.off = off; hal->update.len = len;
+    return CL_OK;
+}
+
+static cl_status j_update_end(cl_hal *hal) {
+    if (!hal->update.open) return CL_FATAL;
+    hal->update.open = false;
+    return jst(hal, cl_journal_update_end(&hal->journal));
+}
+
 /* ------------------------------------------------------------------ storage */
 uint32_t cl_hal_storage_size(cl_hal *hal) { (void)hal; return CL_HOST_PARTITION; }
 uint32_t cl_hal_atomic_capacity(cl_hal *hal) { (void)hal; return CL_HOST_ATOMIC; }
 
 cl_status cl_hal_read(cl_hal *hal, uint32_t off, uint8_t *dst, uint32_t n) {
+    if (hal->journal_on) return j_read(hal, off, dst, n);
     if (off > CL_HOST_PARTITION || n > CL_HOST_PARTITION - off) return CL_FATAL;
     memcpy(dst, view(hal) + off, n);                            /* an open update is invisible (HAL-20) */
     return CL_OK;
 }
 
 cl_status cl_hal_update_begin(cl_hal *hal, uint32_t off, uint32_t len) {
+    if (hal->journal_on) return j_update_begin(hal, off, len);
     if (hal->update.open || off > CL_HOST_PARTITION || len > CL_HOST_PARTITION - off) return CL_FATAL;
     if (len > CL_HOST_ATOMIC) return CL_TXN_CAPACITY;
     if (hal->in_txn && hal->pending + len > CL_HOST_TXN) return CL_TXN_CAPACITY;
@@ -64,17 +207,13 @@ cl_status cl_hal_update_begin(cl_hal *hal, uint32_t off, uint32_t len) {
 
 cl_status cl_hal_update_write(cl_hal *hal, uint32_t off, const uint8_t *src, uint32_t n) {
     if (!hal->update.open || off < hal->update.off || n > hal->update.len - (off - hal->update.off)) return CL_FATAL;
+    if (hal->journal_on) return jst(hal, cl_journal_update_write(&hal->journal, off, src, n));
     memcpy(hal->update.data + (off - hal->update.off), src, n);
     return CL_OK;
 }
 
-/* A commit is happening: whether the test hook cuts the power at this one. */
-static bool cut(cl_hal *hal) {
-    if (hal->cut_at == 0) return false;
-    return --hal->cut_at == 0;
-}
-
 cl_status cl_hal_update_end(cl_hal *hal) {
+    if (hal->journal_on) return j_update_end(hal);
     if (!hal->update.open) return CL_FATAL;
     if (!hal->in_txn && cut(hal)) { hal->update.open = false; return CL_FATAL; }   /* an update on its own commits */
     memcpy(view(hal) + hal->update.off, hal->update.data, hal->update.len);
@@ -83,9 +222,21 @@ cl_status cl_hal_update_end(cl_hal *hal) {
     return CL_OK;
 }
 
-cl_status cl_hal_update_abort(cl_hal *hal) { hal->update.open = false; return CL_OK; }
+cl_status cl_hal_update_abort(cl_hal *hal) {
+    if (hal->journal_on && hal->update.open && !hal->down) (void)cl_journal_update_abort(&hal->journal);
+    hal->update.open = false;
+    return CL_OK;
+}
 
 cl_status cl_hal_copy(cl_hal *hal, uint32_t dst_off, uint32_t src_off, uint32_t n) {
+    if (hal->journal_on) {                                      /* the whole source first (HAL-18) */
+        if (n > CL_HOST_ATOMIC) return CL_TXN_CAPACITY;
+        JTRY(j_read(hal, src_off, hal->out, n));
+        JTRY(j_update_begin(hal, dst_off, n));
+        cl_status s = jst(hal, cl_journal_update_write(&hal->journal, dst_off, hal->out, n));
+        if (s != CL_OK) { (void)cl_hal_update_abort(hal); return s; }
+        return j_update_end(hal);
+    }
     if (src_off > CL_HOST_PARTITION || n > CL_HOST_PARTITION - src_off) return CL_FATAL;
     cl_status s = cl_hal_update_begin(hal, dst_off, n);
     if (s != CL_OK) return s;
@@ -96,6 +247,12 @@ cl_status cl_hal_copy(cl_hal *hal, uint32_t dst_off, uint32_t src_off, uint32_t 
 /* Persistent key changes join the transaction (HAL-19, BP-24). */
 cl_status cl_hal_txn_begin(cl_hal *hal) {
     if (hal->in_txn) return CL_FATAL;
+    if (hal->journal_on) {
+        JTRY(up(hal));
+        JTRY(jst(hal, cl_journal_txn_begin(&hal->journal)));
+        hal->in_txn = true;
+        return CL_OK;
+    }
     memcpy(hal->shadow, hal->partition, CL_HOST_PARTITION);
     memcpy(hal->saved, hal->pkeys, sizeof hal->pkeys);
     hal->in_txn = true; hal->pending = 0;
@@ -103,6 +260,13 @@ cl_status cl_hal_txn_begin(cl_hal *hal) {
 }
 
 cl_status cl_hal_txn_abort(cl_hal *hal) {
+    if (hal->journal_on) {                                      /* the key map rolls back with the data */
+        bool was = hal->in_txn;
+        hal->in_txn = false;
+        if (!was || hal->down) return CL_OK;
+        JTRY(jst(hal, cl_journal_txn_abort(&hal->journal)));
+        return load_keys(hal);
+    }
     if (hal->in_txn) memcpy(hal->pkeys, hal->saved, sizeof hal->pkeys);
     hal->in_txn = false;
     return CL_OK;
@@ -110,6 +274,12 @@ cl_status cl_hal_txn_abort(cl_hal *hal) {
 
 cl_status cl_hal_txn_commit(cl_hal *hal) {
     if (!hal->in_txn) return CL_FATAL;
+    if (hal->journal_on) {
+        hal->in_txn = false;
+        cl_status s = jst(hal, cl_journal_txn_commit(&hal->journal));
+        if (s == CL_COMMIT_FAILED) JTRY(load_keys(hal));     /* rolled back */
+        return s;
+    }
     if (cut(hal)) {                                            /* the test hook: power loss during the commit */
         (void)cl_hal_txn_abort(hal);                           /* ...and recovery undoes the transaction */
         return CL_FATAL;
@@ -195,14 +365,20 @@ static cl_status store(cl_hal *hal, uint32_t id, cl_key_type type, cl_key_storag
     unsigned cap = persistent ? CL_HOST_PKEYS : CL_HOST_VKEYS;
     for (unsigned i = 0; i < cap; i++) if (!t[i].used) { slot = &t[i]; break; }
     if (slot == NULL) return CL_ERR_CAPACITY;                    /* BP-25 */
-    if (persistent && !hal->in_txn && cut(hal)) return CL_FATAL;
+    if (persistent && !hal->journal_on && !hal->in_txn && cut(hal)) return CL_FATAL;
     memset(slot, 0, sizeof *slot);
     slot->used = true; slot->id = id; slot->type = (uint8_t)type; slot->storage = (uint8_t)storage;
     slot->serial = ++hal->serial; slot->len = (uint8_t)len; memcpy(slot->m, m, len);
+    if (persistent && hal->journal_on) {
+        cl_status s = save_key(hal, (unsigned)(slot - hal->pkeys));
+        if (s != CL_OK) memset(slot, 0, sizeof *slot);
+        return s;
+    }
     return CL_OK;
 }
 
 cl_status cl_hal_key_info(cl_hal *hal, uint32_t id, cl_key_type *type, cl_key_storage *storage) {
+    JTRY(up(hal));
     const cl_host_key *k = find(hal, id);
     if (k == NULL) return CL_ERR_NOT_FOUND;
     *type = (cl_key_type)k->type; *storage = (cl_key_storage)k->storage;
@@ -216,6 +392,7 @@ static const uint8_t P256_N_MINUS_1[32] = {
 /* The Python VM's generation: random bytes for AES and HMAC; for P-256, d = 1 + (40 random bytes mod (n - 1)).
  * The generator runs before the capacity check, as in the Python VM. */
 cl_status cl_hal_key_generate(cl_hal *hal, uint32_t id, cl_key_type type, cl_key_storage storage) {
+    JTRY(up(hal));
     uint8_t m[40];
     uint32_t len = type == CL_KEY_AES128 ? 16u : 32u;
     cl_status s;
@@ -237,6 +414,7 @@ cl_status cl_hal_key_generate(cl_hal *hal, uint32_t id, cl_key_type type, cl_key
 }
 
 cl_status cl_hal_key_import(cl_hal *hal, uint32_t id, cl_key_type type, cl_key_storage storage, const cl_in *material) {
+    JTRY(up(hal));
     IN(m, material, 0);
     if (type == CL_KEY_EC_P256_PRIVATE || type == CL_KEY_EC_P256_PUBLIC) {     /* a valid scalar or point */
         psa_key_id_t k;
@@ -265,8 +443,16 @@ cl_status cl_hal_key_export_public(cl_hal *hal, uint32_t id, const cl_out *out, 
 }
 
 cl_status cl_hal_key_delete(cl_hal *hal, uint32_t id) {
+    JTRY(up(hal));
     cl_host_key *k = find(hal, id);
     if (k == NULL) return CL_ERR_NOT_FOUND;
+    if (k->storage == CL_STORAGE_PERSISTENT && hal->journal_on) {
+        cl_host_key was = *k;
+        memset(k, 0, sizeof *k);
+        cl_status s = save_key(hal, (unsigned)(k - hal->pkeys));
+        if (s != CL_OK) *k = was;
+        return s;
+    }
     if (k->storage == CL_STORAGE_PERSISTENT && !hal->in_txn && cut(hal)) return CL_FATAL;
     memset(k, 0, sizeof *k);
     return CL_OK;
@@ -274,6 +460,7 @@ cl_status cl_hal_key_delete(cl_hal *hal, uint32_t id) {
 
 /* Volatile: every volatile and command key (the session's end). Command: the command keys (BP-14). */
 cl_status cl_hal_keys_drop(cl_hal *hal, cl_key_storage storage) {
+    JTRY(up(hal));
     for (unsigned i = 0; i < CL_HOST_VKEYS; i++)
         if (storage == CL_STORAGE_VOLATILE || hal->vkeys[i].storage == storage) memset(&hal->vkeys[i], 0, sizeof hal->vkeys[i]);
     return CL_OK;

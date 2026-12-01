@@ -37,7 +37,18 @@ CVM_API void cvm_free(cvm *c) {
     free(c->hal); free(c->image); free(c->session); free(c->stack); free(c->ops); free(c);
 }
 
+static cvm *make(const uint8_t *image, uint32_t size, uint32_t budget, int binding, int *load_status, bool journal);
+
 CVM_API cvm *cvm_new(const uint8_t *image, uint32_t size, uint32_t budget, int binding, int *load_status) {
+    return make(image, size, budget, binding, load_status, false);
+}
+
+/* The same, with the HAL's storage in the journal on a simulated flash (vm/journal.md): the backend `cvmj`. */
+CVM_API cvm *cvm_new_journal(const uint8_t *image, uint32_t size, uint32_t budget, int binding, int *load_status) {
+    return make(image, size, budget, binding, load_status, true);
+}
+
+static cvm *make(const uint8_t *image, uint32_t size, uint32_t budget, int binding, int *load_status, bool journal) {
     *load_status = CL_LOAD_FORMAT;
     if (size < 72) return NULL;
     cvm *c = calloc(1, sizeof *c);
@@ -52,6 +63,7 @@ CVM_API cvm *cvm_new(const uint8_t *image, uint32_t size, uint32_t budget, int b
     if (!c->hal || !c->image || !c->session || !c->stack || !c->ops) { cvm_free(c); return NULL; }
     memcpy(c->image, image, size);
     if (!cl_host_hal_init(c->hal)) { cvm_free(c); return NULL; }
+    if (journal) cl_host_use_journal(c->hal);
     cl_config cfg = {c->session, session, c->stack, stack, budget, (uint8_t)binding, true,
                      c->ops, CL_OP_SLOTS * CL_HAL_OP_CTX_SIZE};
     *load_status = (int)cl_vm_load(&c->vm, &cfg, c->image, size, c->hal);
@@ -65,7 +77,12 @@ CVM_API void cvm_install(cvm *c, cl_result *out) {
     if (out->kind != CL_RESULT_OK) cl_host_delete_partition(c->hal);       /* BP-55 */
 }
 
-CVM_API void cvm_session_start(cvm *c, cl_result *out) { c->deselected = false; *out = cl_vm_session_start(&c->vm); }
+/* With the journal, a session start is a power-on: the HAL recovers its storage and keys from the flash. */
+CVM_API void cvm_session_start(cvm *c, cl_result *out) {
+    c->deselected = false;
+    cl_host_restart(c->hal);
+    *out = cl_vm_session_start(&c->vm);
+}
 CVM_API void cvm_session_end(cvm *c) { cl_vm_session_end(&c->vm); }
 CVM_API void cvm_reset(cvm *c) { cl_vm_security_reset(&c->vm); }
 CVM_API void cvm_deselect(cvm *c) { cl_vm_session_end(&c->vm); c->deselected = true; }      /* BP-56 */

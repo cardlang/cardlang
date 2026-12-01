@@ -27,7 +27,7 @@ It prints one line per run, with the number of tests that passed, and exits non-
 | Check | What it checks |
 |---|---|
 | `cardlang.interp.interp` | The runtime conformance tests on the reference interpreter |
-| `cardlang.harness.scenario` | The same tests on the Python VM and on the C VM, built with MSVC and with clang |
+| `cardlang.harness.scenario` | The same tests on the Python VM and on the C VM, built with MSVC and with clang, and on the C VM with its storage in the journal on a simulated flash (`--backend cvmj`) |
 | `cardlang.compiler.typer` | The typer types every valid, runtime and example program |
 | `compile_all.py` | Every program compiles, and on the C VM every image loads |
 | `check_state.py` | All of the Python VM's state is in its context, within 1 KiB |
