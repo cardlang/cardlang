@@ -9,7 +9,7 @@
   "priority": "NORMAL",
   "model": "IPC",
   "entry_point": "cardlang_partition_main",
-  "stack_size": "0x1000",
+  "stack_size": "0x2000",
   "services": [
     {
       "name": "CARDLANG_SERVICE",
@@ -20,5 +20,9 @@
       "version": 1,
       "version_policy": "STRICT"
     }
+  ],
+  "dependencies": [
+    "TFM_CRYPTO",
+    "CARDLANG_FLASH_SERVICE"
   ]
 }

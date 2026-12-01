@@ -126,6 +126,16 @@ It also showed that JNL-3's "anything in between" let a half-written record read
 - **one link fix:** tf-m-tests' broker and TF-M's NS interface library call each other, so the non-secure CMake declares the cycle.
 Still open for step 5: how AN521 hands the partition a flash region of its own (§6). Next: step 5, the HAL on TF-M.
 
+**Step 5 done 2026-12-01: the HAL on TF-M.** `vm/tfm/hal/hal_tfm.{h,c}`, in the CARDLANG partition, with TF-M's crypto and ITS partitions now built. Choices made:
+- **the flash:** at isolation level 2 an Application RoT can't reach the flash, since AN521 grants it only a fixed list of named peripherals. At the user's call, a second partition of ours, CARDLANG_FLASH, a PSA RoT, owns a region of 32 sectors after the platform's areas and serves read, program and erase within it to CARDLANG alone (V-56);
+- **keys** as JNL-26 describes them: PSA persistent keys in a range of 16 backend slots per application, named by an 8-byte map entry in the journal, swept after each commit, rollback and recovery; volatile and command keys are PSA volatile keys. The map entry now carries a used flag, so that 0 is a valid key identifier, and JNL-26 says so;
+- **key policies:** one PSA key per CardLang key, its policy covering every use of its type through PSA's enrollment algorithm (CBC and GCM for AES, ECDSA and ECDH for P-256);
+- **no Mbed TLS calls of our own:** HKDF goes through PSA key derivation, and the scalar reduction of a generated P-256 key is a few lines of C, so the partition needs only the PSA client API;
+- **inputs in chunks** of 512 bytes to the crypto service, whose buffers are 5 KiB: messages are hashed in parts and signed as hashes, and CBC and GCM run as multi-part operations. Results go through a 4 KiB buffer, so the HAL writes nothing on a failure (HAL-8);
+- **the test hooks** in this build: the host HAL's generator, which then also makes the keys the HAL generates (imported into PSA), so that both HALs compute the same results.
+
+The plan's "the C VM's own tests in the partition" became a differential check, since the C VM's tests are the harness corpus and the VM isn't in the partition yet: `vm/c/test/hal_check.c` makes one fixed sequence of calls to every HAL function (storage, transactions, a restart, power cuts at commits, every key and crypto operation, keys in transactions, cut and restarted) and reports a hash per section. `tests/tfm_hal_check.py` runs it in the partition and compares it with the host HAL's report, from the `hal_check` program the C VM's build now makes. The 14 sections agree, on the first run, with the host built by MSVC and by gcc. Writing the check found one bug in it: a record read an output length before the call that set it, since C leaves the order of a call's arguments open. The TF-M workflow runs the check. Next: step 6, the VM in the partition.
+
 ## 6. Risks and open questions
 
 - **Power-loss correctness** is the whole point of the journal and the easiest thing to get subtly wrong. The exhaustive cut-point testing of step 2 is its answer, so the journal doesn't move to the target before that passes.

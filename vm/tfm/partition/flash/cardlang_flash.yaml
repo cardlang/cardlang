@@ -1,0 +1,26 @@
+#-------------------------------------------------------------------------------
+# The CARDLANG_FLASH partition: a PSA RoT that owns the flash region of the CARDLANG partition's storage journal. At
+# isolation level 2 an Application RoT can't reach the flash, so this partition, which runs privileged, does it for
+# CARDLANG alone, and only within its region.
+#-------------------------------------------------------------------------------
+
+{
+  "psa_framework_version": 1.1,
+  "name": "TFM_SP_CARDLANG_FLASH",
+  "type": "PSA-ROT",
+  "priority": "NORMAL",
+  "model": "IPC",
+  "entry_point": "cardlang_flash_main",
+  "stack_size": "0x0600",
+  "services": [
+    {
+      "name": "CARDLANG_FLASH_SERVICE",
+      "sid": "0x00C1A010",
+      "non_secure_clients": false,
+      "connection_based": false,
+      "stateless_handle": "auto",
+      "version": 1,
+      "version_policy": "STRICT"
+    }
+  ]
+}

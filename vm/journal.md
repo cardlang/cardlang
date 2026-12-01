@@ -618,7 +618,7 @@ That is HAL-17's atomic update, HAL-19's transaction and HAL-6's recovery.
 ## 9. Persistent keys
 
 **JNL-26 The key map.** A backend such as PSA creates and destroys keys immediately, outside any transaction, so the HAL keeps persistent keys as HAL-24 suggests:
-- **The map:** each application's key map partition has one 8-byte entry per persistent key it may hold: the application's key identifier (4 bytes), a backend slot (1), the key type (1) and 2 reserved bytes. An identifier of 0 marks a free entry.
+- **The map:** each application's key map partition has one 8-byte entry per persistent key it may hold: the application's key identifier (4 bytes), a backend slot (1), the key type (1), a flag that is 1 for a used entry (1) and a reserved byte. Any identifier can be used, 0 included.
 - **Backend slots:** each application owns a range of backend key identifiers, twice as many as its persistent keys, so a transaction can replace every key before the old ones are destroyed.
 - **Generate or import:** the HAL creates the backend key in a free slot, then writes the map entry, as an update that joins the open transaction or, outside one, commits on its own.
 - **Delete:** the HAL clears the map entry. A backend key that the committed map names is destroyed only once that change has committed. A key that the open transaction created itself is destroyed at once, since nothing committed names it, so creating and deleting keys over and over in one transaction never runs out of slots.

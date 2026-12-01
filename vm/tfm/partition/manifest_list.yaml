@@ -20,6 +20,19 @@
            "*tfm_*partition_cardlang.*"
          ]
       }
+    },
+    {
+      "description": "CardLang flash",
+      "manifest": "flash/cardlang_flash.yaml",
+      "output_path": "partitions/cardlang_flash",
+      "version_major": 0,
+      "version_minor": 1,
+      "pid": 445,
+      "linker_pattern": {
+        "library_list": [
+           "*tfm_*partition_cardlang_flash.*"
+         ]
+      }
     }
   ]
 }

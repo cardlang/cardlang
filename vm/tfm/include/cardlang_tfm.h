@@ -8,6 +8,20 @@
 
 /* The service's calls: the type of a psa_call. in_vec[0] is the request, out_vec[0] the response. */
 #define CARDLANG_TFM_PING 0           /* answers with CARDLANG_TFM_HELLO followed by the request's bytes */
+#define CARDLANG_TFM_HAL_CHECK 1      /* formats the storage, runs vm/c/test/hal_check.c, answers with its report */
+
+/*
+ * The CARDLANG_FLASH service, which only the CARDLANG partition may call: its flash region, by offset within it.
+ * Numbers are little-endian 32-bit words.
+ *   INFO     out: sector size, sector count, program unit
+ *   READ     in[0]: offset, length;  out: the bytes
+ *   PROGRAM  in[0]: offset;  in[1]: the bytes
+ *   ERASE    in[0]: the sector
+ */
+#define CARDLANG_FLASH_INFO 0
+#define CARDLANG_FLASH_READ 1
+#define CARDLANG_FLASH_PROGRAM 2
+#define CARDLANG_FLASH_ERASE 3
 
 #define CARDLANG_TFM_HELLO "CardLang partition: "
 

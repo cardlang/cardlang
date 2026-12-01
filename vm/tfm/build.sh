@@ -18,6 +18,8 @@ cmake -S "$TFM_PATH" -B "$out/spe" -G Ninja \
     -DTFM_TOOLCHAIN_FILE="$TFM_PATH/toolchain_GNUARM.cmake" \
     -DCMAKE_BUILD_TYPE=Release \
     -DTFM_ISOLATION_LEVEL=2 \
+    -DTFM_PARTITION_CRYPTO=ON \
+    -DTFM_PARTITION_INTERNAL_TRUSTED_STORAGE=ON \
     -DTFM_EXTRA_MANIFEST_LIST_FILES="$here/partition/manifest_list.yaml" \
     -DTFM_EXTRA_PARTITION_PATHS="$here/partition" \
     -DCONFIG_TFM_SOURCE_PATH="$TFM_PATH"

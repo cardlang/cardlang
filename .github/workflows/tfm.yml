@@ -70,7 +70,18 @@ jobs:
           uv venv --python 3.12 "$RUNNER_TEMP/tfm-venv"
           VIRTUAL_ENV="$RUNNER_TEMP/tfm-venv" uv pip install -e "$TFM_PATH"
           echo "$RUNNER_TEMP/tfm-venv/bin" >> "$GITHUB_PATH"
+      - name: Cache the Mbed TLS archive
+        uses: actions/cache@v4
+        with:
+          path: .downloads
+          key: mbedtls-3.6.8-bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
+      - name: Build the C VM for the host, for the host HAL's report
+        run: |
+          cmake -S vm/c -B vm/c/build -G Ninja -DCARDLANG_DOWNLOADS="$GITHUB_WORKSPACE/.downloads"
+          cmake --build vm/c/build
       - name: Build
         run: vm/tfm/build.sh "$RUNNER_TEMP/build"
       - name: Call the partition on QEMU
         run: python3 tests/tfm_hello.py "$RUNNER_TEMP/build"
+      - name: Compare the HAL on TF-M with the host HAL
+        run: python3 tests/tfm_hal_check.py "$RUNNER_TEMP/build" --host vm/c/build/bin/hal_check

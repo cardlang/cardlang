@@ -1,8 +1,8 @@
 /*
  * cardlang_partition.c - the CARDLANG secure partition.
  *
- * For now an empty service: it answers a ping, so the build, the manifest and the call path from the non-secure
- * world can be checked on QEMU before the VM moves in.
+ * For now its service answers a ping, and runs the HAL check (vm/c/test/hal_check.h) on the HAL of TF-M, so that the
+ * HAL can be compared with the host's before the VM moves in.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -10,6 +10,12 @@
 #include "psa/service.h"
 #include "psa_manifest/cardlang_partition.h"
 #include "cardlang_tfm.h"
+#include "hal_check.h"
+#include "hal_tfm.h"
+
+static cl_tfm_store store;
+static cl_hal hal;
+static char report[CARDLANG_TFM_MAX_MSG];
 
 static psa_status_t ping(const psa_msg_t *msg)
 {
@@ -25,11 +31,37 @@ static psa_status_t ping(const psa_msg_t *msg)
     return PSA_SUCCESS;
 }
 
+static void restart(void *ctx)
+{
+    cl_tfm_store_restart((cl_tfm_store *)ctx);
+}
+
+/* A new device with one application of 4096 bytes, then the check. */
+static psa_status_t hal_check(const psa_msg_t *msg)
+{
+    static const uint32_t sizes[1] = {4096};
+    cl_hal_check_target t = {&hal, restart, &store};
+    uint32_t n;
+
+    if (cl_tfm_store_erase(&store) != CL_OK || cl_tfm_store_open(&store, sizes, 1) != CL_OK
+        || cl_tfm_hal_init(&hal, &store, 0) != CL_OK) {
+        return PSA_ERROR_STORAGE_FAILURE;
+    }
+    n = cl_hal_check(&t, report, sizeof report);
+    if (n == 0 || msg->out_size[0] < n) {
+        return PSA_ERROR_BUFFER_TOO_SMALL;
+    }
+    psa_write(msg->handle, 0, report, n);
+    return PSA_SUCCESS;
+}
+
 static psa_status_t serve(const psa_msg_t *msg)
 {
     switch (msg->type) {
     case CARDLANG_TFM_PING:
         return ping(msg);
+    case CARDLANG_TFM_HAL_CHECK:
+        return hal_check(msg);
     default:
         return PSA_ERROR_NOT_SUPPORTED;
     }

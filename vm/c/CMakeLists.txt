@@ -77,3 +77,10 @@ set_target_properties(cvm PROPERTIES PREFIX ""
     RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/lib>"
     LIBRARY_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/lib>")
 cardlang_warnings(cvm)
+
+# The HAL check on the host HAL (test/hal_check.h): its report, to compare with another HAL's.
+add_executable(hal_check test/hal_check_host.c test/hal_check.c)
+target_include_directories(hal_check PRIVATE test)
+target_link_libraries(hal_check PRIVATE cardlang_hal_host)
+set_target_properties(hal_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>")
+cardlang_warnings(hal_check)
