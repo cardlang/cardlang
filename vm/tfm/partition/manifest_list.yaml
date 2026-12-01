@@ -1,0 +1,25 @@
+#-------------------------------------------------------------------------------
+# The CARDLANG partition, for TF-M's TFM_EXTRA_MANIFEST_LIST_FILES.
+#-------------------------------------------------------------------------------
+
+{
+  "description": "CardLang partitions",
+  "type": "manifest_list",
+  "version_major": 0,
+  "version_minor": 1,
+  "manifest_list": [
+    {
+      "description": "CardLang VM",
+      "manifest": "cardlang_partition.yaml",
+      "output_path": "partitions/cardlang",
+      "version_major": 0,
+      "version_minor": 1,
+      "pid": 444,
+      "linker_pattern": {
+        "library_list": [
+           "*tfm_*partition_cardlang.*"
+         ]
+      }
+    }
+  ]
+}

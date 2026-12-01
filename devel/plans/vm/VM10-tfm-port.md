@@ -118,6 +118,14 @@ It also showed that JNL-3's "anything in between" let a half-written record read
 
 **Step 3 done 2026-12-01: the journal-backed host HAL.** `cl_host_use_journal` puts the host HAL's partitions and keys in the C journal over a flash simulator in the HAL (32 sectors of 4 KiB, NOR programming that only clears bits). Each partition gets its own region: the application's data and a key map of 8 slots, so key changes commit with the data and roll back with it. Every session start recovers the journal from the flash, as after a restart, and the commit hook stops the flash right before the program that would commit, so `interrupt` is a real power cut. The test library gains `cvm_new_journal`, and the harness the `cvmj` backend. The scenario corpus, the FIDO2, PIV and device-vault checks and the example scenarios all pass on it, and `run_checks` runs them. Two departures from §3.2: the flash isn't kept in a file, since a recovery at every session start already exercises the restart, and a commit that writes nothing (an empty transaction) has no program for the hook to cut, so it isn't counted. Next: step 4, the TF-M skeleton on QEMU.
 
+**Step 4 done 2026-12-01: the TF-M skeleton on QEMU.** `vm/tfm/`: the CARDLANG partition, an out-of-tree Application RoT with one stateless service that answers a ping; the non-secure image, tf-m-tests' `app_broker` with the bridge as its thread, which turns framed requests on the UART into PSA calls; `build.sh`; and on the host `src/cardlang/harness/tfm_bridge.py` and `tests/tfm_hello.py`, which boot the images on QEMU and make four calls. They pass locally under WSL (Ubuntu 24.04), and `.github/workflows/tfm.yml` does the same on GitHub's Ubuntu 24.04 runner (not yet run: the branch isn't pushed). Choices made:
+- **isolation level 2,** with TF-M's IPC backend and an IPC-model partition, as §6 expected; the build and the calls work at that level;
+- **TF-M 2.3.1** and tf-m-tests at the same tag;
+- **Arm GNU Toolchain 14.3.rel1,** fetched and checked against its SHA-256: TF-M 2.3.1 refuses the `gcc-arm-none-eabi` 13.2 that Ubuntu 24.04 packages, for a compiler bug;
+- **the bridge's frames** open with two magic bytes, so that the host skips the boot log on the same UART, and the bridge announces itself with a `ready` frame;
+- **one link fix:** tf-m-tests' broker and TF-M's NS interface library call each other, so the non-secure CMake declares the cycle.
+Still open for step 5: how AN521 hands the partition a flash region of its own (§6). Next: step 5, the HAL on TF-M.
+
 ## 6. Risks and open questions
 
 - **Power-loss correctness** is the whole point of the journal and the easiest thing to get subtly wrong. The exhaustive cut-point testing of step 2 is its answer, so the journal doesn't move to the target before that passes.

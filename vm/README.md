@@ -40,7 +40,7 @@ The VM is a library (V-6): the platform calls it through `cl_vm.h` and it calls 
 | `journal.md` | The storage journal (`JNL-n`): HAL-15 to HAL-20 and persistent keys on raw flash, with a log, checkpoints and recovery after a power cut | design: JNL-1 to JNL-30; a Python model in `src/cardlang/journal/`, and the C module in `c/journal/` |
 | `c/` | The product VM in C11, and a host HAL | complete: meets V-12 with MSVC and clang |
 
-The compiler is in `src/cardlang/compiler/`. The Python VM (`src/cardlang/pyvm/`) is the working model of the C VM: it runs the same images, and meets the same acceptance criteria as the harness backend `pyvm`.
+The C VM is in `c/`, and its port to a Trusted Firmware-M secure partition in `tfm/`. The compiler is in `src/cardlang/compiler/`. The Python VM (`src/cardlang/pyvm/`) is the working model of the C VM: it runs the same images, and meets the same acceptance criteria as the harness backend `pyvm`.
 
 ## Conventions
 

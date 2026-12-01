@@ -4,6 +4,7 @@ One scenario runner for every CardLang execution backend (`vm/decisions.md` V-10
 
 - `scenario.py`: the scenario runner, the binding encoders (`status_word`, `raw_envelope`), and the command line.
 - `backends.py`: the backend table and `build(name, files, binding=None)`.
+- `tfm_bridge.py`: the host side of the bridge to the TF-M partition on QEMU (`vm/tfm/README.md`). Standard library only.
 
 ```bash
 uv run python -I -m cardlang.harness.scenario . --backend interp

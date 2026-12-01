@@ -1,0 +1,76 @@
+# Builds Trusted Firmware-M with the CARDLANG partition and the non-secure bridge (vm/tfm/), and calls the partition
+# on QEMU's MPS2 AN521. A push or pull request that touches the VM, the partition or this workflow.
+name: TF-M on QEMU
+
+on:
+  push:
+    paths:
+      - "vm/c/**"
+      - "vm/tfm/**"
+      - "src/cardlang/harness/tfm_bridge.py"
+      - "tests/tfm_hello.py"
+      - ".github/workflows/tfm.yml"
+  pull_request:
+    paths:
+      - "vm/c/**"
+      - "vm/tfm/**"
+      - "src/cardlang/harness/tfm_bridge.py"
+      - "tests/tfm_hello.py"
+      - ".github/workflows/tfm.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tfm-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TFM_VERSION: TF-Mv2.3.1
+  # TF-M 2.3.1 refuses Ubuntu 24.04's packaged arm-none-eabi-gcc for a compiler bug, so the build uses Arm's own.
+  ARM_GNU_URL: https://developer.arm.com/-/media/Files/downloads/gnu/14.3.rel1/binrel/arm-gnu-toolchain-14.3.rel1-x86_64-arm-none-eabi.tar.xz
+  ARM_GNU_SHA256: 8f6903f8ceb084d9227b9ef991490413014d991874a1e34074443c2a72b14dbd
+
+jobs:
+  qemu:
+    name: AN521 on QEMU
+    runs-on: ubuntu-24.04
+    env:
+      TFM_PATH: ${{ github.workspace }}/../tfm/trusted-firmware-m
+      TFM_TESTS_PATH: ${{ github.workspace }}/../tfm/tf-m-tests
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: Install Ninja and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build qemu-system-arm srecord
+      - name: Cache the Arm GNU toolchain
+        id: toolchain
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/arm-gnu
+          key: arm-gnu-${{ env.ARM_GNU_SHA256 }}
+      - name: Fetch the Arm GNU toolchain
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/arm-gnu.tar.xz" "$ARM_GNU_URL"
+          echo "$ARM_GNU_SHA256  $RUNNER_TEMP/arm-gnu.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/arm-gnu"
+          tar -xf "$RUNNER_TEMP/arm-gnu.tar.xz" -C "$RUNNER_TEMP/arm-gnu" --strip-components=1
+      - name: Put the toolchain on the path
+        run: echo "$RUNNER_TEMP/arm-gnu/bin" >> "$GITHUB_PATH"
+      - name: Fetch TF-M and its tests
+        run: |
+          git clone --depth 1 -b "$TFM_VERSION" https://git.trustedfirmware.org/TF-M/trusted-firmware-m.git "$TFM_PATH"
+          git clone --depth 1 -b "$TFM_VERSION" https://git.trustedfirmware.org/TF-M/tf-m-tests.git "$TFM_TESTS_PATH"
+      - name: Install TF-M's Python tools
+        run: |
+          uv venv --python 3.12 "$RUNNER_TEMP/tfm-venv"
+          VIRTUAL_ENV="$RUNNER_TEMP/tfm-venv" uv pip install -e "$TFM_PATH"
+          echo "$RUNNER_TEMP/tfm-venv/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: vm/tfm/build.sh "$RUNNER_TEMP/build"
+      - name: Call the partition on QEMU
+        run: python3 tests/tfm_hello.py "$RUNNER_TEMP/build"
