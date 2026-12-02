@@ -36,11 +36,17 @@ def _cvmj(files, binding):
     pltcheck.check_binding(tokens(files), binding)                              # profile BP-50a, BP-52
     return cvm_backend.CvmCard(files, binding, journal=True)
 
+def _tfm(files, binding):
+    from cardlang.harness import tfm_bridge
+    pltcheck.check_binding(tokens(files), binding)                              # profile BP-50a, BP-52
+    return tfm_bridge.build(files, binding)
+
 BACKENDS = {
     "interp": _interp,          # the reference interpreter (src/cardlang/interp/interp.py)
     "pyvm": _pyvm,        # the compiler and the Python VM (cardlang.pyvm)
     "cvm": _cvm,                # the C VM (vm/c/), as built by CMake, through cffi
     "cvmj": _cvmj,              # the C VM with its storage in the journal (vm/journal.md) on a simulated flash
+    "tfm": _tfm,                # the C VM in a secure partition of TF-M, on QEMU (vm/tfm/)
 }
 
 def build(name, files, binding=None):

@@ -95,7 +95,10 @@ class Bridge:
 
 
 # ------------------------------------------------------------------ the applets (vm/tfm/include/cardlang_tfm.h)
-INSTALL, SESSION_START, SESSION_END, RESET, COMMAND, SELECT, DESELECT, APPLETS, SEED, INTERRUPT, BUDGET = range(2, 13)
+INSTALL, SESSION_START, SESSION_END, RESET, COMMAND, SELECT, DESELECT, APPLETS, SEED, INTERRUPT, BUDGET, LOAD, START = \
+    range(2, 15)
+LOAD_CHUNK = 1024
+LOAD_STATUS = ["OK", "FORMAT", "PROFILE", "LAYOUT", "AREAS", "STORAGE", "ATOMIC", "NATIVE"]
 RESULT_OK, RESULT_ERR, RESULT_TRAP, RESULT_NONE, RESULT_MISUSE = range(5)
 TRAPS = {1: "OVERFLOW", 2: "UNDERFLOW", 3: "DIV-ZERO", 4: "NEGATION", 5: "SHIFT", 6: "BOUNDS", 7: "RESPONSE-COUNT",
          8: "TXN-CAPACITY", 9: "COMMIT", 10: "NESTED-TXN", 11: "EXHAUSTED", 12: "VM"}
@@ -115,13 +118,31 @@ def applets(bridge):
     return found
 
 
-class TfmCard:
-    """An applet in the CARDLANG partition, with the card interface of src/cardlang/harness/README.md. It's the applet
-    built from exactly this image: the firmware must hold it (vm/tfm/build.sh, CARDLANG_TFM_IMAGES)."""
+def load(bridge, image):
+    """Load an image into the partition's RAM and start it, on new storage, as its only applet (a test build)."""
+    for off in range(0, len(image), LOAD_CHUNK):
+        status, _ = bridge.call(LOAD, struct.pack("<I", off) + image[off:off + LOAD_CHUNK])
+        if status != 0:
+            raise BridgeError(f"loading the image: status {status}")
+    status, out = bridge.call(START, struct.pack("<I", len(image)))
+    if status != 0:
+        raise BridgeError(f"starting the image: status {status}")
+    if out[0] != 0:
+        raise BridgeError("cl_vm_load failed: " + (LOAD_STATUS[out[0]] if out[0] < len(LOAD_STATUS) else "no room"))
 
-    def __init__(self, bridge, image):
+
+class TfmCard:
+    """An applet in the CARDLANG partition, with the card interface of src/cardlang/harness/README.md. With
+    loaded=True, the image is loaded into the partition's RAM. Otherwise the applet is the one built from exactly this
+    image: the firmware must hold it (vm/tfm/build.sh, CARDLANG_TFM_IMAGES)."""
+
+    def __init__(self, bridge, image, loaded=False):
         import hashlib
         self.bridge = bridge
+        if loaded:
+            load(bridge, image)
+            self.index, self.binding = 0, image[7]
+            return
         sha = hashlib.sha256(image).digest()
         table = applets(bridge)
         match = [i for i, (_, _, s) in enumerate(table) if s == sha]
@@ -149,7 +170,7 @@ class TfmCard:
             return ("trap", TRAPS.get(code))
         if kind == RESULT_NONE:
             return ("none",)
-        raise BridgeError("an entry called in the wrong lifecycle state")
+        raise RuntimeError("an entry called in the wrong lifecycle state")
 
     def install(self): return self._outcome(*self._call(INSTALL))
     def session_start(self): return self._outcome(*self._call(SESSION_START))
@@ -163,3 +184,31 @@ class TfmCard:
 
     def command(self, request, capacity):
         return self._outcome(*self._call(COMMAND, struct.pack("<H", capacity) + bytes(request)))
+
+
+# ------------------------------------------------------------------ the harness backend `tfm`
+def build_tree():
+    """The build folder of vm/tfm/build.sh: CARDLANG_TFM_BUILD, or vm/tfm/build."""
+    import pathlib
+    from cardlang import layout
+    root = layout.at().root
+    return root / pathlib.Path(os.environ.get("CARDLANG_TFM_BUILD") or "vm/tfm/build").expanduser()
+
+
+def build(files, binding):
+    """A card for a program: its image loaded into a newly started QEMU, which stops when the card goes away."""
+    import weakref
+    from cardlang.compiler import compiler
+    image = compiler.compile_files(files, binding).image
+    tree = build_tree()
+    bl2, firmware = tree / "spe" / "bin" / "bl2.axf", tree / "ns" / "bin" / "tfm_s_ns_signed.bin"
+    if not (bl2.exists() and firmware.exists()):
+        raise SystemExit(f"TF-M with the CARDLANG partition is not built in {tree}: see vm/tfm/README.md")
+    bridge = Bridge(bl2, firmware, qemu=os.environ.get("CARDLANG_QEMU", "qemu-system-arm"))
+    try:
+        card = TfmCard(bridge, image, loaded=True)
+    except BaseException:
+        bridge.close()
+        raise
+    weakref.finalize(card, bridge.close)
+    return card

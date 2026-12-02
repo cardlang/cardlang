@@ -9,6 +9,7 @@ on:
       - "vm/tfm/**"
       - "src/cardlang/**"
       - "examples/**"
+      - "language/conformance/**"
       - "tests/tfm_*.py"
       - ".github/workflows/tfm.yml"
   pull_request:
@@ -17,6 +18,7 @@ on:
       - "vm/tfm/**"
       - "src/cardlang/**"
       - "examples/**"
+      - "language/conformance/**"
       - "tests/tfm_*.py"
       - ".github/workflows/tfm.yml"
   workflow_dispatch:
@@ -94,3 +96,9 @@ jobs:
         run: python3 tests/tfm_hal_check.py "$RUNNER_TEMP/build" --host vm/c/build/bin/hal_check
       - name: Run the applets' scenarios in the partition
         run: python3 tests/tfm_applets.py run "$RUNNER_TEMP/build" $APPLETS
+      - name: Install the cardlang package
+        run: uv sync --locked
+      - name: Run the corpus and the applets' checks on the backend tfm
+        env:
+          CARDLANG_TFM_BUILD: ${{ runner.temp }}/build
+        run: uv run python -I tests/tfm_suite.py

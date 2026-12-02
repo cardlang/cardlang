@@ -25,17 +25,24 @@
 #define CARDLANG_TFM_INSTRUCTIONS 1000000u /* instructions per entry (VEX-42) */
 #endif
 #define SELECT_CAP 256u              /* the response capacity of on_select */
+#define LOAD_MAX 32768u              /* the largest image a test build loads into RAM */
 
 typedef struct {
     cl_vm vm;
     cl_hal hal;
     bool loaded, deselected;
+    uint8_t status;                  /* the image's cl_load_status, or CARDLANG_TFM_NO_ROOM */
     uint8_t binding;                 /* 1 ISO 7816, 2 raw (IMG-4) */
 } applet;
 
 static cl_tfm_store store;
 static applet apps[CL_TFM_APPS];
 static uint32_t app_count;
+static const cardlang_applet *table = cardlang_applets;      /* the applets built in, or the one loaded */
+#ifdef CL_TFM_TEST_HOOKS
+static _Alignas(4) uint8_t load_image[LOAD_MAX];
+static cardlang_applet load_entry = {"loaded", load_image, 0, {0}};
+#endif
 static _Alignas(8) uint8_t arena[CARDLANG_TFM_ARENA];
 static uint32_t arena_used;
 static uint8_t req[CARDLANG_TFM_MAX_MSG + CARDLANG_TFM_HEADROOM];
@@ -64,17 +71,18 @@ static uint8_t *take(uint32_t n)
  * memory, which reads as zero, not as erased flash. */
 static void start_applets(bool erase)
 {
-    uint32_t sizes[CL_TFM_APPS];
+    uint32_t sizes[CL_TFM_APPS], count = table == cardlang_applets ? cardlang_applet_count : 1;
     cl_status s;
 
     memset(apps, 0, sizeof apps);
     arena_used = 0;
-    app_count = cardlang_applet_count < CL_TFM_APPS ? cardlang_applet_count : CL_TFM_APPS;
+    app_count = count < CL_TFM_APPS ? count : CL_TFM_APPS;
     if (app_count == 0) {
         return;
     }
     for (uint32_t i = 0; i < app_count; i++) {
-        sizes[i] = cardlang_applets[i].size >= 72 ? le32(cardlang_applets[i].image + 12) : 0;
+        apps[i].status = CARDLANG_TFM_NO_ROOM;
+        sizes[i] = table[i].size >= 72 ? le32(table[i].image + 12) : 0;
     }
     if (erase && cl_tfm_store_erase(&store) != CL_OK) {
         return;
@@ -89,7 +97,7 @@ static void start_applets(bool erase)
         return;
     }
     for (uint32_t i = 0; i < app_count; i++) {
-        const cardlang_applet *a = &cardlang_applets[i];
+        const cardlang_applet *a = &table[i];
         applet *p = &apps[i];
         if (a->size < 72 || cl_tfm_hal_init(&p->hal, &store, i) != CL_OK) {
             continue;
@@ -107,7 +115,8 @@ static void start_applets(bool erase)
                          false,
 #endif
                          ops, CL_OP_SLOTS * CL_HAL_OP_CTX_SIZE};
-        p->loaded = cl_vm_load(&p->vm, &cfg, a->image, a->size, &p->hal) == CL_LOAD_OK;
+        p->status = (uint8_t)cl_vm_load(&p->vm, &cfg, a->image, a->size, &p->hal);
+        p->loaded = p->status == CL_LOAD_OK;
     }
 }
 
@@ -198,7 +207,7 @@ static psa_status_t hal_check(const psa_msg_t *msg)
 static psa_status_t applet_list(const psa_msg_t *msg)
 {
     for (uint32_t i = 0; i < app_count; i++) {
-        const cardlang_applet *a = &cardlang_applets[i];
+        const cardlang_applet *a = &table[i];
         uint8_t len = (uint8_t)strlen(a->name), binding = apps[i].loaded ? apps[i].binding : 0;
         psa_write(msg->handle, 0, &binding, 1);
         psa_write(msg->handle, 0, a->sha256, 32);
@@ -207,6 +216,38 @@ static psa_status_t applet_list(const psa_msg_t *msg)
     }
     return PSA_SUCCESS;
 }
+
+#ifdef CL_TFM_TEST_HOOKS
+/* Load an image into RAM, a part at a time. The applets that run meanwhile are dropped at the next start, so the part
+ * of an image a loaded applet runs from never changes under it: the first part stops it. */
+static psa_status_t load_part(const psa_msg_t *msg)
+{
+    uint32_t n = (uint32_t)psa_read(msg->handle, 0, req, sizeof req), off;
+
+    if (n < 4 || (off = le32(req)) > LOAD_MAX || n - 4 > LOAD_MAX - off) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    if (table != cardlang_applets) {
+        app_count = 0;
+    }
+    memcpy(load_image + off, req + 4, n - 4);
+    return PSA_SUCCESS;
+}
+
+static psa_status_t load_start(const psa_msg_t *msg)
+{
+    uint32_t n = (uint32_t)psa_read(msg->handle, 0, req, sizeof req);
+
+    if (n != 4 || le32(req) > LOAD_MAX) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    load_entry.size = le32(req);
+    table = &load_entry;
+    start_applets(true);
+    psa_write(msg->handle, 0, &apps[0].status, 1);
+    return PSA_SUCCESS;
+}
+#endif
 
 static psa_status_t serve_applet(const psa_msg_t *msg)
 {
@@ -288,6 +329,12 @@ static psa_status_t serve(const psa_msg_t *msg)
     case CARDLANG_TFM_RESET: case CARDLANG_TFM_COMMAND: case CARDLANG_TFM_SELECT: case CARDLANG_TFM_DESELECT:
     case CARDLANG_TFM_SEED: case CARDLANG_TFM_INTERRUPT: case CARDLANG_TFM_BUDGET:
         return serve_applet(msg);
+#ifdef CL_TFM_TEST_HOOKS
+    case CARDLANG_TFM_LOAD:
+        return load_part(msg);
+    case CARDLANG_TFM_START:
+        return load_start(msg);
+#endif
     default:
         return PSA_ERROR_NOT_SUPPORTED;
     }

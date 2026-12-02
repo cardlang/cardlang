@@ -51,6 +51,7 @@ It prints one line per run, with the number of tests that passed, and exits non-
 | `tfm_hello.py` | Not in `run_checks`: boots TF-M with the CARDLANG partition on QEMU and calls it through the bridge (`vm/tfm/README.md`). It needs a Linux build of TF-M, and runs in the TF-M workflow |
 | `tfm_hal_check.py` | Not in `run_checks`: runs the HAL check (`vm/c/test/hal_check.h`) on the HAL of TF-M, on QEMU, and compares its report with the host HAL's. It runs in the TF-M workflow |
 | `tfm_applets.py` | Not in `run_checks`: compiles applets' images for the firmware, and runs their scenarios in the CARDLANG partition on QEMU. It runs in the TF-M workflow, with the device vault, FIDO2 and PIV |
+| `tfm_suite.py` | Not in `run_checks`: the scenario corpus, each example applet's check and the example scenarios on the backend `tfm`, the C VM in TF-M's partition on QEMU. It runs in the TF-M workflow |
 | `journal_mutants.py` | Not in `run_checks`: puts known flaws back into the journal's model, one at a time, to see whether `journal_check.py` catches them |
 | `card_check.py` | The virtual card: APDU parsing, the ISO 7816 transport on an echo applet, state files, the link to vpcd and `clc card`, and the FIDO2 and PIV example checks replayed as APDUs |
 | `editors/vscode/check_extension.py` | The extension's grammars, keywords and scenario steps match the language; its uv pin covers every platform, and its bundle lists only files that exist |

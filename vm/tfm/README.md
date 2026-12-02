@@ -52,7 +52,15 @@ The applets' scenarios run in the partition too:
 python3 tests/tfm_applets.py run <build folder> examples/device-vault examples/piv
 ```
 
-The CI workflow `.github/workflows/tfm.yml` builds the firmware with the device vault, FIDO2 and PIV, and runs all three checks on every change to the VM, the partition, the compiler or the examples.
+**The harness's tests** run on the backend `tfm` (`src/cardlang/harness/README.md`), which loads each program's image into the partition's RAM, so one firmware serves every test. With the `cardlang` package installed:
+
+```bash
+CARDLANG_TFM_BUILD=<build folder> uv run python -I tests/tfm_suite.py
+```
+
+It runs the scenario corpus, the device vault's, FIDO2's and PIV's own checks, and the example scenarios. One of them runs alone with, for example, `uv run python -I examples/piv/check.py . --backend tfm`.
+
+The CI workflow `.github/workflows/tfm.yml` builds the firmware with the device vault, FIDO2 and PIV, and runs all of these on every change to the VM, the partition, the compiler, the examples or the corpus.
 
 ## The service
 
@@ -62,7 +70,7 @@ Each call is a `psa_call` whose type names the operation (`include/cardlang_tfm.
 - **A second output,** for the test harness, gives the VM's result: its kind, category and code, such as the kind of a trap, which the envelope doesn't show.
 - **Each applet** has its own VM and HAL contexts, storage and keys (HAL-5), and its SESSION, STACK and operation areas in one arena of 16 KiB. The VM's C stack is the partition's, since one applet runs at a time.
 - **Installing** gives the applet a new, zeroed partition with no keys, and runs `on_install`. An applet stays installed while the firmware runs. After a restart, nothing yet tells the VM that an applet was installed before: the VM has no entry that resumes one without running `on_install` again. On QEMU this doesn't show, since its flash doesn't survive a restart either.
-- **In a test build,** which this is, storage the journal can't open is erased and formatted, since QEMU's new memory isn't erased flash; the test hooks (`cl_hal_test.h`) are calls of the service; and the test-only catalog is there.
+- **In a test build,** which this is, storage the journal can't open is erased and formatted, since QEMU's new memory isn't erased flash; the test hooks (`cl_hal_test.h`) are calls of the service; the test-only catalog is there; and two calls load an image into RAM and start it, on new storage, in place of the applets built in. Installing applets on a device is another matter: these calls check nothing about who sends the image, and a product must not have them.
 
 ## The HAL
 
@@ -84,4 +92,4 @@ Every frame opens with the bytes `C1 1A`, so the host can skip TF-M's log on the
 | request, host to bridge | `C1 1A`, the call's type (1 byte), the length (2 bytes), the request |
 | response, bridge to host | `C1 1A`, the `psa_status_t` (4 bytes), the response's length (2 bytes), the result's length (1 byte), the response, the result |
 
-The result is the service's second output, the VM's result, empty for calls that have none. At start, the bridge sends one response frame, with status 0 and the response `ready`. A message is at most 1280 bytes, the profile's limit (BP-48), plus what a call adds to it.
+The result is the service's second output, the VM's result, empty for calls that have none. At start, the bridge sends one response frame, with status 0 and the response `ready`. A message is at most 3072 bytes, plus what a call adds to it. The profile asks for at least 1280 (BP-48), and PIV's certificates need more.

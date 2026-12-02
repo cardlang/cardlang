@@ -146,6 +146,14 @@ Found on the way: a setting and a call number with the same name, which gave eve
 
 Open: **an applet that was installed before a restart.** The VM has no entry that marks an applet as installed without running `on_install`, so a real device needs one, with a flag for it in the journal. It doesn't show on QEMU, whose flash is new at every start; it must be solved before hardware. Next: step 7, the `tfm` harness backend.
 
+**Step 7 done 2026-12-02: the `tfm` harness backend.** All of the harness's tests pass on the C VM in the partition, on QEMU, with the same counts as on the other backends: the 35 tests of the corpus, the device vault's check (99), FIDO2's (59), PIV's (69), and the three example scenarios. The VM, the HAL and the journal needed no change. It takes about three minutes. Choices made:
+- **images are loaded at run time,** since each corpus test is a program of its own: the test build's service has a call that takes an image in parts into a 32 KiB buffer, and one that starts it as the only applet, on erased storage. They're for tests, not the installation of applets that T6 leaves for later: nothing authenticates the image;
+- **one QEMU for each card,** so that no test sees another's state;
+- **messages up to 3072 bytes,** from 1280: the vault's and PIV's checks use responses of 2048;
+- **`tests/tfm_suite.py`** runs all of it for the workflow, and requires `ALL PASS` as well as an exit status of 0, because the scenario runner exits with 0 even when a test fails.
+
+Not covered: a session start here doesn't restart the device, as it does on `cvmj`, so recovery on the target is checked only by an interrupted commit and by the HAL check. Next: step 8, the figures and the documentation.
+
 ## 6. Risks and open questions
 
 - **Power-loss correctness** is the whole point of the journal and the easiest thing to get subtly wrong. The exhaustive cut-point testing of step 2 is its answer, so the journal doesn't move to the target before that passes.

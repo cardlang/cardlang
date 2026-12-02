@@ -29,6 +29,11 @@
 #define CARDLANG_TFM_SEED 10          /* applet, the seed */
 #define CARDLANG_TFM_INTERRUPT 11     /* applet, n (4 bytes, little-endian): the n-th commit from now is cut */
 #define CARDLANG_TFM_BUDGET 12        /* applet: answers the instructions its last entry used (4 bytes, little-endian) */
+#define CARDLANG_TFM_LOAD 13          /* an offset (4 bytes, little-endian), bytes: a part of an image, kept in RAM */
+#define CARDLANG_TFM_START 14         /* the image's size (4 bytes, little-endian): erases the storage, and makes the
+                                       * loaded image applet 0, in place of those built in; answers its cl_load_status
+                                       * (1), or CARDLANG_TFM_NO_ROOM if the storage or the arena is too small */
+#define CARDLANG_TFM_NO_ROOM 0xFFu
 
 /* The VM's result in out_vec[1]: kind (a cl_result_kind), category, code (2 bytes, little-endian). */
 #define CARDLANG_TFM_RESULT 4u
@@ -48,8 +53,9 @@
 
 #define CARDLANG_TFM_HELLO "CardLang partition: "
 
-/* The largest message, the profile's 1280 bytes (BP-48), and the most a call's request or response adds to it. */
-#define CARDLANG_TFM_MAX_MSG 1280u
+/* The largest message, and the most a call's request or response adds to it. The profile asks for at least 1280 bytes
+ * (BP-48); PIV's certificates need more. */
+#define CARDLANG_TFM_MAX_MSG 3072u
 #define CARDLANG_TFM_HEADROOM 8u
 
 /*
