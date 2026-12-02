@@ -88,8 +88,10 @@ jobs:
         run: |
           images=$(python3 tests/tfm_applets.py images "$RUNNER_TEMP/images" $APPLETS)
           echo "CARDLANG_TFM_IMAGES=$images" >> "$GITHUB_ENV"
-      - name: Build
-        run: vm/tfm/build.sh "$RUNNER_TEMP/build"
+      - name: Build for the test harness
+        run: CARDLANG_TFM_TEST=ON vm/tfm/build.sh "$RUNNER_TEMP/build"
+      - name: Build without the test calls
+        run: CARDLANG_TFM_BUILD_TYPE=MinSizeRel vm/tfm/build.sh "$RUNNER_TEMP/build-production"
       - name: Call the partition on QEMU
         run: python3 tests/tfm_hello.py "$RUNNER_TEMP/build"
       - name: Compare the HAL on TF-M with the host HAL
@@ -102,3 +104,5 @@ jobs:
         env:
           CARDLANG_TFM_BUILD: ${{ runner.temp }}/build
         run: uv run python -I tests/tfm_suite.py
+      - name: Check the build without the test calls
+        run: python3 tests/tfm_production.py "$RUNNER_TEMP/build-production" $APPLETS

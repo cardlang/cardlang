@@ -43,7 +43,7 @@ The VM is complete, and meets V-12: as the backend `cvm`, it passes every runtim
 - **Its C stack** is at most 856 bytes on Cortex-M4 and 904 on Cortex-M0+.
 - **Its code** is 16.3 KB on Cortex-M4.
 
-It has not yet run on a device: these figures come from cross-compiling for the targets.
+These figures come from cross-compiling for the targets. The VM also runs on a 32-bit target, a secure partition of Trusted Firmware-M on an emulated Cortex-M33, where it passes the same tests (`vm/tfm/README.md`, with the figures of the whole partition). It has not yet run on hardware.
 
 **The storage journal** (`journal/`, `vm/journal.md`) keeps a HAL's partitions and keys on raw flash, with atomic updates, transactions and recovery after a power cut. It's a port of the Python model in `src/cardlang/journal/`, and `tests/journal_check.py --journal c` checks it the same way, through the test library: a power cut at every flash operation, cuts during recovery, failed read-backs, and failing closed. The host HAL keeps its storage in RAM by default. `cl_host_use_journal` switches it to the journal over a simulated flash of 32 sectors of 4 KiB: one region per partition, holding the application's partition and a key map, so that keys commit with the data. In that mode every session start recovers the journal from the flash, as after a restart, and the commit hook (`interrupt_next_commit`) stops the flash right before the program that would commit, so a test's interrupted commit is a real power cut. The key map holds the key material itself, which only a host test HAL may do. The harness runs this mode as the `cvmj` backend.
 

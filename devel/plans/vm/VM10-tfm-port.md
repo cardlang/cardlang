@@ -154,6 +154,13 @@ Open: **an applet that was installed before a restart.** The VM has no entry tha
 
 Not covered: a session start here doesn't restart the device, as it does on `cvmj`, so recovery on the target is checked only by an interrupted commit and by the HAL check. Next: step 8, the figures and the documentation.
 
+**Step 8 done 2026-12-02: a build without the test calls, the figures and the documentation.** The figures are in `vm/tfm/README.md`: 31 KB of code for the VM, the HAL, the journal and the two partitions' services, 61 KB of RAM for the CARDLANG partition, and at most 4,680 bytes of stack over the whole suite. Figures of the test build would have been wrong, so `CARDLANG_TFM_TEST` now selects it, and it's off by default. `tests/tfm_production.py` checks the other build from blank flash, and the workflow makes and checks both. Found on the way:
+- **the HAL check, which erases the storage, was a call of every build.** It's now only in the test build, with the other test calls;
+- **the production paths of random numbers and key generation** had never been compiled. They work on QEMU;
+- **zeroed flash opens:** a region with no valid header is new to the journal (JNL-22), so the erase of unusable storage that step 6 added for QEMU wasn't needed, and is gone. What fails closed is a journal for other partitions, and the new check presents one.
+
+**VM10's steps are all done.** What a device needs next, outside this plan: resuming an installed applet after a restart, which needs an entry in the VM and a flag in the journal, since installing again erases the applet's data and keys; TF-M's own provisioning, seed and signing keys; and a choice of hardware (T3).
+
 ## 6. Risks and open questions
 
 - **Power-loss correctness** is the whole point of the journal and the easiest thing to get subtly wrong. The exhaustive cut-point testing of step 2 is its answer, so the journal doesn't move to the target before that passes.

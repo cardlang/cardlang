@@ -10,6 +10,7 @@ cmake_minimum_required(VERSION 3.21)
 set(CARDLANG_VM ${CMAKE_CURRENT_SOURCE_DIR}/../../c)
 set(CARDLANG_GENERATED ${CMAKE_BINARY_DIR}/generated/partitions/cardlang)
 set(CARDLANG_TFM_IMAGES "" CACHE STRING "The applets' images built into the CARDLANG partition, separated by ;")
+option(CARDLANG_TFM_TEST "A build for the test harness, with calls that a product must not have" OFF)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/applets.cmake)
 cardlang_applet_table(${CARDLANG_GENERATED}/cardlang_applets.c)
@@ -26,7 +27,7 @@ target_sources(tfm_app_rot_partition_cardlang
         ${CARDLANG_VM}/src/natives.c
         ${CARDLANG_VM}/src/header_check.c
         ${CARDLANG_VM}/journal/cl_journal.c
-        ${CARDLANG_VM}/test/hal_check.c
+        $<$<BOOL:${CARDLANG_TFM_TEST}>:${CARDLANG_VM}/test/hal_check.c>
         ${CARDLANG_GENERATED}/auto_generated/intermedia_cardlang_partition.c
 )
 
@@ -46,12 +47,13 @@ target_include_directories(tfm_app_rot_partition_cardlang
         ${CARDLANG_GENERATED}
 )
 
-# The test hooks of the HAL (cl_hal_test.h) and the test-only catalog (V-33): this build is for the test harness.
+# A test build has the test hooks of the HAL (cl_hal_test.h), the test calls of the service (cardlang_tfm.h) and the
+# test-only catalog (V-33).
 # The operation context (HAL-27) holds a PSA hash or MAC operation, which on TF-M is a handle.
 target_compile_definitions(tfm_app_rot_partition_cardlang
     PRIVATE
-        CL_TFM_TEST_HOOKS
-        CL_TEST_CATALOG=1
+        $<$<BOOL:${CARDLANG_TFM_TEST}>:CL_TFM_TEST_HOOKS>
+        $<$<BOOL:${CARDLANG_TFM_TEST}>:CL_TEST_CATALOG=1>
         CL_HAL_OP_CTX_SIZE=32u
 )
 

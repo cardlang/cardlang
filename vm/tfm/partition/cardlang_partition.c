@@ -15,8 +15,10 @@
 #include "applets.h"
 #include "cardlang_tfm.h"
 #include "cl_vm.h"
-#include "hal_check.h"
 #include "hal_tfm.h"
+#ifdef CL_TFM_TEST_HOOKS
+#include "hal_check.h"
+#endif
 
 #ifndef CARDLANG_TFM_ARENA
 #define CARDLANG_TFM_ARENA 16384u    /* the applets' SESSION, STACK and operation areas */
@@ -67,8 +69,8 @@ static uint8_t *take(uint32_t n)
     return p;
 }
 
-/* Open the storage and load every applet. A test build formats storage the journal can't open: on QEMU it's new
- * memory, which reads as zero, not as erased flash. */
+/* Open the storage and load every applet. The journal formats a region that holds no journal yet (JNL-6). Storage it
+ * can't use, such as another layout's, stays as it is, and no applet starts (JNL-24). */
 static void start_applets(bool erase)
 {
     uint32_t sizes[CL_TFM_APPS], count = table == cardlang_applets ? cardlang_applet_count : 1;
@@ -88,11 +90,6 @@ static void start_applets(bool erase)
         return;
     }
     s = cl_tfm_store_open(&store, sizes, app_count);
-#ifdef CL_TFM_TEST_HOOKS
-    if (s != CL_OK && !erase && cl_tfm_store_erase(&store) == CL_OK) {
-        s = cl_tfm_store_open(&store, sizes, app_count);
-    }
-#endif
     if (s != CL_OK) {
         return;
     }
@@ -178,6 +175,7 @@ static psa_status_t ping(const psa_msg_t *msg)
     return PSA_SUCCESS;
 }
 
+#ifdef CL_TFM_TEST_HOOKS
 static void restart(void *ctx)
 {
     cl_tfm_store_restart((cl_tfm_store *)ctx);
@@ -203,6 +201,34 @@ static psa_status_t hal_check(const psa_msg_t *msg)
     psa_write(msg->handle, 0, report, n);
     return PSA_SUCCESS;
 }
+
+/* The partition's stack, which TF-M's generated code defines. At the start, what lies below the current frame is
+ * filled with a pattern; the lowest byte that no longer holds it is the deepest the stack has been. */
+extern uint8_t tfm_sp_cardlang_stack[];
+#define STACK_SIZE 0x2000u           /* stack_size in cardlang_partition.yaml */
+#define STACK_FILL 0xA5u
+
+static void __attribute__((noinline)) stack_fill(void)
+{
+    volatile uint8_t *p = tfm_sp_cardlang_stack;
+    uint8_t *end = (uint8_t *)__builtin_frame_address(0) - 64;
+
+    while (p < end) {
+        *p++ = STACK_FILL;
+    }
+}
+
+static psa_status_t stack_used(const psa_msg_t *msg)
+{
+    uint32_t v[2] = {STACK_SIZE, STACK_SIZE};                  /* the target is little-endian */
+
+    while (v[1] > 0 && tfm_sp_cardlang_stack[STACK_SIZE - v[1]] == STACK_FILL) {
+        v[1]--;
+    }
+    psa_write(msg->handle, 0, v, sizeof v);
+    return PSA_SUCCESS;
+}
+#endif
 
 static psa_status_t applet_list(const psa_msg_t *msg)
 {
@@ -321,15 +347,18 @@ static psa_status_t serve(const psa_msg_t *msg)
     switch (msg->type) {
     case CARDLANG_TFM_PING:
         return ping(msg);
-    case CARDLANG_TFM_HAL_CHECK:
-        return hal_check(msg);
     case CARDLANG_TFM_APPLETS:
         return applet_list(msg);
     case CARDLANG_TFM_INSTALL: case CARDLANG_TFM_SESSION_START: case CARDLANG_TFM_SESSION_END:
     case CARDLANG_TFM_RESET: case CARDLANG_TFM_COMMAND: case CARDLANG_TFM_SELECT: case CARDLANG_TFM_DESELECT:
-    case CARDLANG_TFM_SEED: case CARDLANG_TFM_INTERRUPT: case CARDLANG_TFM_BUDGET:
         return serve_applet(msg);
 #ifdef CL_TFM_TEST_HOOKS
+    case CARDLANG_TFM_SEED: case CARDLANG_TFM_INTERRUPT: case CARDLANG_TFM_BUDGET:
+        return serve_applet(msg);
+    case CARDLANG_TFM_HAL_CHECK:
+        return hal_check(msg);
+    case CARDLANG_TFM_STACK:
+        return stack_used(msg);
     case CARDLANG_TFM_LOAD:
         return load_part(msg);
     case CARDLANG_TFM_START:
@@ -344,6 +373,9 @@ void cardlang_partition_main(void)
 {
     psa_msg_t msg;
 
+#ifdef CL_TFM_TEST_HOOKS
+    stack_fill();
+#endif
     start_applets(false);
     for (;;) {
         psa_signal_t signals = psa_wait(PSA_WAIT_ANY, PSA_BLOCK);

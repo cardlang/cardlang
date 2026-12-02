@@ -15,7 +15,6 @@
  * for ISO 7816, the data and the status word (BP-51). A result with no response (none) has an empty one.
  */
 #define CARDLANG_TFM_PING 0           /* answers with CARDLANG_TFM_HELLO followed by the request's bytes */
-#define CARDLANG_TFM_HAL_CHECK 1      /* runs vm/c/test/hal_check.c on new storage, then starts the applets again */
 #define CARDLANG_TFM_INSTALL 2        /* applet: a new, zeroed partition, then on_install (BP-55) */
 #define CARDLANG_TFM_SESSION_START 3  /* applet */
 #define CARDLANG_TFM_SESSION_END 4    /* applet; no response */
@@ -25,7 +24,8 @@
 #define CARDLANG_TFM_DESELECT 8       /* applet: ends the session, and the next SELECT starts one (BP-56) */
 #define CARDLANG_TFM_APPLETS 9        /* answers, for each applet: binding (1), SHA-256 of its image (32), name length
                                        * (1), name */
-/* The test hooks (cl_hal_test.h), in a test build. */
+/* In a test build alone (CARDLANG_TFM_TEST). */
+#define CARDLANG_TFM_HAL_CHECK 1      /* runs vm/c/test/hal_check.c on new storage, then starts the applets again */
 #define CARDLANG_TFM_SEED 10          /* applet, the seed */
 #define CARDLANG_TFM_INTERRUPT 11     /* applet, n (4 bytes, little-endian): the n-th commit from now is cut */
 #define CARDLANG_TFM_BUDGET 12        /* applet: answers the instructions its last entry used (4 bytes, little-endian) */
@@ -34,6 +34,8 @@
                                        * loaded image applet 0, in place of those built in; answers its cl_load_status
                                        * (1), or CARDLANG_TFM_NO_ROOM if the storage or the arena is too small */
 #define CARDLANG_TFM_NO_ROOM 0xFFu
+#define CARDLANG_TFM_STACK 15         /* answers the partition's stack size, and the most it has used since the start (4
+                                       * bytes each, little-endian) */
 
 /* The VM's result in out_vec[1]: kind (a cl_result_kind), category, code (2 bytes, little-endian). */
 #define CARDLANG_TFM_RESULT 4u

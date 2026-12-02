@@ -15,6 +15,8 @@ READY = b"ready"
 PING = 0
 HELLO = b"CardLang partition: "
 QEMU_ADDR = 0x10080000                   # the primary slot, where BL2 finds the signed image
+FLASH_ADDR = 0x1030B000                  # CARDLANG_FLASH's region on AN521: after the platform's NV counters
+FLASH_SIZE = 32 * 4096
 
 
 class BridgeError(Exception):
@@ -24,12 +26,14 @@ class BridgeError(Exception):
 class Bridge:
     """QEMU with TF-M and the bridge, from bl2.axf and tfm_s_ns_signed.bin."""
 
-    def __init__(self, bl2, image, qemu="qemu-system-arm", timeout=60.0):
+    def __init__(self, bl2, image, qemu="qemu-system-arm", timeout=60.0, flash=None):
+        """flash, if given, is a file with the contents of CARDLANG_FLASH's region. Otherwise it reads as zero."""
         self.timeout = timeout
         self.log = bytearray()               # everything QEMU wrote that wasn't a frame
         self.proc = subprocess.Popen(
             [qemu, "-M", "mps2-an521", "-kernel", os.fspath(bl2),
              "-device", f"loader,file={os.fspath(image)},addr={QEMU_ADDR:#x}",
+             *(["-device", f"loader,file={os.fspath(flash)},addr={FLASH_ADDR:#x},force-raw=on"] if flash else []),
              "-display", "none", "-monitor", "none", "-serial", "stdio"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.bytes = queue.Queue()
@@ -97,6 +101,7 @@ class Bridge:
 # ------------------------------------------------------------------ the applets (vm/tfm/include/cardlang_tfm.h)
 INSTALL, SESSION_START, SESSION_END, RESET, COMMAND, SELECT, DESELECT, APPLETS, SEED, INTERRUPT, BUDGET, LOAD, START = \
     range(2, 15)
+STACK = 15
 LOAD_CHUNK = 1024
 LOAD_STATUS = ["OK", "FORMAT", "PROFILE", "LAYOUT", "AREAS", "STORAGE", "ATOMIC", "NATIVE"]
 RESULT_OK, RESULT_ERR, RESULT_TRAP, RESULT_NONE, RESULT_MISUSE = range(5)
@@ -210,5 +215,17 @@ def build(files, binding):
     except BaseException:
         bridge.close()
         raise
-    weakref.finalize(card, bridge.close)
+    weakref.finalize(card, _finish, bridge, os.environ.get("CARDLANG_TFM_STACK_LOG"))
     return card
+
+
+def _finish(bridge, log):
+    """Stop a card's QEMU. If CARDLANG_TFM_STACK_LOG names a file, the most stack the partition used goes into it."""
+    try:
+        if log:
+            status, out = bridge.call(STACK)
+            if status == 0:
+                with open(log, "a", encoding="ascii") as f:
+                    f.write("%d %d\n" % struct.unpack("<II", out))
+    finally:
+        bridge.close()
