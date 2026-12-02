@@ -187,6 +187,25 @@ static cl_status up(cl_hal *hal) {
     return load_map(hal);
 }
 
+cl_status cl_tfm_hal_clear(cl_hal *hal) {
+    cl_tfm_store *st = hal->store;
+    uint32_t data = 2u * hal->app, step = min32(CL_TFM_CHUNK, cl_journal_atomic_capacity(&st->journal));
+    TRY(up(hal));
+    if (hal->in_txn || hal->update.open || step == 0) return CL_FATAL;
+    memset(hal->chunk, 0, sizeof hal->chunk);
+    for (uint32_t off = 0; off < hal->size; off += step) {
+        uint32_t k = min32(hal->size - off, step);
+        TRY(jst(st, cl_journal_update_begin(&st->journal, data, off, k)));
+        TRY(jst(st, cl_journal_update_write(&st->journal, off, hal->chunk, k)));
+        TRY(jst(st, cl_journal_update_end(&st->journal)));
+    }
+    TRY(jst(st, cl_journal_update_begin(&st->journal, data + 1u, 0, MAP_SIZE)));
+    TRY(jst(st, cl_journal_update_write(&st->journal, 0, hal->chunk, MAP_SIZE)));
+    TRY(jst(st, cl_journal_update_end(&st->journal)));
+    drop_volatile(hal);
+    return load_map(hal);                                       /* no keys: the sweep destroys them all */
+}
+
 /* ------------------------------------------------------------------ storage (HAL-15 to HAL-20) */
 
 uint32_t cl_hal_storage_size(cl_hal *hal) { return hal->size; }

@@ -1,0 +1,31 @@
+#-------------------------------------------------------------------------------
+# Generates the applet table (applets.h) from the images CARDLANG_TFM_IMAGES names: each image becomes a constant
+# array, read in place by the VM (IMG-12). Configuring again picks up a changed image.
+#-------------------------------------------------------------------------------
+
+function(cardlang_applet_table out)
+    set(src "/* Generated from CARDLANG_TFM_IMAGES by vm/tfm/partition/applets.cmake. */\n")
+    string(APPEND src "#include \"applets.h\"\n\n")
+    set(table "")
+    set(i 0)
+    foreach(img IN LISTS CARDLANG_TFM_IMAGES)
+        if(NOT EXISTS "${img}")
+            message(FATAL_ERROR "CARDLANG_TFM_IMAGES names ${img}, which doesn't exist")
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${img}")
+        file(READ "${img}" hex HEX)
+        string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
+        file(SHA256 "${img}" sha)
+        string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," sha_bytes "${sha}")
+        get_filename_component(name "${img}" NAME_WE)
+        string(APPEND src "static const uint8_t image${i}[] __attribute__((aligned(4))) = {${bytes}};\n")
+        string(APPEND table "    {\"${name}\", image${i}, sizeof image${i}, {${sha_bytes}}},\n")
+        math(EXPR i "${i} + 1")
+    endforeach()
+    if(i EQUAL 0)
+        string(APPEND table "    {0},\n")
+    endif()
+    string(APPEND src "\nconst cardlang_applet cardlang_applets[] = {\n${table}};\n")
+    string(APPEND src "const uint32_t cardlang_applet_count = ${i};\n")
+    file(CONFIGURE OUTPUT "${out}" CONTENT "${src}" @ONLY)
+endfunction()

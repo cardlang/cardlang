@@ -17,8 +17,9 @@
 extern ARM_DRIVER_USART NS_DRIVER_STDIO;
 #define UART NS_DRIVER_STDIO
 
-static uint8_t request[CARDLANG_TFM_MAX_MSG];
-static uint8_t response[CARDLANG_TFM_MAX_MSG];
+static uint8_t request[CARDLANG_TFM_MAX_MSG + CARDLANG_TFM_HEADROOM];
+static uint8_t response[CARDLANG_TFM_MAX_MSG + CARDLANG_TFM_HEADROOM];
+static uint8_t result[CARDLANG_TFM_RESULT];
 
 static void receive(uint8_t *dst, uint32_t n)
 {
@@ -36,14 +37,15 @@ static void send(const uint8_t *src, uint32_t n)
     }
 }
 
-static void send_response(psa_status_t status, const uint8_t *data, uint32_t n)
+static void send_response(psa_status_t status, const uint8_t *data, uint32_t n, const uint8_t *res, uint32_t m)
 {
     uint32_t s = (uint32_t)status;
-    uint8_t head[8] = {CARDLANG_BRIDGE_MAGIC0, CARDLANG_BRIDGE_MAGIC1,
+    uint8_t head[9] = {CARDLANG_BRIDGE_MAGIC0, CARDLANG_BRIDGE_MAGIC1,
                        (uint8_t)(s >> 24), (uint8_t)(s >> 16), (uint8_t)(s >> 8), (uint8_t)s,
-                       (uint8_t)(n >> 8), (uint8_t)n};
+                       (uint8_t)(n >> 8), (uint8_t)n, (uint8_t)m};
     send(head, sizeof head);
     send(data, n);
+    send(res, m);
 }
 
 /* Reads up to the next frame's magic, skipping anything else, then its header. */
@@ -71,7 +73,7 @@ void test_app(void *argument)
 {
     (void)argument;
     (void)UART.Control(ARM_USART_CONTROL_RX, 1);
-    send_response(PSA_SUCCESS, (const uint8_t *)CARDLANG_BRIDGE_READY, sizeof CARDLANG_BRIDGE_READY - 1u);
+    send_response(PSA_SUCCESS, (const uint8_t *)CARDLANG_BRIDGE_READY, sizeof CARDLANG_BRIDGE_READY - 1u, NULL, 0);
 
     for (;;) {
         uint8_t type;
@@ -84,15 +86,19 @@ void test_app(void *argument)
             for (uint32_t i = 0; i < n; i++) {
                 receive(request, 1);
             }
-            send_response(PSA_ERROR_INVALID_ARGUMENT, NULL, 0);
+            send_response(PSA_ERROR_INVALID_ARGUMENT, NULL, 0, NULL, 0);
             continue;
         }
         receive(request, n);
         {
             psa_invec in[1] = {{request, n}};
-            psa_outvec out[1] = {{response, sizeof response}};
-            status = psa_call(CARDLANG_SERVICE_HANDLE, (int32_t)type, in, 1, out, 1);
-            send_response(status, response, status == PSA_SUCCESS ? (uint32_t)out[0].len : 0u);
+            psa_outvec out[2] = {{response, sizeof response}, {result, sizeof result}};
+            status = psa_call(CARDLANG_SERVICE_HANDLE, (int32_t)type, in, 1, out, 2);
+            if (status == PSA_SUCCESS) {
+                send_response(status, response, (uint32_t)out[0].len, result, (uint32_t)out[1].len);
+            } else {
+                send_response(status, NULL, 0, NULL, 0);
+            }
         }
     }
 }

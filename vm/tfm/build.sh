@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Builds TF-M with the CARDLANG partition, and the non-secure bridge, for QEMU's MPS2 AN521.
 #
-#   TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> vm/tfm/build.sh [<build folder>]
+#   TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> [CARDLANG_TFM_IMAGES="<a.clvm>;<b.clvm>"] \
+#       vm/tfm/build.sh [<build folder>]
+#
+# CARDLANG_TFM_IMAGES names the applets built into the partition, images from `clc build`.
 #
 # Both checkouts are of TF-M 2.3.1, and Arm's GNU toolchain and TF-M's Python tools must be on the path
 # (vm/tfm/README.md). The build folder defaults to vm/tfm/build. It ends with <build folder>/spe/bin/bl2.axf and
@@ -22,8 +25,13 @@ cmake -S "$TFM_PATH" -B "$out/spe" -G Ninja \
     -DTFM_PARTITION_INTERNAL_TRUSTED_STORAGE=ON \
     -DTFM_EXTRA_MANIFEST_LIST_FILES="$here/partition/manifest_list.yaml" \
     -DTFM_EXTRA_PARTITION_PATHS="$here/partition" \
+    -DCARDLANG_TFM_IMAGES="${CARDLANG_TFM_IMAGES:-}" \
     -DCONFIG_TFM_SOURCE_PATH="$TFM_PATH"
 cmake --build "$out/spe" -- install
+
+# TF-M's signing rules depend on the non-secure image only for their order, so a rebuild wouldn't sign it again:
+# without the signed images, it does.
+rm -f "$out"/ns/*signed* "$out"/ns/bin/*signed* "$out"/ns/spe/bin/*signed*
 
 cmake -S "$here/ns" -B "$out/ns" -G Ninja \
     -DCONFIG_SPE_PATH="$out/spe/api_ns" \

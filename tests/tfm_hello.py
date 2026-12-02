@@ -34,7 +34,7 @@ def main():
         check("ping answers", status == 0 and out == HELLO + b"hello", f"status {status}, {out!r}")
         status, out = card.call(PING, b"")
         check("an empty ping", status == 0 and out == HELLO, f"status {status}, {out!r}")
-        status, out = card.call(7, b"x")
+        status, out = card.call(99, b"x")
         check("an unknown call is refused", status == PSA_ERROR_NOT_SUPPORTED, f"status {status}")
         status, out = card.call(PING, b"again")
         check("the partition still answers", status == 0 and out == HELLO + b"again", f"status {status}, {out!r}")

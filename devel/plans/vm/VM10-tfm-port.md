@@ -136,6 +136,16 @@ Still open for step 5: how AN521 hands the partition a flash region of its own (
 
 The plan's "the C VM's own tests in the partition" became a differential check, since the C VM's tests are the harness corpus and the VM isn't in the partition yet: `vm/c/test/hal_check.c` makes one fixed sequence of calls to every HAL function (storage, transactions, a restart, power cuts at commits, every key and crypto operation, keys in transactions, cut and restarted) and reports a hash per section. `tests/tfm_hal_check.py` runs it in the partition and compares it with the host HAL's report, from the `hal_check` program the C VM's build now makes. The 14 sections agree, on the first run, with the host built by MSVC and by gcc. Writing the check found one bug in it: a record read an output length before the call that set it, since C leaves the order of a call's arguments open. The TF-M workflow runs the check. Next: step 6, the VM in the partition.
 
+**Step 6 done 2026-12-02: the VM in the partition.** `vm/tfm/partition/` now runs the C VM, one context for each applet built into the firmware, and the device vault, FIDO2 and PIV run there side by side: each one's scenario passes on QEMU, with the raw binding and with ISO 7816. It's the C VM's first run on a 32-bit target, and it needed no change. Choices made:
+- **the applet table** is made by CMake at configure time from the images `CARDLANG_TFM_IMAGES` names, as constant arrays the VM reads in place (IMG-12), each with its SHA-256, so the host can check that it drives the image it compiled;
+- **the service** has a call for each of the VM's entries, with the applet's number first in the request, and answers with the binding's own response: the raw envelope (BP-53), or data and status word. A second output gives the VM's full result, for the harness, which checks trap kinds;
+- **memory:** each applet has a VM context and a HAL context, and its SESSION, STACK and operation areas come from one 16 KiB arena. An operation context is 32 bytes here, since a PSA operation is a handle on TF-M;
+- **installing** zeroes the applet's data partition through the journal and clears its key map (`cl_tfm_hal_clear`), then runs `on_install`.
+
+Found on the way: a setting and a call number with the same name, which gave every entry a budget of 12 instructions; and TF-M's signing rules, which don't sign the non-secure image again when only it changes, so `build.sh` removes the signed images first. An image's debug section holds its source paths as the compiler was given them, so Windows and Linux builds of one program differ in those bytes: `tests/tfm_applets.py` compiles the images for the firmware and for the run the same way.
+
+Open: **an applet that was installed before a restart.** The VM has no entry that marks an applet as installed without running `on_install`, so a real device needs one, with a flag for it in the journal. It doesn't show on QEMU, whose flash is new at every start; it must be solved before hardware. Next: step 7, the `tfm` harness backend.
+
 ## 6. Risks and open questions
 
 - **Power-loss correctness** is the whole point of the journal and the easiest thing to get subtly wrong. The exhaustive cut-point testing of step 2 is its answer, so the journal doesn't move to the target before that passes.

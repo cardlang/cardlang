@@ -34,7 +34,7 @@ class Bridge:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.bytes = queue.Queue()
         threading.Thread(target=self._pump, daemon=True).start()
-        status, payload = self._frame()
+        status, payload, _ = self._frame()
         if status != 0 or payload != READY:
             raise BridgeError(f"the bridge didn't start: status {status}, {payload!r}")
 
@@ -68,14 +68,19 @@ class Bridge:
             if prev is not None:
                 self.log.append(prev)
             prev = b
-        status, n = struct.unpack(">iH", self._read(6))
-        return status, self._read(n)
+        status, n, m = struct.unpack(">iHB", self._read(7))
+        return status, self._read(n), self._read(m)
 
-    def call(self, op, request=b""):
-        """One call to the partition: (the psa_status_t, the response)."""
+    def call_full(self, op, request=b""):
+        """One call to the partition: (the psa_status_t, the response, the VM's result)."""
         self.proc.stdin.write(MAGIC + struct.pack(">BH", op, len(request)) + request)
         self.proc.stdin.flush()
         return self._frame()
+
+    def call(self, op, request=b""):
+        """One call to the partition: (the psa_status_t, the response)."""
+        status, response, _ = self.call_full(op, request)
+        return status, response
 
     def close(self):
         if self.proc.poll() is None:
@@ -87,3 +92,74 @@ class Bridge:
 
     def __exit__(self, *exc):
         self.close()
+
+
+# ------------------------------------------------------------------ the applets (vm/tfm/include/cardlang_tfm.h)
+INSTALL, SESSION_START, SESSION_END, RESET, COMMAND, SELECT, DESELECT, APPLETS, SEED, INTERRUPT, BUDGET = range(2, 13)
+RESULT_OK, RESULT_ERR, RESULT_TRAP, RESULT_NONE, RESULT_MISUSE = range(5)
+TRAPS = {1: "OVERFLOW", 2: "UNDERFLOW", 3: "DIV-ZERO", 4: "NEGATION", 5: "SHIFT", 6: "BOUNDS", 7: "RESPONSE-COUNT",
+         8: "TXN-CAPACITY", 9: "COMMIT", 10: "NESTED-TXN", 11: "EXHAUSTED", 12: "VM"}
+RAW = 2
+
+
+def applets(bridge):
+    """The applets built into the firmware: a list of (name, binding, SHA-256 of the image)."""
+    status, out = bridge.call(APPLETS)
+    if status != 0:
+        raise BridgeError(f"the applet list: status {status}")
+    found, i = [], 0
+    while i < len(out):
+        binding, sha, n = out[i], out[i + 1:i + 33], out[i + 33]
+        found.append((out[i + 34:i + 34 + n].decode(), binding, sha))
+        i += 34 + n
+    return found
+
+
+class TfmCard:
+    """An applet in the CARDLANG partition, with the card interface of src/cardlang/harness/README.md. It's the applet
+    built from exactly this image: the firmware must hold it (vm/tfm/build.sh, CARDLANG_TFM_IMAGES)."""
+
+    def __init__(self, bridge, image):
+        import hashlib
+        self.bridge = bridge
+        sha = hashlib.sha256(image).digest()
+        table = applets(bridge)
+        match = [i for i, (_, _, s) in enumerate(table) if s == sha]
+        if not match:
+            raise BridgeError("the firmware doesn't hold this image; it holds " + ", ".join(t[0] for t in table))
+        self.index, self.binding = match[0], table[match[0]][1]
+
+    def _call(self, op, payload=b""):
+        status, response, result = self.bridge.call_full(op, bytes([self.index]) + bytes(payload))
+        if status != 0:
+            raise BridgeError(f"call {op}: status {status}")
+        return response, result
+
+    def _outcome(self, response, result):
+        from cardlang.platform.errors import CARD_ERROR_CODES
+        kind, category, code = result[0], result[1], int.from_bytes(result[2:4], "little")
+        if kind == RESULT_OK:
+            data = response[3:] if self.binding == RAW else response[:-2]
+            return ("ok", list(data))
+        if kind == RESULT_ERR:
+            if category == 1:
+                return ("err", "app", code)
+            return ("err", "platform", {v: k for k, v in CARD_ERROR_CODES.items()}[code])
+        if kind == RESULT_TRAP:
+            return ("trap", TRAPS.get(code))
+        if kind == RESULT_NONE:
+            return ("none",)
+        raise BridgeError("an entry called in the wrong lifecycle state")
+
+    def install(self): return self._outcome(*self._call(INSTALL))
+    def session_start(self): return self._outcome(*self._call(SESSION_START))
+    def session_end(self): self._call(SESSION_END)
+    def reset(self): self._call(RESET)
+    def deselect(self): self._call(DESELECT)
+    def select(self): return self._outcome(*self._call(SELECT))
+    def seed(self, data): self._call(SEED, bytes(data))
+    def interrupt_next_commit(self, n=1): self._call(INTERRUPT, struct.pack("<I", n))
+    def budget_used(self): return struct.unpack("<I", self._call(BUDGET)[0])[0]
+
+    def command(self, request, capacity):
+        return self._outcome(*self._call(COMMAND, struct.pack("<H", capacity) + bytes(request)))

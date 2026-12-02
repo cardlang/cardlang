@@ -6,9 +6,32 @@
 #ifndef CARDLANG_TFM_H
 #define CARDLANG_TFM_H
 
-/* The service's calls: the type of a psa_call. in_vec[0] is the request, out_vec[0] the response. */
+/*
+ * The service's calls: the type of a psa_call. in_vec[0] is the request; out_vec[0] the response, and out_vec[1], if
+ * the caller gives one, the VM's result (CARDLANG_TFM_RESULT bytes).
+ *
+ * The calls to an applet start their request with the applet's number in the applet table (CARDLANG_TFM_APPLETS).
+ * Their response is the binding's: for the raw binding, the envelope of BP-53 (category, a 2-byte code, the data);
+ * for ISO 7816, the data and the status word (BP-51). A result with no response (none) has an empty one.
+ */
 #define CARDLANG_TFM_PING 0           /* answers with CARDLANG_TFM_HELLO followed by the request's bytes */
-#define CARDLANG_TFM_HAL_CHECK 1      /* formats the storage, runs vm/c/test/hal_check.c, answers with its report */
+#define CARDLANG_TFM_HAL_CHECK 1      /* runs vm/c/test/hal_check.c on new storage, then starts the applets again */
+#define CARDLANG_TFM_INSTALL 2        /* applet: a new, zeroed partition, then on_install (BP-55) */
+#define CARDLANG_TFM_SESSION_START 3  /* applet */
+#define CARDLANG_TFM_SESSION_END 4    /* applet; no response */
+#define CARDLANG_TFM_RESET 5          /* applet: a security reset; no response */
+#define CARDLANG_TFM_COMMAND 6        /* applet, the response capacity (2 bytes, little-endian), the request */
+#define CARDLANG_TFM_SELECT 7         /* applet (ISO 7816): on_select, after starting a session if deselected */
+#define CARDLANG_TFM_DESELECT 8       /* applet: ends the session, and the next SELECT starts one (BP-56) */
+#define CARDLANG_TFM_APPLETS 9        /* answers, for each applet: binding (1), SHA-256 of its image (32), name length
+                                       * (1), name */
+/* The test hooks (cl_hal_test.h), in a test build. */
+#define CARDLANG_TFM_SEED 10          /* applet, the seed */
+#define CARDLANG_TFM_INTERRUPT 11     /* applet, n (4 bytes, little-endian): the n-th commit from now is cut */
+#define CARDLANG_TFM_BUDGET 12        /* applet: answers the instructions its last entry used (4 bytes, little-endian) */
+
+/* The VM's result in out_vec[1]: kind (a cl_result_kind), category, code (2 bytes, little-endian). */
+#define CARDLANG_TFM_RESULT 4u
 
 /*
  * The CARDLANG_FLASH service, which only the CARDLANG partition may call: its flash region, by offset within it.
@@ -25,17 +48,19 @@
 
 #define CARDLANG_TFM_HELLO "CardLang partition: "
 
-/* The largest request or response, the profile's 1280 bytes (BP-48). */
+/* The largest message, the profile's 1280 bytes (BP-48), and the most a call's request or response adds to it. */
 #define CARDLANG_TFM_MAX_MSG 1280u
+#define CARDLANG_TFM_HEADROOM 8u
 
 /*
  * The bridge's frames. Two magic bytes open each frame, so that the host can skip any log text on the same UART.
  * Lengths and the status are big-endian.
  *
  *   request,  host to bridge:  C1 1A | type (1) | length (2) | request
- *   response, bridge to host:  C1 1A | status (4, a psa_status_t) | length (2) | response
+ *   response, bridge to host:  C1 1A | status (4, a psa_status_t) | length (2) | result length (1) | response | result
  *
- * At start, the bridge sends one response frame with status 0 and the payload "ready", before it reads requests.
+ * The result is out_vec[1]. At start, the bridge sends one response frame with status 0 and the response "ready",
+ * before it reads requests.
  */
 #define CARDLANG_BRIDGE_MAGIC0 0xC1u
 #define CARDLANG_BRIDGE_MAGIC1 0x1Au

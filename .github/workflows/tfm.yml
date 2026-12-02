@@ -7,15 +7,17 @@ on:
     paths:
       - "vm/c/**"
       - "vm/tfm/**"
-      - "src/cardlang/harness/tfm_bridge.py"
-      - "tests/tfm_hello.py"
+      - "src/cardlang/**"
+      - "examples/**"
+      - "tests/tfm_*.py"
       - ".github/workflows/tfm.yml"
   pull_request:
     paths:
       - "vm/c/**"
       - "vm/tfm/**"
-      - "src/cardlang/harness/tfm_bridge.py"
-      - "tests/tfm_hello.py"
+      - "src/cardlang/**"
+      - "examples/**"
+      - "tests/tfm_*.py"
       - ".github/workflows/tfm.yml"
   workflow_dispatch:
 
@@ -39,6 +41,7 @@ jobs:
     env:
       TFM_PATH: ${{ github.workspace }}/../tfm/trusted-firmware-m
       TFM_TESTS_PATH: ${{ github.workspace }}/../tfm/tf-m-tests
+      APPLETS: examples/device-vault examples/fido2 examples/piv
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.3
@@ -79,9 +82,15 @@ jobs:
         run: |
           cmake -S vm/c -B vm/c/build -G Ninja -DCARDLANG_DOWNLOADS="$GITHUB_WORKSPACE/.downloads"
           cmake --build vm/c/build
+      - name: Compile the applets
+        run: |
+          images=$(python3 tests/tfm_applets.py images "$RUNNER_TEMP/images" $APPLETS)
+          echo "CARDLANG_TFM_IMAGES=$images" >> "$GITHUB_ENV"
       - name: Build
         run: vm/tfm/build.sh "$RUNNER_TEMP/build"
       - name: Call the partition on QEMU
         run: python3 tests/tfm_hello.py "$RUNNER_TEMP/build"
       - name: Compare the HAL on TF-M with the host HAL
         run: python3 tests/tfm_hal_check.py "$RUNNER_TEMP/build" --host vm/c/build/bin/hal_check
+      - name: Run the applets' scenarios in the partition
+        run: python3 tests/tfm_applets.py run "$RUNNER_TEMP/build" $APPLETS

@@ -77,6 +77,10 @@ cl_status cl_tfm_store_open(cl_tfm_store *st, const uint32_t *sizes, uint32_t ap
 /* Bind a HAL to application app of an open store, load its key map and sweep its backend keys (JNL-26). */
 cl_status cl_tfm_hal_init(cl_hal *hal, cl_tfm_store *st, uint32_t app);
 
+/* A new partition for the application (HAL-15): its data reads as zero, and it has no keys. It isn't atomic, since an
+ * install isn't either: one that fails clears the partition again (BP-55). */
+cl_status cl_tfm_hal_clear(cl_hal *hal);
+
 /* The device starts again: the next call of any HAL on the store recovers the journal, and what was in RAM is gone,
  * as after a power cut (HAL-6). */
 void cl_tfm_store_restart(cl_tfm_store *st);

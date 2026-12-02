@@ -1,9 +1,10 @@
 # The CardLang VM on Trusted Firmware-M
 
-The C VM as a secure partition of Trusted Firmware-M (TF-M), on Armv8-M with TrustZone (`vm/decisions.md` V-54). The first target is QEMU's MPS2 AN521, TF-M's reference platform. For now the partition holds the HAL, not yet the VM: its service answers a ping, and runs the HAL check (`vm/c/test/hal_check.h`), so that the HAL on TF-M is compared with the host HAL before the VM moves in.
+The C VM as a secure partition of Trusted Firmware-M (TF-M), on Armv8-M with TrustZone (`vm/decisions.md` V-54). The first target is QEMU's MPS2 AN521, TF-M's reference platform. One partition holds several applets, built into the firmware, and the normal world calls them through one service.
 
 - `partition/`: the CARDLANG partition, an Application Root of Trust with one stateless service, built by TF-M as an out-of-tree partition. It runs at isolation level 2, with TF-M's IPC backend.
 - `partition/flash/`: the CARDLANG_FLASH partition, a PSA Root of Trust, which owns the flash region of the storage journal. At level 2 an Application RoT can't reach the flash, so this partition reads, programs and erases the region for CARDLANG alone (`vm/decisions.md` V-56). On AN521 the region is 32 sectors of 4 KiB, after the platform's own areas.
+- `partition/applets.cmake`: makes the applet table from the images the build names, as constant arrays the VM reads in place.
 - `hal/`: the HAL on TF-M (`hal_tfm.h`), described below.
 - `ns/`: the non-secure image. TF-M's bare test application (`app_broker`, from tf-m-tests) runs the bridge as its thread. The bridge reads request frames from the UART, makes each a call to the partition, and writes back the response.
 - `include/cardlang_tfm.h`: the service's calls and the bridge's frames, shared by both worlds.
@@ -25,8 +26,11 @@ On Linux, with CMake, Ninja, QEMU (`qemu-system-arm`) and Python 3.10 or later. 
 Then, from the repository root:
 
 ```bash
+export CARDLANG_TFM_IMAGES=$(python3 tests/tfm_applets.py images <images folder> examples/device-vault examples/piv)
 TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> vm/tfm/build.sh <build folder>
 ```
+
+`CARDLANG_TFM_IMAGES` names the applets built into the partition, as paths to their images separated by semicolons. Without it, the partition has none.
 
 The first build downloads what TF-M's own build fetches: MCUboot, TF-PSA-Crypto, QCBOR, t_cose and CMSIS. The images end up in `<build folder>/spe/bin/bl2.axf`, which is MCUboot, and `<build folder>/ns/bin/tfm_s_ns_signed.bin`, the signed secure and non-secure images.
 
@@ -42,7 +46,23 @@ It boots the images on QEMU and calls the partition through the bridge. With the
 python3 tests/tfm_hal_check.py <build folder> --host vm/c/build/bin/hal_check
 ```
 
-The CI workflow `.github/workflows/tfm.yml` builds and runs both on every change to the VM or the partition.
+The applets' scenarios run in the partition too:
+
+```bash
+python3 tests/tfm_applets.py run <build folder> examples/device-vault examples/piv
+```
+
+The CI workflow `.github/workflows/tfm.yml` builds the firmware with the device vault, FIDO2 and PIV, and runs all three checks on every change to the VM, the partition, the compiler or the examples.
+
+## The service
+
+Each call is a `psa_call` whose type names the operation (`include/cardlang_tfm.h`): install, session start and end, security reset, command, select and deselect, each for the applet its request starts with. `on_install`, `on_session_start` and the others run as `vm/c/include/cl_vm.h` describes.
+
+- **The response** is the binding's: for an applet with the raw binding, the envelope of BP-53; for ISO 7816, the data and the status word (BP-51).
+- **A second output,** for the test harness, gives the VM's result: its kind, category and code, such as the kind of a trap, which the envelope doesn't show.
+- **Each applet** has its own VM and HAL contexts, storage and keys (HAL-5), and its SESSION, STACK and operation areas in one arena of 16 KiB. The VM's C stack is the partition's, since one applet runs at a time.
+- **Installing** gives the applet a new, zeroed partition with no keys, and runs `on_install`. An applet stays installed while the firmware runs. After a restart, nothing yet tells the VM that an applet was installed before: the VM has no entry that resumes one without running `on_install` again. On QEMU this doesn't show, since its flash doesn't survive a restart either.
+- **In a test build,** which this is, storage the journal can't open is erased and formatted, since QEMU's new memory isn't erased flash; the test hooks (`cl_hal_test.h`) are calls of the service; and the test-only catalog is there.
 
 ## The HAL
 
@@ -62,6 +82,6 @@ Every frame opens with the bytes `C1 1A`, so the host can skip TF-M's log on the
 | Frame | Layout |
 |---|---|
 | request, host to bridge | `C1 1A`, the call's type (1 byte), the length (2 bytes), the request |
-| response, bridge to host | `C1 1A`, the `psa_status_t` (4 bytes), the length (2 bytes), the response |
+| response, bridge to host | `C1 1A`, the `psa_status_t` (4 bytes), the response's length (2 bytes), the result's length (1 byte), the response, the result |
 
-At start, the bridge sends one response frame, with status 0 and the payload `ready`. Requests and responses are at most 1280 bytes, the profile's limit (BP-48).
+The result is the service's second output, the VM's result, empty for calls that have none. At start, the bridge sends one response frame, with status 0 and the response `ready`. A message is at most 1280 bytes, the profile's limit (BP-48), plus what a call adds to it.

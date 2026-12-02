@@ -1,21 +1,159 @@
 /*
- * cardlang_partition.c - the CARDLANG secure partition.
+ * cardlang_partition.c - the CARDLANG secure partition: the C VM, one context for each applet built into the firmware
+ * (applets.h), on the HAL of TF-M, behind one service (cardlang_tfm.h).
  *
- * For now its service answers a ping, and runs the HAL check (vm/c/test/hal_check.h) on the HAL of TF-M, so that the
- * HAL can be compared with the host's before the VM moves in.
+ * At start it opens the storage journal, with one data partition and one key map for each applet, and loads each
+ * applet's image. Each applet has its own VM context, HAL context, SESSION and STACK areas and operation contexts,
+ * taken from one arena; the C stack is the partition's, since one applet runs at a time.
  */
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "psa/service.h"
 #include "psa_manifest/cardlang_partition.h"
+#include "applets.h"
 #include "cardlang_tfm.h"
+#include "cl_vm.h"
 #include "hal_check.h"
 #include "hal_tfm.h"
 
+#ifndef CARDLANG_TFM_ARENA
+#define CARDLANG_TFM_ARENA 16384u    /* the applets' SESSION, STACK and operation areas */
+#endif
+#ifndef CARDLANG_TFM_INSTRUCTIONS
+#define CARDLANG_TFM_INSTRUCTIONS 1000000u /* instructions per entry (VEX-42) */
+#endif
+#define SELECT_CAP 256u              /* the response capacity of on_select */
+
+typedef struct {
+    cl_vm vm;
+    cl_hal hal;
+    bool loaded, deselected;
+    uint8_t binding;                 /* 1 ISO 7816, 2 raw (IMG-4) */
+} applet;
+
 static cl_tfm_store store;
-static cl_hal hal;
-static char report[CARDLANG_TFM_MAX_MSG];
+static applet apps[CL_TFM_APPS];
+static uint32_t app_count;
+static _Alignas(8) uint8_t arena[CARDLANG_TFM_ARENA];
+static uint32_t arena_used;
+static uint8_t req[CARDLANG_TFM_MAX_MSG + CARDLANG_TFM_HEADROOM];
+static uint8_t resp[CARDLANG_TFM_MAX_MSG + CARDLANG_TFM_HEADROOM];
+
+static uint32_t le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint8_t *take(uint32_t n)
+{
+    uint8_t *p;
+    n = (n + 7u) & ~7u;
+    if (n == 0) n = 8;
+    if (n > CARDLANG_TFM_ARENA - arena_used) {
+        return NULL;
+    }
+    p = arena + arena_used;
+    arena_used += n;
+    memset(p, 0, n);
+    return p;
+}
+
+/* Open the storage and load every applet. A test build formats storage the journal can't open: on QEMU it's new
+ * memory, which reads as zero, not as erased flash. */
+static void start_applets(bool erase)
+{
+    uint32_t sizes[CL_TFM_APPS];
+    cl_status s;
+
+    memset(apps, 0, sizeof apps);
+    arena_used = 0;
+    app_count = cardlang_applet_count < CL_TFM_APPS ? cardlang_applet_count : CL_TFM_APPS;
+    if (app_count == 0) {
+        return;
+    }
+    for (uint32_t i = 0; i < app_count; i++) {
+        sizes[i] = cardlang_applets[i].size >= 72 ? le32(cardlang_applets[i].image + 12) : 0;
+    }
+    if (erase && cl_tfm_store_erase(&store) != CL_OK) {
+        return;
+    }
+    s = cl_tfm_store_open(&store, sizes, app_count);
+#ifdef CL_TFM_TEST_HOOKS
+    if (s != CL_OK && !erase && cl_tfm_store_erase(&store) == CL_OK) {
+        s = cl_tfm_store_open(&store, sizes, app_count);
+    }
+#endif
+    if (s != CL_OK) {
+        return;
+    }
+    for (uint32_t i = 0; i < app_count; i++) {
+        const cardlang_applet *a = &cardlang_applets[i];
+        applet *p = &apps[i];
+        if (a->size < 72 || cl_tfm_hal_init(&p->hal, &store, i) != CL_OK) {
+            continue;
+        }
+        uint32_t session = le32(a->image + 16), stack = le32(a->image + 20);
+        uint8_t *ses = take(session), *stk = take(stack), *ops = take(CL_OP_SLOTS * CL_HAL_OP_CTX_SIZE);
+        if (ses == NULL || stk == NULL || ops == NULL) {
+            continue;
+        }
+        p->binding = a->image[7];
+        cl_config cfg = {ses, session, stk, stack, CARDLANG_TFM_INSTRUCTIONS, p->binding,
+#ifdef CL_TFM_TEST_HOOKS
+                         true,
+#else
+                         false,
+#endif
+                         ops, CL_OP_SLOTS * CL_HAL_OP_CTX_SIZE};
+        p->loaded = cl_vm_load(&p->vm, &cfg, a->image, a->size, &p->hal) == CL_LOAD_OK;
+    }
+}
+
+/* ------------------------------------------------------------------ responses */
+
+/* The VM's result in out_vec[1], if the caller gave one. */
+static void put_result(const psa_msg_t *msg, cl_result r)
+{
+    uint8_t b[CARDLANG_TFM_RESULT] = {r.kind, r.category, (uint8_t)r.code, (uint8_t)(r.code >> 8)};
+    if (msg->out_size[1] >= sizeof b) {
+        psa_write(msg->handle, 1, b, sizeof b);
+    }
+}
+
+/* The binding's response for a result whose data, if any, the VM wrote at data: the raw envelope (BP-53), or the
+ * data and the status word (BP-51). data is resp + 3, where the envelope's head goes before it. */
+static psa_status_t respond(const psa_msg_t *msg, const applet *a, cl_result r, uint8_t *data)
+{
+    uint32_t n = r.kind == CL_RESULT_OK && r.has_count ? r.count : 0;
+    put_result(msg, r);
+    if (r.kind == CL_RESULT_NONE || r.kind == CL_RESULT_MISUSE) {
+        return PSA_SUCCESS;                                    /* no response */
+    }
+    if (a->binding == 2) {
+        uint8_t head[3] = {0, 0, 0};
+        if (r.kind == CL_RESULT_ERR) {
+            head[0] = r.category == 1 ? 1 : 2; head[1] = (uint8_t)(r.code >> 8); head[2] = (uint8_t)r.code;
+        } else if (r.kind == CL_RESULT_TRAP) {
+            head[0] = 3;
+        }
+        if (msg->out_size[0] < 3u + n) return PSA_ERROR_BUFFER_TOO_SMALL;
+        psa_write(msg->handle, 0, head, 3);
+        psa_write(msg->handle, 0, data, n);
+        return PSA_SUCCESS;
+    }
+    uint16_t sw = 0x9000;
+    if (r.kind == CL_RESULT_TRAP) sw = 0x6F00;
+    else if (r.kind == CL_RESULT_ERR) sw = r.category == 1 ? r.code : (uint16_t)(0x6F00 + r.code);
+    uint8_t tail[2] = {(uint8_t)(sw >> 8), (uint8_t)sw};
+    if (msg->out_size[0] < n + 2u) return PSA_ERROR_BUFFER_TOO_SMALL;
+    psa_write(msg->handle, 0, data, n);
+    psa_write(msg->handle, 0, tail, 2);
+    return PSA_SUCCESS;
+}
+
+/* ------------------------------------------------------------------ the calls */
 
 static psa_status_t ping(const psa_msg_t *msg)
 {
@@ -36,23 +174,105 @@ static void restart(void *ctx)
     cl_tfm_store_restart((cl_tfm_store *)ctx);
 }
 
-/* A new device with one application of 4096 bytes, then the check. */
+/* New storage with one application of 4096 bytes, the check, then the applets again, on new storage. */
 static psa_status_t hal_check(const psa_msg_t *msg)
 {
     static const uint32_t sizes[1] = {4096};
-    cl_hal_check_target t = {&hal, restart, &store};
-    uint32_t n;
+    static char report[CARDLANG_TFM_MAX_MSG];
+    cl_hal *hal = &apps[0].hal;
+    cl_hal_check_target t = {hal, restart, &store};
+    uint32_t n = 0;
 
-    if (cl_tfm_store_erase(&store) != CL_OK || cl_tfm_store_open(&store, sizes, 1) != CL_OK
-        || cl_tfm_hal_init(&hal, &store, 0) != CL_OK) {
-        return PSA_ERROR_STORAGE_FAILURE;
+    if (cl_tfm_store_erase(&store) == CL_OK && cl_tfm_store_open(&store, sizes, 1) == CL_OK
+        && cl_tfm_hal_init(hal, &store, 0) == CL_OK) {
+        n = cl_hal_check(&t, report, sizeof report);
     }
-    n = cl_hal_check(&t, report, sizeof report);
+    start_applets(true);
     if (n == 0 || msg->out_size[0] < n) {
-        return PSA_ERROR_BUFFER_TOO_SMALL;
+        return PSA_ERROR_GENERIC_ERROR;
     }
     psa_write(msg->handle, 0, report, n);
     return PSA_SUCCESS;
+}
+
+static psa_status_t applet_list(const psa_msg_t *msg)
+{
+    for (uint32_t i = 0; i < app_count; i++) {
+        const cardlang_applet *a = &cardlang_applets[i];
+        uint8_t len = (uint8_t)strlen(a->name), binding = apps[i].loaded ? apps[i].binding : 0;
+        psa_write(msg->handle, 0, &binding, 1);
+        psa_write(msg->handle, 0, a->sha256, 32);
+        psa_write(msg->handle, 0, &len, 1);
+        psa_write(msg->handle, 0, a->name, len);
+    }
+    return PSA_SUCCESS;
+}
+
+static psa_status_t serve_applet(const psa_msg_t *msg)
+{
+    uint32_t n = (uint32_t)psa_read(msg->handle, 0, req, sizeof req);
+    applet *a;
+    cl_result r = {0};
+    uint8_t *data = resp + 3;
+
+    if (n < 1 || req[0] >= app_count || !apps[req[0]].loaded) {
+        return PSA_ERROR_DOES_NOT_EXIST;
+    }
+    a = &apps[req[0]];
+    switch (msg->type) {
+    case CARDLANG_TFM_INSTALL:
+        if (a->vm.state == CL_STATE_NOT_INSTALLED && cl_tfm_hal_clear(&a->hal) != CL_OK) {
+            return PSA_ERROR_STORAGE_FAILURE;
+        }
+        r = cl_vm_install(&a->vm);
+        if (r.kind != CL_RESULT_OK && r.kind != CL_RESULT_MISUSE) {
+            (void)cl_tfm_hal_clear(&a->hal);                   /* BP-55 */
+        }
+        return respond(msg, a, r, data);
+    case CARDLANG_TFM_SESSION_START:
+        a->deselected = false;
+        return respond(msg, a, cl_vm_session_start(&a->vm), data);
+    case CARDLANG_TFM_SESSION_END:
+        cl_vm_session_end(&a->vm);
+        return PSA_SUCCESS;
+    case CARDLANG_TFM_RESET:
+        cl_vm_security_reset(&a->vm);
+        return PSA_SUCCESS;
+    case CARDLANG_TFM_DESELECT:                                /* BP-56 */
+        cl_vm_session_end(&a->vm);
+        a->deselected = true;
+        return PSA_SUCCESS;
+    case CARDLANG_TFM_SELECT:
+        if (a->deselected) {                                   /* the first SELECT after a deselection (BP-56) */
+            a->deselected = false;
+            r = cl_vm_session_start(&a->vm);
+            if (r.kind != CL_RESULT_OK) return respond(msg, a, r, data);
+        }
+        return respond(msg, a, cl_vm_select(&a->vm, data, SELECT_CAP), data);
+    case CARDLANG_TFM_COMMAND: {
+        if (n < 3) return PSA_ERROR_INVALID_ARGUMENT;
+        uint32_t cap = (uint32_t)req[1] | ((uint32_t)req[2] << 8);
+        if (cap > CARDLANG_TFM_MAX_MSG) return PSA_ERROR_INVALID_ARGUMENT;
+        return respond(msg, a, cl_vm_command(&a->vm, req + 3, n - 3, data, cap), data);
+    }
+#ifdef CL_TFM_TEST_HOOKS
+    case CARDLANG_TFM_SEED:
+        return cl_hal_test_seed(&a->hal, req + 1, n - 1) == CL_OK ? PSA_SUCCESS : PSA_ERROR_INVALID_ARGUMENT;
+    case CARDLANG_TFM_INTERRUPT:
+        if (n < 5) return PSA_ERROR_INVALID_ARGUMENT;
+        (void)cl_hal_test_interrupt_commit(&a->hal, le32(req + 1));
+        return PSA_SUCCESS;
+    case CARDLANG_TFM_BUDGET: {
+        uint8_t b[4];
+        uint32_t used = a->vm.budget_cfg - a->vm.budget;
+        b[0] = (uint8_t)used; b[1] = (uint8_t)(used >> 8); b[2] = (uint8_t)(used >> 16); b[3] = (uint8_t)(used >> 24);
+        psa_write(msg->handle, 0, b, 4);
+        return PSA_SUCCESS;
+    }
+#endif
+    default:
+        return PSA_ERROR_NOT_SUPPORTED;
+    }
 }
 
 static psa_status_t serve(const psa_msg_t *msg)
@@ -62,6 +282,12 @@ static psa_status_t serve(const psa_msg_t *msg)
         return ping(msg);
     case CARDLANG_TFM_HAL_CHECK:
         return hal_check(msg);
+    case CARDLANG_TFM_APPLETS:
+        return applet_list(msg);
+    case CARDLANG_TFM_INSTALL: case CARDLANG_TFM_SESSION_START: case CARDLANG_TFM_SESSION_END:
+    case CARDLANG_TFM_RESET: case CARDLANG_TFM_COMMAND: case CARDLANG_TFM_SELECT: case CARDLANG_TFM_DESELECT:
+    case CARDLANG_TFM_SEED: case CARDLANG_TFM_INTERRUPT: case CARDLANG_TFM_BUDGET:
+        return serve_applet(msg);
     default:
         return PSA_ERROR_NOT_SUPPORTED;
     }
@@ -71,6 +297,7 @@ void cardlang_partition_main(void)
 {
     psa_msg_t msg;
 
+    start_applets(false);
     for (;;) {
         psa_signal_t signals = psa_wait(PSA_WAIT_ANY, PSA_BLOCK);
         if (signals & CARDLANG_SERVICE_SIGNAL) {
