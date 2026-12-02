@@ -6,8 +6,8 @@ their scenarios.
 
 `images` writes <folder>/<project>.clvm for each project, and prints their paths as CARDLANG_TFM_IMAGES takes them.
 `run` starts a firmware that holds those images, and runs every *.scenario of each project on it, each on a newly
-started device. The runner finds an applet by its image's SHA-256, so both commands must name the projects the same
-way, on the same system: an image's debug section holds its source files' paths.
+started device. The images have no debug information, as a device's shouldn't. The runner finds an applet by its image's
+SHA-256, so the firmware must be built from the same sources.
 
 Standard library only. Not a row of run_checks: it runs in the TF-M workflow, on Linux.
 """
@@ -23,7 +23,7 @@ from cardlang.harness.tfm_bridge import Bridge, TfmCard   # noqa: E402
 
 
 def image(d):
-    return compiler.compile_files(project.program_files(d), (project.load(d) or {}).get("binding")).image
+    return compiler.compile_files(project.program_files(d), (project.load(d) or {}).get("binding"), debug=False).image
 
 
 def images(args):

@@ -30,7 +30,7 @@ export CARDLANG_TFM_IMAGES=$(python3 tests/tfm_applets.py images <images folder>
 TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> vm/tfm/build.sh <build folder>
 ```
 
-`CARDLANG_TFM_IMAGES` names the applets built into the partition, as paths to their images separated by semicolons. Without it, the partition has none. `CARDLANG_TFM_BUILD_TYPE=MinSizeRel` makes the smallest firmware; the default is `Release`.
+`CARDLANG_TFM_IMAGES` names the applets built into the partition, as paths to their images separated by semicolons. Without it, the partition has none. The images must have no debug information, as `clc build --no-debug` makes them, and the build refuses one that has. `CARDLANG_TFM_BUILD_TYPE=MinSizeRel` makes the smallest firmware; the default is `Release`.
 
 ### The test build
 
@@ -113,7 +113,7 @@ Measured on 2026-12-02 for Cortex-M33, with Arm GNU Toolchain 14.3.rel1, the dev
 | CARDLANG_FLASH | 424 |
 | **Total** | **31,183** |
 
-The three applets' images take 44,833 bytes more, with their debug sections. The whole secure image, with TF-M, its crypto service and the applets, takes 182 KB of flash and 110 KB of RAM.
+The three applets' images take 17,344 bytes more: 5,275 for the device vault, 7,446 for FIDO2 and 4,623 for PIV. Debug information would add 27,489, which is why the build refuses it. The whole secure image, with TF-M, its crypto service and the applets, takes 155 KB of flash and 110 KB of RAM.
 
 | RAM of the CARDLANG partition | Bytes |
 |---|---|

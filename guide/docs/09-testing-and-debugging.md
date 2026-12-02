@@ -145,6 +145,14 @@ vault: build\vault.clvm: image 3490 bytes (code 971, constants 6), 12 functions;
 
 The *image* is the whole file a device loads, code and constants included. *stack* is the most stack the applet can ever use, in bytes. With no recursion, the compiler can work it out precisely, along every chain of calls. *persistent* and *session* are the bytes of state, laid out by the compiler.
 
+The image also holds debug information: the names, types and line numbers that let the debugger and `clc disasm` show your source. It's often more than half of the file, and the device never reads it, so leave it out of the image that goes onto a device:
+
+```bash
+clc build --no-debug .
+```
+
+The code is the same either way. To look into a problem on a device later, build the same source again with debug information.
+
 Treat these numbers as your budget. On a device with a few kilobytes of RAM, keep an eye on the stack when you add a large local array or a longer chain of calls.
 
 `clc disasm` lists the compiled code function by function, marking which source line each part comes from:

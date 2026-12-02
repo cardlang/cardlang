@@ -77,7 +77,7 @@ An *image* is one compiled CardLang application, as the platform's loader stores
 **IMG-9 The code.** `code_size` bytes: every function body, as instructions of `vm/bytecode.md`. A function's code runs from its `code` offset up to the next function's offset, or to the end of the section.
 *Serves: V-24.*
 
-**IMG-10 The debug section.** It is optional, and the device VM never reads it (V-27). A tool may strip it, which sets `debug_offset` and `debug_size` to 0 and reduces `image_size`. It holds:
+**IMG-10 The debug section.** It is optional, and the device VM never reads it (V-27). `clc build --no-debug` leaves it out, and a tool may strip it, which sets `debug_offset` and `debug_size` to 0 and reduces `image_size`. It holds:
 
 | Part | Encoding |
 |---|---|

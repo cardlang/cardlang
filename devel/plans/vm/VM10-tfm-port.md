@@ -159,6 +159,8 @@ Not covered: a session start here doesn't restart the device, as it does on `cvm
 - **the production paths of random numbers and key generation** had never been compiled. They work on QEMU;
 - **zeroed flash opens:** a region with no valid header is new to the journal (JNL-22), so the erase of unusable storage that step 6 added for QEMU wasn't needed, and is gone. What fails closed is a journal for other partitions, and the new check presents one.
 
+**Afterwards, at the user's request, the firmware's images lost their debug information,** which was 61% of them: 27 of 45 KB. `clc build --no-debug` leaves the section out, and the firmware's build refuses an image that has it. Images without it are also byte-identical when built on Windows and on Linux.
+
 **VM10's steps are all done.** What a device needs next, outside this plan: resuming an installed applet after a restart, which needs an entry in the VM and a flag in the journal, since installing again erases the applet's data and keys; TF-M's own provisioning, seed and signing keys; and a choice of hardware (T3).
 
 ## 6. Risks and open questions

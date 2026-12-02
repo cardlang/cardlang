@@ -7,8 +7,7 @@
 - from blank flash, every scenario of each project passes;
 - the keys the HAL generates are not those of the test hooks' generator.
 
-The projects must be those the firmware holds, named as they were to `tests/tfm_applets.py images`. Not a row of
-run_checks: it runs in the TF-M workflow, on Linux.
+The projects must be those the firmware holds. Not a row of run_checks: it runs in the TF-M workflow, on Linux.
 """
 import argparse
 import sys
@@ -66,7 +65,7 @@ def main():
 
     for d in args.projects:
         files, binding = project.program_files(d), (project.load(d) or {}).get("binding")
-        image = compiler.compile_files(files, binding).image
+        image = compiler.compile_files(files, binding, debug=False).image
         for path in sorted(d.glob("*.scenario")):
             with start() as bridge:
                 problem = run_scenario(tfm.TfmCard(bridge, image), path.read_text(encoding="utf-8"))

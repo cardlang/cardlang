@@ -1,7 +1,7 @@
 """clc — the CardLang command line: the one front end that the VS Code extension and a terminal share.
 
     clc check  <program> [--json] [--binding iso7816|raw] [--fragment]
-    clc build  <program> [-o out.clvm] [--json] [--binding ...]
+    clc build  <program> [-o out.clvm] [--no-debug] [--json] [--binding ...]
     clc disasm <program | image.clvm>
     clc run    <scenario.txt> [--program <program>] [--backend interp|pyvm|cvm]
     clc card   <card.json> [--port N] [--host H] [--state FILE | --no-state] [--seed HEX] [--backend B] [--trace]
@@ -68,19 +68,19 @@ def cmd_check(a):
     if not ds and not a.json: print(f"{prog.name}: ok, {len(prog.files)} file(s)")
     return 1 if ds else 0
 
-def compile_program(prog):
+def compile_program(prog, debug=True):
     from cardlang.compiler import compiler
-    return compiler.compile_files(prog.files, prog.binding, prog.kind == "fragment")
+    return compiler.compile_files(prog.files, prog.binding, prog.kind == "fragment", debug)
 
 def cmd_build(a):
     from cardlang.compiler import compiler
     prog = Program(a.program, a.binding, a.fragment)
-    try: c = compile_program(prog)                       # checks with the full diagnostics first
+    try: c = compile_program(prog, not a.no_debug)       # checks with the full diagnostics first
     except compiler.InvalidProgram as e: print_diagnostics(e.diagnostics, a.json); return 1
     out = pathlib.Path(a.output) if a.output else prog.dir / "build" / f"{prog.name}.clvm"
     out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(c.image)
     r = c.report
-    summary = {"output": str(out), "image": r["image"], "code": r["code"], "const": r["const"],
+    summary = {"output": str(out), "image": r["image"], "debug": r["debug"], "code": r["code"], "const": r["const"],
                "stack_need": r["stack_need"], "persistent": r["persistent"], "session": r["session"],
                "functions": len(r["functions"]), "natives": len(r["natives"])}
     if a.json: print(json.dumps(summary, indent=1))
@@ -184,6 +184,7 @@ def main(argv=None):
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("build", help="check and compile a program to an image"); program_arg(p)
     p.add_argument("-o", "--output"); p.add_argument("--json", action="store_true")
+    p.add_argument("--no-debug", action="store_true", help="leave out the debug information, as for a device")
     p = sub.add_parser("disasm", help="list an image's code"); program_arg(p)
     p = sub.add_parser("run", help="run a scenario against a program")
     p.add_argument("scenario"); p.add_argument("--program", nargs="+"); p.add_argument("--binding", choices=["iso7816", "raw"])

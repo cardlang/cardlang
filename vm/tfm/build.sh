@@ -4,8 +4,8 @@
 #   TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> [CARDLANG_TFM_IMAGES="<a.clvm>;<b.clvm>"] \
 #       vm/tfm/build.sh [<build folder>]
 #
-# CARDLANG_TFM_IMAGES names the applets built into the partition, images from `clc build`. CARDLANG_TFM_TEST=ON makes a
-# build for the test harness, with calls that a product must not have (vm/tfm/README.md). CARDLANG_TFM_BUILD_TYPE is
+# CARDLANG_TFM_IMAGES names the applets built into the partition, images from `clc build --no-debug`. CARDLANG_TFM_TEST=ON
+# makes a build for the test harness, with calls that a product must not have (vm/tfm/README.md). CARDLANG_TFM_BUILD_TYPE is
 # CMake's build type, Release by default; MinSizeRel makes the smallest firmware.
 #
 # Both checkouts are of TF-M 2.3.1, and Arm's GNU toolchain and TF-M's Python tools must be on the path

@@ -764,7 +764,7 @@ class Compiler:
         self.chk = self.typed.chk; self.layout = Layout(self.chk); self.binding = binding
         self.const_data = bytearray(); self.natives = set()
         self.reuse, self.reuse_mutant = True, False    # slot reuse (V-34); the mutant frees live locals
-        self.debug = True                               # debug information; it never changes the code
+        self.debug = True                               # the debug section (IMG-10); it never changes the code
         self.shorten = {"frame", "addr", "slice", "push", "jump",    # the short forms of §2.12 (V-38)
                         "byte", "addr16", "cmpjump", "slicek",       # and of §2.13 (vm/bytecode.md),
                         "errexit"}                                    # with its shared error exits
@@ -813,7 +813,7 @@ class Compiler:
                                            0 if g.ret == "none" else 1 if self.layout.is_scalar(g.ret) else 2,
                                            g.operand_base) for n, g in self.gens.items())
         imports = b"".join(struct.pack("<H", n) for n in sorted(self.natives))
-        debug = self.debug_section(offsets)
+        debug = self.debug_section(offsets) if self.debug else b""
         max_atomic = max([self.layout.size(t) for _, t in self.persistent.values()] or [0])
         functions_off = isa.HEADER.size; imports_off = functions_off + len(functions)
         const_off = imports_off + len(imports); code_off = const_off + len(self.const_data); debug_off = code_off + len(code)
@@ -823,9 +823,9 @@ class Compiler:
                                  self.session_size, stack, max_atomic, len(self.gens), self.findex[self.typed.command],
                                  entry("on_install"), entry("on_session_start"), entry("on_select"), len(self.natives),
                                  functions_off, imports_off, const_off, len(self.const_data), code_off, len(code),
-                                 debug_off, len(debug))
+                                 debug_off if debug else 0, len(debug))
         self.image = header + functions + imports + bytes(self.const_data) + bytes(code) + debug
-        self.report = {"image": len(self.image), "code": len(code), "const": len(self.const_data),
+        self.report = {"image": len(self.image), "debug": len(debug), "code": len(code), "const": len(self.const_data),
                        "functions": {n: {"code": len(g.bytes), "frame": g.frame_size, "depth": g.max_depth} for n, g in self.gens.items()},
                        "stack_need": stack, "persistent": self.persistent_size, "session": self.session_size,
                        "max_atomic": max_atomic, "natives": sorted(self.natives)}
@@ -897,9 +897,10 @@ def pltcheck_error_codes(toks):
                 codes[(owner, toks[j][1])] = pltcheck.literal_value(toks[j + 2][1]); j += 4
     return codes
 
-def compile_files(files, binding=None, fragment=False):
+def compile_files(files, binding=None, fragment=False, debug=True):
     """Compile a program to an image. It is checked first by the full diagnostics, the same as `clc check`, and an
-    invalid program raises InvalidProgram: the code generator alone skips some rules."""
+    invalid program raises InvalidProgram: the code generator alone skips some rules. With debug=False the image has no
+    debug section, as a device's shouldn't."""
     from cardlang.front.lexcheck import lex
     from cardlang.front import hepcheck, diagnose
     files = [pathlib.Path(f) for f in files]
@@ -907,7 +908,7 @@ def compile_files(files, binding=None, fragment=False):
     if ds: raise InvalidProgram(ds)
     toks = sum((lex(f.read_bytes(), str(f)) for f in files), [])
     if fragment: toks = toks + lex(hepcheck.SCAFFOLD, "<scaffold>")
-    c = Compiler(toks, binding); c.compile(); return c
+    c = Compiler(toks, binding); c.debug = debug; c.compile(); return c
 
 if __name__ == "__main__":
     from cardlang.front.lexcheck import header
