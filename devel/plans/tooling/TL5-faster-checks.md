@@ -1,6 +1,6 @@
 # TL5 — Faster checks: a quick run and a full run
 
-Planned 2026-12-03, at the user's request: the checks take so long that they slow development down. The user agreed to it the same day. Steps 1 to 5 and 7 are done (§10). Step 6 needs a run on GitHub.
+Planned 2026-12-03, at the user's request: the checks take so long that they slow development down. The user agreed to it the same day. All of its steps are done (§10).
 
 ## 1. The goal
 
@@ -119,3 +119,14 @@ The runner used to report a failed test as a crash of the checker as well, and t
 **Step 5, 2026-12-03: done.** `tfm_suite.py` runs up to 8 tests at a time, and each runtime test of the corpus is one of its own. On the development machine it takes 65 seconds instead of 149, over the same 48 runs of QEMU. With 4 at a time it takes 70, so the rest is mostly the applets' own checks, each of which uses one QEMU after another. A test must now also report at least one PASS, so that a name that matches nothing can't pass. The other TF-M checks passed too, with the image reuse of step 3.
 
 **Step 7, 2026-12-03: done** with each step: `tests/README.md` has both runs and when to use each, and says when to run the TF-M checks.
+
+**Step 6, 2026-12-03: done.** Seconds on GitHub, from one run before (8d48d08) and one after (dd19ed7). Its machines run 4 rows at a time:
+
+| | Before | After |
+|---|---|---|
+| Checks: running every check, on gcc, clang and MSVC | 255, 255, 263 | 34, 34, 38 |
+| Checks: the whole job | 282, 283, 315 | 67, 71, 97 |
+| TF-M on QEMU: `tfm_suite.py` | 130 | 78 |
+| TF-M on QEMU: the whole job | 371 | 267 |
+
+**What's left in the TF-M workflow** is mostly two builds from scratch, 72 seconds, and the checks that aren't in the suite.
