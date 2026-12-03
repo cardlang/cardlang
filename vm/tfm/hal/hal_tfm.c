@@ -110,6 +110,10 @@ cl_status cl_tfm_store_open(cl_tfm_store *st, const uint32_t *sizes, uint32_t ap
     return jst(st, cl_journal_open(&st->journal, &st->flash, &st->layout));
 }
 
+void cl_tfm_hal_wipe(cl_hal *hal) {
+    memset(hal->in, 0, sizeof hal->in); memset(hal->chunk, 0, sizeof hal->chunk); memset(hal->out, 0, sizeof hal->out);
+}
+
 void cl_tfm_store_restart(cl_tfm_store *st) { st->down = true; }
 
 /* ------------------------------------------------------------------ the key map (JNL-26) */

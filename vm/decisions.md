@@ -63,7 +63,7 @@ Each row is one decision about the VM. The requirements in the `vm/` documents c
 | V-57 | **The platform records which applications are installed,** and tells the VM after a restart through an entry of its own, `cl_vm_resume`. The VM has no storage of its own (V-6). On TF-M, the record is in the application's own part of the journal, written last, in one atomic update (user) | 2026-12-03 | VEX-43, VEX-45, `vm/tfm/README.md` |
 | V-58 | **A new version of an application takes over the stored data if it has the same shape.** The compiler puts a fingerprint of the persistent globals in the image: their names, types and offsets. With another fingerprint, the application doesn't start, and its data stays. A hash of the whole image would have stopped an application after any fix (user) | 2026-12-03 | IMG-14, VEX-43 |
 | V-59 | **On TF-M, installing an installed application is refused,** with no effect. Nothing then removes an application's data on a device; a factory reset is a separate decision (user) | 2026-12-03 | `vm/tfm/README.md` |
-| V-60 | **On TF-M, a fatal failure restarts the chip,** through `psa_panic()`, rather than being cleaned up by a partition whose memory may be what is wrong. The normal world's reset call ends every application's session in place, without a restart (user) | 2026-12-03 | Not built yet |
+| V-60 | **On TF-M, a fatal failure restarts the chip,** through `psa_panic()`, rather than being cleaned up by a partition whose memory may be what is wrong. The normal world's reset call ends every application's session in place, without a restart (user) | 2026-12-03 | `vm/tfm/README.md` |
 
 ## Open questions
 

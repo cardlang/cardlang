@@ -103,12 +103,9 @@ def main(argv, default_backend="interp"):
     repo = pathlib.Path(args[0]); glob = args[1] if len(args) > 1 else "runtime/run-*"
     ok = True
     for d in sorted((layout.at(repo).conformance).glob(glob)):
-        text = (d / "scenario.txt").read_text(encoding="utf-8")
-        if name in backends.NO_RESTART and re.search(r"^\s*restart\b", text, re.M):
-            print("SKIP", d.name, f"| {name} can't restart yet"); continue
         try:
             card = backends.build(name, program_files(d))
-            problem = run_scenario(card, text)
+            problem = run_scenario(card, (d / "scenario.txt").read_text(encoding="utf-8"))
         except backends.BuildError as e:
             problem = "does not compile: " + str(e)
         status = "PASS" if problem is None else "FAIL"; ok &= problem is None

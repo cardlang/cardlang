@@ -8,7 +8,11 @@ On any build, with the applets built in:
   aren't;
 - an installed applet refuses to be installed again, before and after a restart, and keeps its key.
 
-On a test build too, with images loaded at run time onto storage that stays:
+- a security reset ends every applet's session, and keeps their data and keys.
+
+On a test build too:
+- a fatal failure in one applet restarts the device: none of the applets is in a session, and all are installed;
+- a power cut at any commit of an install leaves the applet not installed, and it then installs;
 - a new version of an applet that stores the same data takes it over;
 - one whose data has another shape, and the same size, isn't available, and the first version still has its data after
   that.
@@ -26,6 +30,10 @@ from cardlang.front import project                        # noqa: E402
 from cardlang.harness import tfm_bridge as tfm            # noqa: E402
 
 PUBLIC_KEY = [0x02]                      # the vault's getPublicKey
+
+SET_BACKEND_KEY = bytes.fromhex(         # a command that commits
+    "30a1015841046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce"
+    "33576b315ececbb6406837bf51f5")
 
 PROGRAM = """
 persistent count: u32;
@@ -105,10 +113,53 @@ def main():
         check("each starts a session", all(r[0] == "ok" for r in results), results)
         after = vault.command(PUBLIC_KEY, 256)
         check("the vault has the same key", after == key, after)
+        vault.reset()
+        check("a security reset ends every applet's session",
+              all(lifecycle_error(lambda c=c: c.command([0, 0, 0, 0], 256)) for c in (vault, *others)))
+        check("every applet is still installed", states(bridge) == [tfm.INSTALLED] * count, states(bridge))
+        vault.session_start()
+        after = vault.command(PUBLIC_KEY, 256)
+        check("the vault has the same key after it", after == key, after)
 
     with start() as bridge:
         status, _ = bridge.call(tfm.STACK)
         if status == 0:                                        # a test build
+            vault, *others = cards = [tfm.TfmCard(bridge, image(d)) for d in args.projects]
+            for c in cards:
+                c.install()
+                c.session_start()
+            key = vault.command(PUBLIC_KEY, 256)
+            vault.interrupt_next_commit()
+            got = vault.command(SET_BACKEND_KEY, 256)
+            check("a fatal failure gives no result", got == ("none",), got)
+            check("no applet is in a session", all(lifecycle_error(lambda c=c: c.command([0, 0, 0, 0], 256)) for c in cards))
+            check("every applet is installed", states(bridge) == [tfm.INSTALLED] * count, states(bridge))
+            vault.session_start()
+            got = [vault.command(PUBLIC_KEY, 256), vault.command(SET_BACKEND_KEY, 256)]
+            check("the vault has its key, and the interrupted command works", got == [key, ("ok", [])], got)
+
+    with start() as bridge:
+        if bridge.call(tfm.STACK)[0] == 0:
+            vault = tfm.TfmCard(bridge, image(args.projects[0]))
+            cuts, bad = 0, []
+            while cuts < 50:
+                vault.interrupt_next_commit(cuts + 1)
+                got = vault.install()
+                if got != ("none",):
+                    break
+                cuts += 1
+                state = states(bridge)[vault.index]
+                if state != tfm.NOT_INSTALLED:
+                    bad.append((cuts, state))
+            check(f"a power cut at any of the {cuts} commits of an install leaves the applet not installed",
+                  cuts >= 3 and not bad, (cuts, bad))
+            bridge.restart()
+            vault.session_start()
+            key = vault.command(PUBLIC_KEY, 256)
+            check("it then installs, and has a key after a restart", got == ("ok", []) and len(key[1]) > 64, (got, key))
+
+    with start() as bridge:
+        if bridge.call(tfm.STACK)[0] == 0:
             folder = Path(tempfile.mkdtemp())
 
             def build(text):

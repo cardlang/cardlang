@@ -48,7 +48,6 @@ BACKENDS = {
     "cvmj": _cvmj,              # the C VM with its storage in the journal (vm/journal.md) on a simulated flash
     "tfm": _tfm,                # the C VM in a secure partition of TF-M, on QEMU (vm/tfm/)
 }
-NO_RESTART = {"tfm"}            # the backends without the `restart` step: their scenarios that use it are skipped
 
 def build(name, files, binding=None):
     """Build a backend card. The binding defaults to the `binding:` header of the first file."""

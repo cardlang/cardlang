@@ -12,14 +12,18 @@
  *
  * The calls to an applet start their request with the applet's number in the applet table (CARDLANG_TFM_APPLETS).
  * Their response is the binding's: for the raw binding, the envelope of BP-53 (category, a 2-byte code, the data);
- * for ISO 7816, the data and the status word (BP-51). A result with no response (none) has an empty one.
+ * for ISO 7816, the data and the status word (BP-51). A call in the wrong lifecycle
+ * state, such as a command without a session, has an empty one.
+ *
+ * A fatal failure, after which the VM can't say what was stored, restarts the device (psa_panic): the call never
+ * returns, and the normal world starts again too.
  */
 #define CARDLANG_TFM_PING 0           /* answers with CARDLANG_TFM_HELLO followed by the request's bytes */
 #define CARDLANG_TFM_INSTALL 2        /* applet: a new, zeroed partition, then on_install (BP-55). An applet that is
                                        * installed stays as it is, and the call fails with PSA_ERROR_ALREADY_EXISTS */
 #define CARDLANG_TFM_SESSION_START 3  /* applet */
 #define CARDLANG_TFM_SESSION_END 4    /* applet; no response */
-#define CARDLANG_TFM_RESET 5          /* applet: a security reset; no response */
+#define CARDLANG_TFM_RESET 5          /* no request: a security reset, which ends every applet's session; no response */
 #define CARDLANG_TFM_COMMAND 6        /* applet, the response capacity (2 bytes, little-endian), the request */
 #define CARDLANG_TFM_SELECT 7         /* applet (ISO 7816): on_select, after starting a session if deselected */
 #define CARDLANG_TFM_DESELECT 8       /* applet: ends the session, and the next SELECT starts one (BP-56) */

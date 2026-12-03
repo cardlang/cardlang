@@ -89,6 +89,10 @@ cl_status cl_tfm_hal_clear(cl_hal *hal);
 cl_status cl_tfm_install_read(cl_hal *hal, bool *installed, uint8_t identity[CL_TFM_IDENTITY]);
 cl_status cl_tfm_install_write(cl_hal *hal, const uint8_t identity[CL_TFM_IDENTITY]);
 
+/* Zero the HAL's memory for inputs and results, which may hold what an application read or decrypted. Only between
+ * calls of the VM. */
+void cl_tfm_hal_wipe(cl_hal *hal);
+
 /* The device starts again: the next call of any HAL on the store recovers the journal, and what was in RAM is gone,
  * as after a power cut (HAL-6). */
 void cl_tfm_store_restart(cl_tfm_store *st);

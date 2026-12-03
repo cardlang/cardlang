@@ -8,6 +8,9 @@
 # makes a build for the test harness, with calls that a product must not have (vm/tfm/README.md). CARDLANG_TFM_BUILD_TYPE is
 # CMake's build type, Release by default; MinSizeRel makes the smallest firmware.
 #
+# A panic must restart the device, not halt it, because that's how the partition ends after a fatal failure. TF-M's Debug
+# build type would halt, so the option is set here.
+#
 # Both checkouts are of TF-M 2.3.1, and Arm's GNU toolchain and TF-M's Python tools must be on the path
 # (vm/tfm/README.md). The build folder defaults to vm/tfm/build. It ends with <build folder>/spe/bin/bl2.axf and
 # <build folder>/ns/bin/tfm_s_ns_signed.bin, which tests/tfm_hello.py starts on QEMU.
@@ -23,6 +26,7 @@ cmake -S "$TFM_PATH" -B "$out/spe" -G Ninja \
     -DTFM_TOOLCHAIN_FILE="$TFM_PATH/toolchain_GNUARM.cmake" \
     -DCMAKE_BUILD_TYPE="${CARDLANG_TFM_BUILD_TYPE:-Release}" \
     -DTFM_ISOLATION_LEVEL=2 \
+    -DCONFIG_TFM_HALT_ON_CORE_PANIC=OFF \
     -DTFM_PARTITION_CRYPTO=ON \
     -DTFM_PARTITION_INTERNAL_TRUSTED_STORAGE=ON \
     -DTFM_EXTRA_MANIFEST_LIST_FILES="$here/partition/manifest_list.yaml" \

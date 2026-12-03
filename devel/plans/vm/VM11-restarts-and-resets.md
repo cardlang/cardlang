@@ -1,6 +1,6 @@
 # VM11 — Restarts and security resets: detailed sub-plan
 
-Planned 2026-12-02, at the user's request, after VM10. An applet must survive a restart of the device, and a security reset must clear every applet, as the specification asks. Both must work before the VM runs on hardware. The user agreed R3 and R5 on 2026-12-02, and the other decisions in §3 by starting the work on 2026-12-03. They are V-57 to V-60 in `vm/decisions.md`. Steps 1 to 3 are done (§8).
+Planned 2026-12-02, at the user's request, after VM10. An applet must survive a restart of the device, and a security reset must clear every applet, as the specification asks. Both must work before the VM runs on hardware. The user agreed R3 and R5 on 2026-12-02, and the other decisions in §3 by starting the work on 2026-12-03. They are V-57 to V-60 in `vm/decisions.md`. Steps 1 to 6 are done (§8).
 
 ## 1. What is wrong today
 
@@ -130,3 +130,13 @@ Steps 1 and 2 touch no TF-M code and can be checked by `run_checks` alone. Each 
 - **Two things from step 5 came early,** since nothing could be tested without them: `Bridge.restart()` resets QEMU through its QMP connection, and the test build's START call can keep the storage.
 - **`tests/tfm_restart.py`** runs on both builds. It already covers most of step 6: the vault's key over two restarts, the refused second install, and new versions with the same and with other stored data. Step 6 still has the power cuts during an install and the sessions of two applets.
 - **Until step 4,** an install whose record can't be written is cleared, and reports no result or a storage failure.
+
+**Steps 4, 5 and 6, 2026-12-03: done together,** since a fatal failure that restarts the chip broke the corpus's interrupt tests on `tfm` until the host could load its image again.
+- **A panic does restart QEMU,** and the journal and the persistent keys are there afterwards. The build script sets `CONFIG_TFM_HALT_ON_CORE_PANIC=OFF`, because TF-M's Debug build type, and one of its boards, halt instead.
+- **Where it panics:** an entry with no result, a fatal failure in an install or a clear, and a storage failure that the VM had no result for. Not during the start (§3).
+- **RESET** takes no applet number, and ends every applet's session.
+- **Wiped after each call to an applet:** the request, the response, and the HAL's memory for inputs and results, which the plan didn't name.
+- **`restart` on `tfm`** loads the image again and keeps the storage. The test generator gets a new seed at each restart. No corpus test depended on the bytes after one.
+- **`tests/tfm_restart.py`** now has step 6's tests as well: a power cut at each of the vault's 4 install commits, and a fatal failure and a security reset with three applets in sessions. An interruption comes just before the commit is written. A cut after it, before the caller gets the answer, isn't tested.
+
+**Step 7, the documentation,** was written with each step.

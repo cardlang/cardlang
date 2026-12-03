@@ -144,7 +144,7 @@ The plan's "the C VM's own tests in the partition" became a differential check, 
 
 Found on the way: a setting and a call number with the same name, which gave every entry a budget of 12 instructions; and TF-M's signing rules, which don't sign the non-secure image again when only it changes, so `build.sh` removes the signed images first. An image's debug section holds its source paths as the compiler was given them, so Windows and Linux builds of one program differ in those bytes: `tests/tfm_applets.py` compiles the images for the firmware and for the run the same way.
 
-Open: **an applet that was installed before a restart.** The VM has no entry that marks an applet as installed without running `on_install`, so a real device needs one, with a flag for it in the journal. It doesn't show on QEMU, whose flash is new at every start; it must be solved before hardware. Next: step 7, the `tfm` harness backend.
+Open: **an applet that was installed before a restart.** The VM has no entry that marks an applet as installed without running `on_install`, so a real device needs one, with a flag for it in the journal. It doesn't show on QEMU, whose flash is new at every start; it must be solved before hardware. (Solved in VM11.) Next: step 7, the `tfm` harness backend.
 
 **Step 7 done 2026-12-02: the `tfm` harness backend.** All of the harness's tests pass on the C VM in the partition, on QEMU, with the same counts as on the other backends: the 35 tests of the corpus, the device vault's check (99), FIDO2's (59), PIV's (69), and the three example scenarios. The VM, the HAL and the journal needed no change. It takes about three minutes. Choices made:
 - **images are loaded at run time,** since each corpus test is a program of its own: the test build's service has a call that takes an image in parts into a 32 KiB buffer, and one that starts it as the only applet, on erased storage. They're for tests, not the installation of applets that T6 leaves for later: nothing authenticates the image;
@@ -161,7 +161,7 @@ Not covered: a session start here doesn't restart the device, as it does on `cvm
 
 **Afterwards, at the user's request, the firmware's images lost their debug information,** which was 61% of them: 27 of 45 KB. `clc build --no-debug` leaves the section out, and the firmware's build refuses an image that has it. Images without it are also byte-identical when built on Windows and on Linux.
 
-**VM10's steps are all done.** What a device needs next, outside this plan: resuming an installed applet after a restart, which needs an entry in the VM and a flag in the journal, since installing again erases the applet's data and keys; TF-M's own provisioning, seed and signing keys; and a choice of hardware (T3).
+**VM10's steps are all done.** What a device needed next, outside this plan: resuming an installed applet after a restart, which needs an entry in the VM and a flag in the journal, since installing again erases the applet's data and keys (done in VM11); TF-M's own provisioning, seed and signing keys; and a choice of hardware (T3).
 
 ## 6. Risks and open questions
 

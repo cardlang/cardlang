@@ -152,6 +152,20 @@ static void start_applets(bool erase)
     }
 }
 
+/* ------------------------------------------------------------------ fatal failures */
+
+/* After a fatal failure the platform issues a security reset (RTF-9, PLT-19). Here the whole chip restarts, because the
+ * memory of this partition may be what is wrong. The journal recovers at the start (JNL-22). It doesn't happen during
+ * the start itself: an applet that can't start isn't available, so a fault that stays doesn't restart the device over
+ * and over by itself. */
+static cl_status check(cl_status s)
+{
+    if (s == CL_FATAL) {
+        psa_panic();
+    }
+    return s;
+}
+
 /* ------------------------------------------------------------------ responses */
 
 /* The VM's result in out_vec[1], if the caller gave one. */
@@ -168,8 +182,11 @@ static void put_result(const psa_msg_t *msg, cl_result r)
 static psa_status_t respond(const psa_msg_t *msg, const applet *a, cl_result r, uint8_t *data)
 {
     uint32_t n = r.kind == CL_RESULT_OK && r.has_count ? r.count : 0;
+    if (r.kind == CL_RESULT_NONE) {
+        (void)check(CL_FATAL);
+    }
     put_result(msg, r);
-    if (r.kind == CL_RESULT_NONE || r.kind == CL_RESULT_MISUSE) {
+    if (r.kind == CL_RESULT_MISUSE) {
         return PSA_SUCCESS;                                    /* no response */
     }
     if (a->binding == 2) {
@@ -321,39 +338,46 @@ static psa_status_t load_start(const psa_msg_t *msg)
 static psa_status_t install(const psa_msg_t *msg, applet *a, uint8_t *data)
 {
     uint8_t id[CL_TFM_IDENTITY];
-    cl_status s = CL_OK;
     cl_result r;
 
     if (!identity((uint32_t)(a - apps), id)) {
         return PSA_ERROR_GENERIC_ERROR;
     }
-    if (cl_tfm_hal_clear(&a->hal) != CL_OK) {
+    if (check(cl_tfm_hal_clear(&a->hal)) != CL_OK) {
         return PSA_ERROR_STORAGE_FAILURE;
     }
     r = cl_vm_install(&a->vm);
     if (r.kind == CL_RESULT_OK) {
-        s = cl_tfm_install_write(&a->hal, id);
-        if (s == CL_OK) {
+        if (check(cl_tfm_install_write(&a->hal, id)) == CL_OK) {
             return respond(msg, a, r, data);
         }
         a->vm.state = CL_STATE_NOT_INSTALLED;
-        r.kind = CL_RESULT_NONE;
+        (void)check(cl_tfm_hal_clear(&a->hal));
+        return PSA_ERROR_STORAGE_FAILURE;
     }
-    (void)cl_tfm_hal_clear(&a->hal);                           /* BP-55 */
-    return s == CL_OK || s == CL_FATAL ? respond(msg, a, r, data) : PSA_ERROR_STORAGE_FAILURE;
+    if (r.kind != CL_RESULT_NONE) {
+        (void)check(cl_tfm_hal_clear(&a->hal));                /* BP-55 */
+    }
+    return respond(msg, a, r, data);
 }
 
-static psa_status_t serve_applet(const psa_msg_t *msg)
+/* A security reset (RTF-9): as a session end, for every applet. */
+static psa_status_t reset_all(void)
 {
-    uint32_t n = (uint32_t)psa_read(msg->handle, 0, req, sizeof req);
-    applet *a;
+    for (uint32_t i = 0; i < app_count; i++) {
+        if (apps[i].loaded) {
+            cl_vm_security_reset(&apps[i].vm);
+            cl_tfm_hal_wipe(&apps[i].hal);
+        }
+    }
+    return PSA_SUCCESS;
+}
+
+static psa_status_t call_applet(const psa_msg_t *msg, applet *a, uint32_t n)
+{
     cl_result r = {0};
     uint8_t *data = resp + 3;
 
-    if (n < 1 || req[0] >= app_count || !apps[req[0]].loaded) {
-        return PSA_ERROR_DOES_NOT_EXIST;
-    }
-    a = &apps[req[0]];
     switch (msg->type) {
     case CARDLANG_TFM_INSTALL:
         return a->vm.state == CL_STATE_NOT_INSTALLED ? install(msg, a, data) : PSA_ERROR_ALREADY_EXISTS;
@@ -362,9 +386,6 @@ static psa_status_t serve_applet(const psa_msg_t *msg)
         return respond(msg, a, cl_vm_session_start(&a->vm), data);
     case CARDLANG_TFM_SESSION_END:
         cl_vm_session_end(&a->vm);
-        return PSA_SUCCESS;
-    case CARDLANG_TFM_RESET:
-        cl_vm_security_reset(&a->vm);
         return PSA_SUCCESS;
     case CARDLANG_TFM_DESELECT:                                /* BP-56 */
         cl_vm_session_end(&a->vm);
@@ -403,6 +424,26 @@ static psa_status_t serve_applet(const psa_msg_t *msg)
     }
 }
 
+/* One call to an applet. What it left in the buffers is gone before another applet runs. */
+static psa_status_t serve_applet(const psa_msg_t *msg)
+{
+    uint32_t n = (uint32_t)psa_read(msg->handle, 0, req, sizeof req);
+    psa_status_t status = PSA_ERROR_DOES_NOT_EXIST;
+    bool down = store.down;
+
+    if (n >= 1 && req[0] < app_count && apps[req[0]].loaded) {
+        applet *a = &apps[req[0]];
+        status = call_applet(msg, a, n);
+        if (store.down && !down) {                             /* a failure the VM had no result for */
+            (void)check(CL_FATAL);
+        }
+        cl_tfm_hal_wipe(&a->hal);
+    }
+    memset(req, 0, sizeof req);
+    memset(resp, 0, sizeof resp);
+    return status;
+}
+
 static psa_status_t serve(const psa_msg_t *msg)
 {
     switch (msg->type) {
@@ -410,8 +451,10 @@ static psa_status_t serve(const psa_msg_t *msg)
         return ping(msg);
     case CARDLANG_TFM_APPLETS:
         return applet_list(msg);
+    case CARDLANG_TFM_RESET:
+        return reset_all();
     case CARDLANG_TFM_INSTALL: case CARDLANG_TFM_SESSION_START: case CARDLANG_TFM_SESSION_END:
-    case CARDLANG_TFM_RESET: case CARDLANG_TFM_COMMAND: case CARDLANG_TFM_SELECT: case CARDLANG_TFM_DESELECT:
+    case CARDLANG_TFM_COMMAND: case CARDLANG_TFM_SELECT: case CARDLANG_TFM_DESELECT:
         return serve_applet(msg);
 #ifdef CL_TFM_TEST_HOOKS
     case CARDLANG_TFM_SEED: case CARDLANG_TFM_INTERRUPT: case CARDLANG_TFM_BUDGET:

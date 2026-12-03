@@ -30,7 +30,7 @@ export CARDLANG_TFM_IMAGES=$(python3 tests/tfm_applets.py images <images folder>
 TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> vm/tfm/build.sh <build folder>
 ```
 
-`CARDLANG_TFM_IMAGES` names the applets built into the partition, as paths to their images separated by semicolons. Without it, the partition has none. The images must have no debug information, as `clc build --no-debug` makes them, and the build refuses one that has. `CARDLANG_TFM_BUILD_TYPE=MinSizeRel` makes the smallest firmware; the default is `Release`.
+`CARDLANG_TFM_IMAGES` names the applets built into the partition, as paths to their images separated by semicolons. Without it, the partition has none. The images must have no debug information, as `clc build --no-debug` makes them, and the build refuses one that has. `CARDLANG_TFM_BUILD_TYPE=MinSizeRel` makes the smallest firmware; the default is `Release`. Whatever the type, the script makes a panic in TF-M restart the device instead of halting it (`CONFIG_TFM_HALT_ON_CORE_PANIC`). On another board, keep it that way.
 
 ### The test build
 
@@ -57,7 +57,7 @@ It boots the images on QEMU and calls the partition through the bridge. A build 
 python3 tests/tfm_production.py <build folder> examples/device-vault examples/piv
 ```
 
-Both builds have the check of restarts, again with the same projects, the device vault first. It resets the machine, and checks that installed applets are still installed, with their data and keys:
+Both builds have the check of restarts, again with the same projects, the device vault first. It resets the machine, and checks that installed applets are still installed, with their data and keys. On a test build it also cuts the power at every commit of an install, and checks what a fatal failure leaves:
 
 ```bash
 python3 tests/tfm_restart.py <build folder> examples/device-vault examples/piv
@@ -87,13 +87,16 @@ The CI workflow `.github/workflows/tfm.yml` makes both builds, with the device v
 
 ## The service
 
-Each call is a `psa_call` whose type names the operation (`include/cardlang_tfm.h`): install, session start and end, security reset, command, select and deselect, each for the applet its request starts with. `on_install`, `on_session_start` and the others run as `vm/c/include/cl_vm.h` describes.
+Each call is a `psa_call` whose type names the operation (`include/cardlang_tfm.h`): install, session start and end, command, select and deselect, each for the applet its request starts with, and a security reset for all of them. `on_install`, `on_session_start` and the others run as `vm/c/include/cl_vm.h` describes.
 
 - **The response** is the binding's: for an applet with the raw binding, the envelope of BP-53; for ISO 7816, the data and the status word (BP-51).
 - **A second output,** for the test harness, gives the VM's result: its kind, category and code, such as the kind of a trap, which the envelope doesn't show.
 - **Each applet** has its own VM and HAL contexts, storage and keys (HAL-5), and its SESSION, STACK and operation areas in one arena of 16 KiB. The VM's C stack is the partition's, since one applet runs at a time.
 - **Installing** gives the applet a new, zeroed partition with no keys, runs `on_install`, and then writes the applet's *install record*, in one atomic update. If the power goes before that, the applet isn't installed, and the next install starts over. An applet that is installed stays as it is, and the call fails with `PSA_ERROR_ALREADY_EXISTS`. Nothing removes an applet's data from a device.
 - **At a start,** an applet with an install record is resumed: it's installed, with its data and keys, and has no session (VEX-43). The record holds a SHA-256 of the applet's name and its storage fingerprint (IMG-14). So a new version of an applet in new firmware takes over the data if it stores the same data, and otherwise it isn't available and the data stays. The name keeps one applet from taking over the data of another. It's the image's file name, so it must stay the same from one firmware to the next.
+- **A security reset** ends every applet's session, and keeps what is persistent (RTF-9). The normal world asks for it with a call, and nothing restarts.
+- **A fatal failure restarts the whole chip,** through `psa_panic()`. It's one after which the VM can't say what was stored, such as a flash that doesn't answer, and a memory error in this partition could be behind it. The restart clears every volatile state there is, in this partition, in the crypto service and in the normal world, and the journal recovers at the start (JNL-22). The call never returns, so a caller must be ready to start again in the middle of one, and ask for the applets' states. A failure during the start itself doesn't restart the chip. The applets it concerns aren't available.
+- **After each call to an applet,** the partition wipes the request and response buffers, and the HAL's memory for inputs and results.
 - **The list of applets** gives each one's state: not installed, installed, or not available, because the data isn't its own or because it couldn't be loaded.
 - **A firmware update can't change the applets' storage yet.** The journal's layout covers every applet's partitions, so firmware with more or fewer applets, or with one that needs more persistent storage, finds a journal for other partitions, and no applet starts.
 - **Storage:** the journal formats a region that holds no journal yet. Storage it can't use, such as a journal for other applets' partitions, stays as it is, and no applet starts (JNL-24).
@@ -117,10 +120,10 @@ Measured on 2026-12-03 for Cortex-M33, with Arm GNU Toolchain 14.3.rel1, the dev
 |---|---|
 | The VM: interpreter and native library | 14,242 |
 | The storage journal | 9,130 |
-| The HAL on TF-M | 6,266 |
-| The partition's service | 1,705 |
+| The HAL on TF-M | 6,316 |
+| The partition's service | 1,865 |
 | CARDLANG_FLASH | 424 |
-| **Total** | **31,767** |
+| **Total** | **31,977** |
 
 The three applets' images take 17,440 bytes more: 5,307 for the device vault, 7,478 for FIDO2 and 4,655 for PIV. Debug information would add 27,489, which is why the build refuses it. The whole secure image, with TF-M, its crypto service and the applets, takes 156 KB of flash and 110 KB of RAM.
 
@@ -135,7 +138,7 @@ The three applets' images take 17,440 bytes more: 5,307 for the device vault, 7,
 
 CARDLANG_FLASH adds 1,792, its stack included. These are choices, not needs: the slots, the arena, the message size and the result buffer are settings, and the three applets use less than 2 KiB of the arena.
 
-**The stack:** the partition used at most 4,688 of its 8,192 bytes, over the whole of `tests/tfm_suite.py`, which fills the stack with a pattern at the start and looks for the deepest byte changed. That's a test build, optimised for speed, and a measure of what the tests reach rather than a bound.
+**The stack:** the partition used at most 4,696 of its 8,192 bytes, over the whole of `tests/tfm_suite.py`, which fills the stack with a pattern at the start and looks for the deepest byte changed. In a test that restarts the device, only what runs after the last restart counts. That's a test build, optimised for speed, and a measure of what the tests reach rather than a bound.
 
 ## The bridge's frames
 
@@ -146,4 +149,4 @@ Every frame opens with the bytes `C1 1A`, so the host can skip TF-M's log on the
 | request, host to bridge | `C1 1A`, the call's type (1 byte), the length (2 bytes), the request |
 | response, bridge to host | `C1 1A`, the `psa_status_t` (4 bytes), the response's length (2 bytes), the result's length (1 byte), the response, the result |
 
-The result is the service's second output, the VM's result, empty for calls that have none. At start, the bridge sends one response frame, with status 0 and the response `ready`. A message is at most 3072 bytes, plus what a call adds to it. The profile asks for at least 1280 (BP-48), and PIV's certificates need more.
+The result is the service's second output, the VM's result, empty for calls that have none. At start, the bridge sends one response frame, with status 0 and the response `ready`. The host sees that frame in place of an answer when the device restarts during a call. A message is at most 3072 bytes, plus what a call adds to it. The profile asks for at least 1280 (BP-48), and PIV's certificates need more.

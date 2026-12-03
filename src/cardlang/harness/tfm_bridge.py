@@ -25,6 +25,10 @@ class BridgeError(Exception):
     pass
 
 
+class Restarted(BridgeError):
+    """The device restarted in place of an answer: the partition does that after a fatal failure."""
+
+
 class Bridge:
     """QEMU with TF-M and the bridge, from bl2.axf and tfm_s_ns_signed.bin."""
 
@@ -113,7 +117,10 @@ class Bridge:
         """One call to the partition: (the psa_status_t, the response, the VM's result)."""
         self.proc.stdin.write(MAGIC + struct.pack(">BH", op, len(request)) + request)
         self.proc.stdin.flush()
-        return self._frame()
+        answer = self._frame()
+        if answer == (0, READY, b""):        # no call answers this
+            raise Restarted(f"the device restarted during call {op}")
+        return answer
 
     def call(self, op, request=b""):
         """One call to the partition: (the psa_status_t, the response)."""
@@ -182,7 +189,7 @@ class TfmCard:
 
     def __init__(self, bridge, image, loaded=False):
         import hashlib
-        self.bridge = bridge
+        self.bridge, self.image, self.loaded, self.restarts = bridge, image, loaded, 0
         if loaded:
             load(bridge, image)
             self.index, self.binding = 0, image[7]
@@ -200,6 +207,26 @@ class TfmCard:
             raise BridgeError(f"call {op}: status {status}")
         return response, result
 
+    def _entry(self, op, payload=b""):
+        """A call that runs the applet: its outcome, which is none if the device restarted."""
+        try:
+            return self._outcome(*self._call(op, payload))
+        except Restarted:
+            self._started()
+            return ("none",)
+
+    def _started(self):
+        """The device has started again. A loaded image was in RAM, so it's loaded again, onto the storage as it is. So
+        was the test generator's state: a new seed keeps it from giving the same bytes and keys again."""
+        if self.loaded:
+            load(self.bridge, self.image, keep=True)
+            self.restarts += 1
+            self.seed(b"after restart %d" % self.restarts)
+
+    def restart(self):
+        self.bridge.restart()
+        self._started()
+
     def _outcome(self, response, result):
         from cardlang.platform.errors import CARD_ERROR_CODES
         kind, category, code = result[0], result[1], int.from_bytes(result[2:4], "little")
@@ -216,18 +243,23 @@ class TfmCard:
             return ("none",)
         raise RuntimeError("an entry called in the wrong lifecycle state")
 
-    def install(self): return self._outcome(*self._call(INSTALL))
-    def session_start(self): return self._outcome(*self._call(SESSION_START))
+    def install(self): return self._entry(INSTALL)
+    def session_start(self): return self._entry(SESSION_START)
     def session_end(self): self._call(SESSION_END)
-    def reset(self): self._call(RESET)
+
+    def reset(self):
+        status, _ = self.bridge.call(RESET)
+        if status != 0:
+            raise BridgeError(f"call {RESET}: status {status}")
+
     def deselect(self): self._call(DESELECT)
-    def select(self): return self._outcome(*self._call(SELECT))
+    def select(self): return self._entry(SELECT)
     def seed(self, data): self._call(SEED, bytes(data))
     def interrupt_next_commit(self, n=1): self._call(INTERRUPT, struct.pack("<I", n))
     def budget_used(self): return struct.unpack("<I", self._call(BUDGET)[0])[0]
 
     def command(self, request, capacity):
-        return self._outcome(*self._call(COMMAND, struct.pack("<H", capacity) + bytes(request)))
+        return self._entry(COMMAND, struct.pack("<H", capacity) + bytes(request))
 
 
 # ------------------------------------------------------------------ the harness backend `tfm`
