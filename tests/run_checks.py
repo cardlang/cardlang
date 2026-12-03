@@ -66,7 +66,8 @@ RUNS = [
     # The CardLang Base Profile (platform/).
     ("tests/profilecheck.py", None, "Base Profile rules, CardError table, types and catalog", QUICK),
     ("tests/crypto_check.py", None, "test crypto: AES-GCM and AES-CBC against cryptography, on random inputs"),
-    ("tests/journal_check.py", "--seeds 1 --ops 14", "storage journal model: a power cut at every flash operation, failed read-backs, failing closed"),
+    *(("tests/journal_check.py", f"--part {i}/4 --seeds 1 --ops 14",                     # slow, so shared among four rows
+       "storage journal model: a power cut at every flash operation, failed read-backs, failing closed") for i in range(1, 5)),
     # Annex A, checked mechanically: an Earley recognizer built from the EBNF in the annex.
     ("cardlang.front.grammar", None, "Annex A derives every test except CE-SYN-1 ones", QUICK),
     ("cardlang.front.grammar", "--notes", "Annex A derives every checker-accepted design-note block", QUICK),
@@ -83,7 +84,8 @@ RUNS = [
     # The C VM, as built by CMake with any C11 toolchain, through cffi: the same scenarios.
     ("tests/compile_all.py", "--backend cvm", "cvm: every compiled image loads in the C VM (V-12 item 3)", QUICK),
     ("cardlang.harness.scenario", "--backend cvm", "cvm: runtime scenarios on the C VM", QUICK),
-    ("tests/journal_check.py", "--seeds 1 --ops 14 --journal c", "C storage journal: the same power cuts and failures as the model"),
+    *(("tests/journal_check.py", f"--part {i}/2 --seeds 1 --ops 14 --journal c",
+       "C storage journal: the same power cuts and failures as the model") for i in (1, 2)),
     ("cardlang.harness.scenario", "--backend cvmj", "cvmj: runtime scenarios on the C VM, its storage in the journal on flash", QUICK),
     ("tests/restart_check.py", "--backend cvm", "cvm: an installed application resumes after a restart", QUICK),
     ("tests/restart_check.py", "--backend cvmj", "cvmj: the same, its storage recovered from the journal", QUICK),
@@ -109,7 +111,7 @@ def example_runs():
     for b in BACKENDS:
         yield (L.tests / "example_scenarios.py", f"--backend {b}", f"every example scenario on {b}", *mark(None, b))
 
-# The rows that take the longest start first, so that none of them is left to run alone at the end.
+# The rows that take the longest, in the order they start, so that none of them is left to run alone at the end.
 SLOW = ("card_check", "journal_check", "fido2")
 
 def label(script):
@@ -163,7 +165,7 @@ def main():
     have_cvm = cvm_built()
     pool = ThreadPoolExecutor(args.jobs)
     todo = [i for i, r in enumerate(rows) if have_cvm or not needs_cvm((r[1] or "").split())]
-    todo.sort(key=lambda i: not any(s in command(rows[i]) for s in SLOW))           # a stable sort: the slow ones first
+    todo.sort(key=lambda i: next((k for k, s in enumerate(SLOW) if s in command(rows[i])), len(SLOW)))
     results = {i: pool.submit(run, rows[i]) for i in todo}
     try:
         for i, row in enumerate(rows):                                              # printed in the table's order
