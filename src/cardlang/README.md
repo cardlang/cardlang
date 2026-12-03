@@ -13,6 +13,7 @@ It is installed, editable, into the repository's uv environment by `uv sync`, an
 | `compiler/` | The typer and the code generator. `compile_files` refuses a program that `diagnose` rejects |
 | `interp/` | The reference interpreter |
 | `pyvm/` | The Python VM, its test HAL and natives, and the card that the harness drives |
+| `journal/` | The storage journal of `vm/journal.md` as a working model, a simulated flash device that can cut the power at any write, and `cjournal`, the C journal behind the same interface |
 | `harness/` | The scenario runner and the backends: `interp`, `pyvm` and `cvm` (see its [README](harness/README.md)) |
 | `card/` | The virtual card: applets behind the ISO 7816 binding, driven by APDUs (see its [README](card/README.md)) |
 | `cli` | `clc`: check, build, disassemble, and run a scenario |
@@ -27,6 +28,10 @@ uv run clc check examples/fido2
 uv run clc build examples/fido2
 uv run clc run examples/fido2/getinfo.scenario --backend pyvm
 ```
+
+`clc build --no-debug` leaves out the image's debug section (IMG-10), which is often more than half of it and which no device reads. Use it for an image that goes onto a device.
+
+`clc disasm` shows an image's storage fingerprint (IMG-14). Two versions of a program with the same one store their persistent data in the same way, so a device can go from one to the other and keep the data.
 
 `uv run clc card examples/security-key.json` serves a virtual card to a virtual smart card reader, so other software can talk to the applets (see [`card/README.md`](card/README.md)). `cardlang-lsp` and `cardlang-dap` are the language server and the debug adapter, which the editor starts. Any module with its own entry runs as `uv run python -I -m cardlang.<module>`.
 

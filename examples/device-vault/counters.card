@@ -1,0 +1,42 @@
+// Eight monotonic counters. Each change is one atomic persistent assignment, so a power cut leaves the old value or
+// the new one, and no value ever goes down.
+
+// The counter number at `at`, which must name one of the counters.
+function counter_number(request: ref u8[], at: u32) -> u32 {
+    var number: u32 = attempt read_unsigned(ref request, at);
+    require number < COUNTERS else VaultError.BadCounter;
+    return Ok(number);
+}
+
+// {1: value}.
+function counter_response(value: u32, response: inout u8[]) -> u32 {
+    require response.length >= 7 else VaultError.ResponseTooSmall;
+    var at: u32 = attempt write_map(1, inout response[0..response.length]);
+    at += attempt write_unsigned(1, value, inout response[at..response.length]);
+    return Ok(at);
+}
+
+// readCounter {1: counter}: {1: its value}.
+function read_counter(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
+    var number: u32 = attempt counter_number(ref request, positions[1]);
+    return counter_response(counters[number], inout response);
+}
+
+// incrementCounter {1: counter}: {1: its new value}.
+function increment_counter(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
+    var number: u32 = attempt counter_number(ref request, positions[1]);
+    var next: u32 = attempt checked_add(counters[number], 1) else VaultError.CounterExhausted;
+    require response.length >= 7 else VaultError.ResponseTooSmall;
+    counters[number] = next;
+    return counter_response(next, inout response);
+}
+
+// raiseCounter {1: counter, 2: value}: {1: the value}. The value must be above the counter's current one.
+function raise_counter(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
+    var number: u32 = attempt counter_number(ref request, positions[1]);
+    var value: u32 = attempt read_unsigned(ref request, positions[2]);
+    require value > counters[number] else VaultError.NotHigher;
+    require response.length >= 7 else VaultError.ResponseTooSmall;
+    counters[number] = value;
+    return counter_response(value, inout response);
+}

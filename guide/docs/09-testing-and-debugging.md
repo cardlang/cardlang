@@ -27,9 +27,10 @@ In a good scenario every `command` has an `expect` after it, and the failures ge
 | `power_on` | Powers the device on: a session start, which runs `on_session_start` |
 | `session_start`, `session_end` | Start or end a session explicitly, as a raw-binding host does |
 | `reset` | A *security reset*: the platform's emergency stop, which ends every session (*RTF-9*) |
+| `restart` | The device loses power and starts again. The applet is still installed, and needs a `power_on` or `session_start` before the next command |
 | `select`, `deselect` | ISO 7816 only: select the applet, or another application |
 | `command <hex> [capacity n]` | Sends a request; `capacity` sets the room for the response, 256 bytes by default |
-| `interrupt during-commit` | Makes the next commit fail, as if the power were cut |
+| `interrupt during-commit [n]` | Makes the next commit fail, or the `n`-th from now, as if the power were cut. A commit is the end of a transaction, or a persistent write or key change made outside one |
 | `seed <hex>` | Restarts the test platform's random generator from a seed |
 
 ### Expectations
@@ -144,6 +145,14 @@ vault: build\vault.clvm: image 3490 bytes (code 971, constants 6), 12 functions;
 ```
 
 The *image* is the whole file a device loads, code and constants included. *stack* is the most stack the applet can ever use, in bytes. With no recursion, the compiler can work it out precisely, along every chain of calls. *persistent* and *session* are the bytes of state, laid out by the compiler.
+
+The image also holds debug information: the names, types and line numbers that let the debugger and `clc disasm` show your source. It's often more than half of the file, and the device never reads it, so leave it out of the image that goes onto a device:
+
+```bash
+clc build --no-debug .
+```
+
+The code is the same either way. To look into a problem on a device later, build the same source again with debug information.
 
 Treat these numbers as your budget. On a device with a few kilobytes of RAM, keep an eye on the stack when you add a large local array or a longer chain of calls.
 

@@ -1,0 +1,31 @@
+// rule: STA-11, TXN-13, RTF-10
+// source: DN §7.1, §7.2
+// kind: application
+// expect: runtime
+// requires: fault-injection
+// note: Power lost during a commit and a restart: an interrupted transaction leaves no trace, its keys included, what was committed before stands, and later restarts change nothing.
+errors TestError {
+    Malformed = 1;
+}
+
+persistent first: u8;
+persistent second: u8;
+persistent single: u8;
+
+command process(request: ref u8[], response: inout u8[]) -> u32 {
+    require request.length == 1 else TestError.Malformed;
+    if request[0] == 1 {
+        single += 1;                // a commit of its own
+        transaction {
+            first += 1;
+            second += 1;
+            attempt card.key.generate(5, KeySpec { type: KeyType.Aes128, storage: KeyStorage.Persistent });
+        }
+    } else if request[0] == 2 {
+        attempt card.key.delete(5);
+    }
+    response[0] = single;
+    response[1] = first;
+    response[2] = second;
+    return Ok(3);
+}

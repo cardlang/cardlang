@@ -1,0 +1,26 @@
+// rule: PLT-24, PLT-25
+// source: platform/base-profile.md BP-27, BP-29
+// kind: fragment
+// expect: ok
+// note: Sealing and opening a message with AES-GCM, with associated data; a failed tag is handled as an error like any other.
+errors SealError {
+    BadBlob = 1;
+}
+
+function seal(nonce: ref u8[], header: ref u8[], data: ref u8[], blob: inout u8[]) -> u32 {
+    return card.crypto.encrypt_aead(1, AeadAlgorithm.AesGcm, ref nonce, ref header, ref data, inout blob);
+}
+
+function open(nonce: ref u8[], header: ref u8[], blob: ref u8[], data: inout u8[]) -> u32 {
+    match card.crypto.decrypt_aead(1, AeadAlgorithm.AesGcm, ref nonce, ref header, ref blob, inout data) {
+        Ok(length) => {
+            return Ok(length);
+        }
+        Err(CardError.AuthenticationFailed) => {
+            return Err(SealError.BadBlob);
+        }
+        Err(error) => {
+            return Err(error);
+        }
+    }
+}

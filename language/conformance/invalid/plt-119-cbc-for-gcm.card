@@ -1,0 +1,9 @@
+// rule: PLT-25, EXP-47
+// source: platform/base-profile.md BP-27, BP-29
+// kind: fragment
+// expect: compile-error CE-EXP-1
+// note: A cipher algorithm passed where an AEAD algorithm is required: AES-CBC is not authenticated encryption.
+function seal(nonce: ref u8[], data: ref u8[], out: inout u8[]) -> u32 {
+    var length: u32 = attempt card.crypto.encrypt_aead(1, CipherAlgorithm.AesCbcNoPadding, ref nonce, ref nonce[0..0], ref data, inout out);
+    return Ok(length);
+}

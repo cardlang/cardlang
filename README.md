@@ -7,7 +7,7 @@
 
 CardLang is a small, statically typed, imperative language for secure applications that run isolated on small devices. That covers trusted applications on microcontrollers, code in a TrustZone secure world or in a partition walled off by the memory protection unit, and smart-card applets too.
 
-This repository has everything around the language. There's the language itself, with its specification, a conformance test suite and the reasoning behind its design, and a platform profile that defines the APIs a platform gives programs (keys, crypto, CBOR, TLV) and how messages reach them. The toolchain includes reference checkers, a compiler to a compact bytecode, a reference interpreter and a Python VM, and a VM written in portable C11 runs the same compiled images and passes the same tests. There's also a VS Code extension, with errors as you type, completion, building and a debugger, and two example applets, a FIDO2 authenticator and a PIV card application.
+This repository has everything around the language. There's the language itself, with its specification, a conformance test suite and the reasoning behind its design, and a platform profile that defines the APIs a platform gives programs (keys, crypto, CBOR, TLV) and how messages reach them. The toolchain includes reference checkers, a compiler to a compact bytecode, a reference interpreter and a Python VM, and a VM written in portable C11 runs the same compiled images and passes the same tests. There's also a VS Code extension, with errors as you type, completion, building and a debugger, and three example applets: a FIDO2 authenticator, a PIV card application, and a device vault that keeps keys, sealed data and counters for a microcontroller's firmware.
 
 CardLang is under active development.
 
@@ -75,13 +75,14 @@ Download `cardlang-<version>.vsix` from the [latest release of the extension](ht
 | [`guide/`](guide/README.md) | The CardLang Guide, which teaches the language by example; published at [cardlang.github.io/cardlang](https://cardlang.github.io/cardlang/) |
 | [`language/`](language/README.md) | The language definition |
 | [`language/spec/`](language/spec/00-index.md) | the specification: chapters 1–13, plus Annex A (grammar), B (platform contract), C (open issues) and D (traceability). Start at [`language/spec/00-index.md`](language/spec/00-index.md) |
-| [`language/conformance/`](language/conformance/README.md) | 412 tests: `valid/`, `invalid/` (each naming the expected compile error) and `runtime/` scenarios, plus a fictional test-only platform API catalog |
+| [`language/conformance/`](language/conformance/README.md) | 417 tests: `valid/`, `invalid/` (each naming the expected compile error) and `runtime/` scenarios, plus a fictional test-only platform API catalog |
 | [`language/rationale/`](language/rationale/) | the design notes, the platform notes and the decision register, which the rules cite |
 | [`language/releases/`](language/releases/) | the Draft 0.2 release notes, and the candidates for Draft 0.3 |
 | [`platform/`](platform/README.md) | The CardLang Base Profile 1, a platform specification separate from the language: API conventions, platform types (`base-types.card`), `CardError` codes, keys, crypto, CBOR, TLV, transport bindings and the API catalog (`base-catalog.txt`) |
 | [`examples/`](examples/README.md) | The example applets, each self-contained, with its sources, scenarios, its own checker and a README |
 | [`examples/fido2/`](examples/fido2/README.md) | a FIDO2 (CTAP 2.0) authenticator, with PIN protocols two and one |
 | [`examples/piv/`](examples/piv/README.md) | a PIV card application (NIST SP 800-73-5, contact-interface subset) |
+| [`examples/device-vault/`](examples/device-vault/README.md) | a device vault for a microcontroller's firmware: a device key, sealed storage, monotonic counters and signed commands |
 | [`src/cardlang/`](src/cardlang/README.md) | The Python toolchain, one package installed by `uv sync`: the reference checkers (the front end), the compiler, the reference interpreter, the Python VM, the harness, the virtual card that puts applets behind a smart card reader, the command line `clc`, the language server and the debug adapter |
 | [`tests/`](tests/README.md) | `run_checks.py`, and the checks of the tools and of the definition |
 | [`editors/`](editors/README.md) | The VS Code extension, in `editors/vscode/` |
@@ -101,5 +102,5 @@ The repository contains no third-party code. The tools fetch these components, e
 | [vscode-languageclient](https://github.com/microsoft/vscode-languageserver-node) | the VS Code extension, bundled into its package | MIT |
 | [@vscode/vsce](https://github.com/microsoft/vscode-vsce) | packaging the extension | MIT |
 | [uv](https://github.com/astral-sh/uv) | the VS Code extension's own setup, downloaded and checked against its SHA-256 | MIT or Apache-2.0 |
-| [python-fido2](https://github.com/Yubico/python-fido2), with [cryptography](https://github.com/pyca/cryptography) | the checks: an independent FIDO2 client and server for the FIDO2 example | BSD-2-Clause; Apache-2.0 or BSD-3-Clause |
+| [python-fido2](https://github.com/Yubico/python-fido2), with [cryptography](https://github.com/pyca/cryptography) | the checks: an independent FIDO2 client and server for the FIDO2 example, and the device vault's signatures and certificate request | BSD-2-Clause; Apache-2.0 or BSD-3-Clause |
 | [pyscard](https://github.com/LudovicRousseau/pyscard) | talking to a smart card reader, in the `reader` dependency group | LGPL-2.1-or-later |

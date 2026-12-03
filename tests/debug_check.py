@@ -1,7 +1,7 @@
 """Checks of the images' debug information (vm/image-format.md IMG-10), run by tests/run_checks.py.
 
 1. Debug information never changes the code: with it on and off, every program's functions, imports, constants
-   and code are byte-identical.
+   and code are byte-identical. Without it, an image ends with its code and has no debug section at all (IMG-10).
 2. Every statement of every program has a line-table row, unless it is unreachable and emits no code (V-35).
    Every row names one of the program's files, at a line that exists.
 3. Every image's debug section decodes completely, and every variable's scope lies inside its function's code.
@@ -13,23 +13,25 @@ Usage: uv run python -I tests/debug_check.py .
 import sys, pathlib, hashlib
 from cardlang.harness import backends, scenario
 from cardlang.compiler import compiler, typer
-from cardlang.bytecode import disasm, debuginfo
+from cardlang.bytecode import disasm, debuginfo, isa
 from cardlang import layout
 
 def body(img):
     h, _, _, _ = disasm.read_image(img)
-    return hashlib.sha256(img[72:h["debug_offset"] or len(img)]).hexdigest()
+    return hashlib.sha256(img[isa.HEADER.size:h["debug_offset"] or len(img)]).hexdigest()
 
 def main(repo):
     ok = True
     def check(name, passed, detail=""):
         nonlocal ok
         ok &= bool(passed); print("PASS" if passed else "FAIL", name, "|", detail)
-    same = missing = bad_rows = bad_scopes = decoded = statements = 0
+    same = bare = missing = bad_rows = bad_scopes = decoded = statements = 0
     for name, toks in typer.programs(repo):
         c = compiler.Compiler(toks); c.compile(); img = c.image
         plain = compiler.Compiler(toks); plain.debug = False; plain.compile()
         same += body(img) == body(plain.image)
+        h = disasm.read_image(plain.image)[0]
+        bare += h["debug_offset"] == h["debug_size"] == 0 and len(plain.image) == h["code_offset"] + h["code_size"]
         info = debuginfo.DebugInfo.of(img); decoded += 1
         rows = {(info.files[f], line) for _, f, line in info.lines}
         for g in c.gens.values():
@@ -63,6 +65,7 @@ def main(repo):
             if not (bounds[v["function"]] <= v["start"] <= v["end"] <= bounds[v["function"] + 1]): bad_scopes += 1
     total = decoded
     check("debug information never changes the code", same == total, f"{same} of {total} programs identical")
+    check("without debug information, an image has no debug section", bare == total, f"{bare} of {total} images")
     check("every reachable statement has a line-table row", missing == 0, f"{statements} statements, {missing} without a row")
     check("every row names an existing line of a program file", bad_rows == 0, f"{bad_rows} bad rows")
     check("every debug section decodes; scopes lie inside their functions", bad_scopes == 0, f"{decoded} images, {bad_scopes} bad scopes")

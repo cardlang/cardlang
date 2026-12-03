@@ -1,9 +1,10 @@
 # The execution harness
 
-One scenario runner for every CardLang execution backend (`vm/decisions.md` V-10). There are three backends, which run the same tests: `interp`, the reference interpreter; `pyvm`, the compiler and the Python VM; and `cvm`, the C VM as built by CMake, in `vm/c/build` or the tree `CARDLANG_CVM_BUILD` names (`cvm_backend.py`, through cffi).
+One scenario runner for every CardLang execution backend (`vm/decisions.md` V-10). There are five backends, which run the same tests: `interp`, the reference interpreter; `pyvm`, the compiler and the Python VM; `cvm`, the C VM as built by CMake, in `vm/c/build` or the tree `CARDLANG_CVM_BUILD` names (`cvm_backend.py`, through cffi); `cvmj`, the same C VM with its partitions and keys in the storage journal on a simulated flash (`vm/c/README.md`). On `cvmj`, every session starts with a recovery from the flash, as after a restart, and an interrupted commit is a power cut in the flash simulator. The fifth, `tfm`, is the C VM in a secure partition of TF-M, on QEMU (`vm/tfm/README.md`): each card starts its own QEMU and loads the program's image into the partition's RAM. It needs `qemu-system-arm`, or the one `CARDLANG_QEMU` names, and the firmware's build, in `vm/tfm/build` or the folder `CARDLANG_TFM_BUILD` names.
 
 - `scenario.py`: the scenario runner, the binding encoders (`status_word`, `raw_envelope`), and the command line.
 - `backends.py`: the backend table and `build(name, files, binding=None)`.
+- `tfm_bridge.py`: the host side of the bridge to the TF-M partition on QEMU (`vm/tfm/README.md`), and a card, with the interface below, for an applet built into the firmware. Standard library only.
 
 ```bash
 uv run python -I -m cardlang.harness.scenario . --backend interp
@@ -23,10 +24,11 @@ uv run python -I examples/fido2/check.py . --backend pyvm
 | `session_start()` | `session_start`, `power_on` | A session start (STA-4, profile BP-56); `on_session_start` runs. Returns its outcome; on `Err` or a trap the application is unavailable until the next session start (BP-55) |
 | `session_end()` | `session_end` | A session end: session state, volatile keys and session operations are discarded |
 | `reset()` | `reset` | A security reset (RTF-9) |
+| `restart()` | `restart` | The device loses power and starts again (RTF-10): all RAM is gone, and an installed application is still installed, with no session. `pyvm`, `cvm` and `cvmj` load the image into a new VM context over the same storage and resume it (VEX-43), and `cvmj` also recovers the journal from the flash. `tfm` resets QEMU, loads the image again onto the storage as it is, and gives the test generator a new seed. It does the same after a fatal failure, such as an interrupted commit, because the partition then restarts the device by itself |
 | `select()` | `select` | ISO 7816 SELECT: runs `on_select`, if declared, and returns its outcome (BP-50a). After a `deselect`, it first starts a new session (BP-56) |
 | `deselect()` | `deselect` | ISO 7816: another application is selected, which ends the session (BP-55, BP-56) |
 | `seed(data)` | `seed <hex>` | Test hook: seeds the deterministic random generator |
-| `interrupt_next_commit()` | `interrupt` | Test hook: the next commit is interrupted by a power loss |
+| `interrupt_next_commit(n=1)` | `interrupt during-commit [n]` | Test hook: the n-th commit from now is interrupted by a power loss. A commit is a transaction's end, or a write to persistent state or a persistent key change outside a transaction |
 | `command(request, capacity)` | `command <hex> [capacity n]` | Runs the command handler; returns its outcome |
 
 `install()`, `session_start()`, `select()` and `command()` return an *outcome*; a handler that is not declared gives `("ok", [])`:

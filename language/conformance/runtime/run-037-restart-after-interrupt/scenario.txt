@@ -1,0 +1,34 @@
+install
+session_start
+interrupt during-commit 2   # the transaction
+command 01
+expect none
+restart
+session_start
+command 00           # single was stored, and nothing of the transaction
+expect ok 01 00 00
+command 02
+expect err platform NotFound
+command 01           # the same transaction, completed
+expect ok 02 01 01
+restart
+session_start
+interrupt during-commit     # the write to single
+command 01
+expect none
+restart
+restart
+session_start
+command 00
+expect ok 02 01 01
+interrupt during-commit     # the deletion of the key
+command 02
+expect none
+restart
+session_start
+command 02           # the key was still there
+expect ok 02 01 01
+restart
+session_start
+command 02           # and is gone now
+expect err platform NotFound

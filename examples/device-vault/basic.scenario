@@ -1,0 +1,23 @@
+# The device vault: provisioning, the lock, then use. Debug it with CardLang: Debug Scenario.
+install
+session_start
+command 01   # getInfo: {1: "device-vault 1", 2: false, 3: 0, 4: 8}
+expect raw 00 00 00 a4 01 6e 64 65 76 69 63 65 2d 76 61 75 6c 74 20 31 02 f4 03 00 04 08
+command 21 a1 01 00   # incrementCounter before the lock: NotProvisioned
+expect raw 01 00 03
+command 31   # lock with no backend key: NoBackendKey
+expect raw 01 00 05
+command 30 a1 01 58 41 04 6b 17 d1 f2 e1 2c 42 47 f8 bc e6 e5 63 a4 40 f2 77 03 7d 81 2d eb 33 a0 f4 a1 39 45 d8 98 c2 96 4f e3 42 e2 fe 1a 7f 9b 8e e7 eb 4a 7c 0f 9e 16 2b ce 33 57 6b 31 5e ce cb b6 40 68 37 bf 51 f5   # setBackendKey (the curve's generator stands in for a backend key)
+expect raw 00 00 00
+command 31   # lock
+expect raw 00 00 00
+command 03 a1 01 61 78   # makeCsr after the lock: Locked
+expect raw 01 00 04
+command 21 a1 01 00   # incrementCounter 0: {1: 1}
+expect raw 00 00 00 a1 01 01
+command 22 a2 01 00 02 00   # raiseCounter 0 to 0: NotHigher
+expect raw 01 00 08
+command 10 a2 01 43 61 62 63 02 00   # seal "abc" under counter 0: {1: a 37-byte blob}
+expect ok length 41
+command 02   # getPublicKey: {1: the 65-byte point}
+expect ok length 69

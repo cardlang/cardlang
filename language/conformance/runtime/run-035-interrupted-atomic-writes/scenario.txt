@@ -1,0 +1,24 @@
+install
+session_start
+command 01
+expect ok 01 01 01
+interrupt during-commit 2   # the second commit: the assignment to second
+command 01
+expect none
+session_start
+command 00           # first was stored, second kept its whole old value
+expect ok 02 01 01
+interrupt during-commit     # the next commit: the assignment to first
+command 01
+expect none
+session_start
+command 00
+expect ok 02 01 01
+interrupt during-commit     # a persistent key change outside a transaction is a commit too
+command 02
+expect none
+session_start
+command 02           # the key was never made
+expect ok 02 01 01
+command 02
+expect err platform AlreadyExists

@@ -23,17 +23,20 @@ typedef struct cvm cvm;
 uint32_t cvm_context_size(void);
 uint32_t cvm_op_context_size(void);
 cvm *cvm_new(const uint8_t *image, uint32_t size, uint32_t budget, int binding, int *load_status);
+cvm *cvm_new_journal(const uint8_t *image, uint32_t size, uint32_t budget, int binding, int *load_status);
 void cvm_free(cvm *c);
 void cvm_install(cvm *c, cl_result *out);
 void cvm_session_start(cvm *c, cl_result *out);
 void cvm_session_end(cvm *c);
 void cvm_reset(cvm *c);
+void cvm_restart(cvm *c, cl_result *out);
+void cvm_resume(cvm *c, cl_result *out);
 void cvm_deselect(cvm *c);
 void cvm_select(cvm *c, uint8_t *resp, uint32_t cap, cl_result *out);
 void cvm_command(cvm *c, const uint8_t *req, uint32_t len, uint8_t *resp, uint32_t cap, cl_result *out);
 int cvm_seed(cvm *c, const uint8_t *seed, uint32_t len);
 uint32_t cvm_budget_used(cvm *c);
-void cvm_interrupt_next_commit(cvm *c);
+void cvm_interrupt_commit(cvm *c, uint32_t n);
 """
 ffi = FFI(); ffi.cdef(CDEF)
 _LIB = []
@@ -74,11 +77,14 @@ LOAD = ["OK", "FORMAT", "PROFILE", "LAYOUT", "AREAS", "STORAGE", "ATOMIC", "NATI
 CARD_ERROR_NAMES = {v: k for k, v in CARD_ERROR_CODES.items()}
 
 class CvmCard:
-    def __init__(self, files, binding=None, budget=1_000_000, fragment=False):
+    """The C VM. With journal=True (the backend `cvmj`), its HAL keeps storage and persistent keys in the storage
+    journal (vm/journal.md) on a simulated flash, where `interrupt` is a real power cut."""
+    def __init__(self, files, binding=None, budget=1_000_000, fragment=False, journal=False):
         self.lib = library()
         self.image = compiler.compile_files(files, binding, fragment).image
         status = ffi.new("int *")
-        c = self.lib.cvm_new(self.image, len(self.image), budget, isa.BINDINGS[binding], status)
+        new = self.lib.cvm_new_journal if journal else self.lib.cvm_new
+        c = new(self.image, len(self.image), budget, isa.BINDINGS[binding], status)
         if c == ffi.NULL: raise RuntimeError(f"cl_vm_load failed: {LOAD[status[0]] if status[0] < len(LOAD) else status[0]}")
         self.c = ffi.gc(c, self.lib.cvm_free)
 
@@ -99,9 +105,11 @@ class CvmCard:
     def session_start(self): return self.outcome(self._call(self.lib.cvm_session_start))
     def session_end(self): self.lib.cvm_session_end(self.c)
     def reset(self): self.lib.cvm_reset(self.c)
+    def restart(self): self.outcome(self._call(self.lib.cvm_restart))
+    def resume(self): self.outcome(self._call(self.lib.cvm_resume))
     def deselect(self): self.lib.cvm_deselect(self.c)
     def seed(self, data): self.lib.cvm_seed(self.c, bytes(data), len(data))
-    def interrupt_next_commit(self): self.lib.cvm_interrupt_next_commit(self.c)
+    def interrupt_next_commit(self, n=1): self.lib.cvm_interrupt_commit(self.c, n)
     def budget_used(self): return self.lib.cvm_budget_used(self.c)      # by the last entry (measurement)
 
     def select(self):

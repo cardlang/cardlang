@@ -1,0 +1,9 @@
+// rule: PLT-25, EXP-47
+// source: platform/base-profile.md BP-27, BP-29
+// kind: fragment
+// expect: compile-error CE-EXP-1
+// note: An AEAD algorithm passed where a cipher algorithm is required.
+function encrypt(iv: ref u8[], data: ref u8[], out: inout u8[]) -> u32 {
+    var length: u32 = attempt card.crypto.encrypt(1, AeadAlgorithm.AesGcm, ref iv, ref data, inout out);
+    return Ok(length);
+}

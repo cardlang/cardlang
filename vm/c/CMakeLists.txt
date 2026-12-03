@@ -57,18 +57,30 @@ target_include_directories(cardlang_vm PUBLIC include)
 target_compile_definitions(cardlang_vm PUBLIC CL_HAL_OP_CTX_SIZE=${CARDLANG_HOST_OP_CTX_SIZE}u PRIVATE CL_TEST_CATALOG=1)
 cardlang_warnings(cardlang_vm)
 
-# The host HAL for tests: storage, keys, crypto through Mbed TLS, and the test hooks.
+# The storage journal (vm/journal.md): atomic updates, transactions and recovery on raw flash. No heap, no global state.
+add_library(cardlang_journal STATIC journal/cl_journal.c)
+target_include_directories(cardlang_journal PUBLIC journal)
+cardlang_warnings(cardlang_journal)
+
+# The host HAL for tests: storage in RAM or in the journal, keys, crypto through Mbed TLS, and the test hooks.
 add_library(cardlang_hal_host STATIC hal-host/hal_host.c)
 target_include_directories(cardlang_hal_host PUBLIC include hal-host)
 target_compile_definitions(cardlang_hal_host PUBLIC CL_HAL_OP_CTX_SIZE=${CARDLANG_HOST_OP_CTX_SIZE}u)
-target_link_libraries(cardlang_hal_host PUBLIC mbedcrypto)
+target_link_libraries(cardlang_hal_host PUBLIC mbedcrypto cardlang_journal)
 cardlang_warnings(cardlang_hal_host)
 
 # The shared library the harness drives through cffi: cvm.dll, cvm.so or cvm.dylib, always in the build tree's lib/
 # folder. The generator expression keeps multi-config generators from adding a Debug/ or Release/ folder.
 add_library(cvm SHARED test/cvm.c)
-target_link_libraries(cvm PRIVATE cardlang_vm cardlang_hal_host)
+target_link_libraries(cvm PRIVATE cardlang_vm cardlang_hal_host cardlang_journal)
 set_target_properties(cvm PROPERTIES PREFIX ""
     RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/lib>"
     LIBRARY_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/lib>")
 cardlang_warnings(cvm)
+
+# The HAL check on the host HAL (test/hal_check.h): its report, to compare with another HAL's.
+add_executable(hal_check test/hal_check_host.c test/hal_check.c)
+target_include_directories(hal_check PRIVATE test)
+target_link_libraries(hal_check PRIVATE cardlang_hal_host)
+set_target_properties(hal_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>")
+cardlang_warnings(hal_check)

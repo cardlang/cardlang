@@ -17,7 +17,7 @@ CONSTANTS = ("true", "false")
 DECLARATIONS = ("function", "command", "struct", "enum", "errors", "const", "var", "persistent", "session")
 INTRINSICS = tuple(sorted(expcheck.CHECKED2 | expcheck.WRAP | expcheck.TYARG
                           | {"checked_neg", "encode_be", "encode_le", "equal", "compare", "fill"}))
-STEPS = ("install", "power_on", "session_start", "session_end", "reset", "select", "deselect", "interrupt", "seed",
+STEPS = ("install", "power_on", "session_start", "session_end", "reset", "restart", "select", "deselect", "interrupt", "seed",
          "command")
 
 

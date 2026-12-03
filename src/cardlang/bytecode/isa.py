@@ -115,6 +115,7 @@ BASE_NATIVES = [
     "card.tlv.head", "card.tlv.skip", "card.tlv.validate", "card.der.write_head", "card.der.write_integer",
     "card.der.integer_size", "card.cbor.write_string", "card.cbor.write_bool",
     "card.crypto.sign_digest", "card.crypto.verify_digest",            # 35, 36
+    "card.crypto.encrypt_aead", "card.crypto.decrypt_aead",            # 37, 38: AES-GCM
 ]
 TEST_NATIVES = ["card.test.resources.create", "card.test.resources.delete", "card.test.resources.read",
                 "card.test.resources.write", "card.test.sign"]
@@ -124,8 +125,8 @@ NATIVE_NAMES = {v: k for k, v in NATIVE_NUMBERS.items()}
 
 # ------------------------------------------------------------------ image (IMG-3, IMG-6)
 MAGIC = b"CLVM"
-HEADER = struct.Struct("<4sHBBIIIIIHHHHHHIIIIIIII")       # 72 bytes
+HEADER = struct.Struct("<4sHBBIIIIIHHHHHHIIIIIIII32s")    # 104 bytes; the last field is the storage fingerprint (IMG-14)
 FUNC = struct.Struct("<IIBBH")                           # code, frame_size, argc, payload, operand_base
 NONE_ENTRY = 0xFFFF
 BINDINGS = {None: 0, "iso7816": 1, "raw": 2}
-assert HEADER.size == 72 and FUNC.size == 12
+assert HEADER.size == 104 and FUNC.size == 12

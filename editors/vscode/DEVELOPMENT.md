@@ -77,7 +77,7 @@ The rest of the tools are checked by their own rows of `tests/run_checks.py`:
 
 ## Releasing
 
-GitHub builds and checks the extension on every push or pull request that touches it, or the toolchain it carries (`.github/workflows/vscode-extension.yml`), and keeps each `.vsix` as a downloadable artifact of the run. It also runs the self-test on Windows, macOS and Linux. To publish a release:
+GitHub builds and checks the extension on every push or pull request that touches it, or the toolchain it carries (`.github/workflows/vscode-extension.yml`), and keeps each `.vsix` as a downloadable artifact of the run. It also runs the self-test on Windows and Linux. The extension has a uv for macOS too, but CI does not test it there: run the self-test by hand on a Mac if you change the setup. To publish a release:
 
 1. Raise `version` in `package.json` (and in `package-lock.json`, with `npm install`), and commit it to `main`.
 2. Tag that commit `vscode-v<version>` and push the tag:

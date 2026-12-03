@@ -44,6 +44,7 @@ RUNS = [
     ("tests/poscheck.py", None, "diagnostics: valid programs clean; every error with its code at a position"),
     ("tests/clc_check.py", None, "clc: check, build, disasm and run on the applets and scenarios"),
     ("tests/debug_check.py", None, "debug information: lines, variables, globals, traps; never changes the code"),
+    ("tests/restart_check.py", None, "storage fingerprint: changes with the stored data's shape only; resuming, on pyvm"),
     ("tests/lsp_check.py", None, "language server: a scripted editor session, diagnostics as you type"),
     ("tests/semantic_check.py", None, "semantic colouring: every identifier has a kind; a pinned sample"),
     ("tests/dap_check.py", None, "debug adapter: breakpoints, stepping, stack, variables, traps"),
@@ -56,6 +57,8 @@ RUNS = [
     ("tests/speccheck.py", None, "rules and marks, references, CE classes, traps, tables, fragments, B.12, D.2, D.3, index, test marks"),
     # The CardLang Base Profile (platform/).
     ("tests/profilecheck.py", None, "Base Profile rules, CardError table, types and catalog"),
+    ("tests/crypto_check.py", None, "test crypto: AES-GCM and AES-CBC against cryptography, on random inputs"),
+    ("tests/journal_check.py", "--seeds 1 --ops 14", "storage journal model: a power cut at every flash operation, failed read-backs, failing closed"),
     # Annex A, checked mechanically: an Earley recognizer built from the EBNF in the annex.
     ("cardlang.front.grammar", None, "Annex A derives every test except CE-SYN-1 ones"),
     ("cardlang.front.grammar", "--notes", "Annex A derives every checker-accepted design-note block"),
@@ -72,6 +75,10 @@ RUNS = [
     # The C VM, as built by CMake with any C11 toolchain, through cffi: the same scenarios.
     ("tests/compile_all.py", "--backend cvm", "cvm: every compiled image loads in the C VM (V-12 item 3)"),
     ("cardlang.harness.scenario", "--backend cvm", "cvm: runtime scenarios on the C VM"),
+    ("tests/journal_check.py", "--seeds 1 --ops 14 --journal c", "C storage journal: the same power cuts and failures as the model"),
+    ("cardlang.harness.scenario", "--backend cvmj", "cvmj: runtime scenarios on the C VM, its storage in the journal on flash"),
+    ("tests/restart_check.py", "--backend cvm", "cvm: an installed application resumes after a restart"),
+    ("tests/restart_check.py", "--backend cvmj", "cvmj: the same, its storage recovered from the journal"),
     ("tests/card_check.py", "--backend cvm", "virtual card on cvm: the transport and the examples behind it"),
     ("tests/fido2_client_check.py", "--backend cvm", "virtual card on cvm: python-fido2's client and server against the FIDO2 applet"),
 ]
@@ -79,7 +86,7 @@ RUNS = [
 # The example applets: each examples/<app>/check.py checks its applet independently of the applet's own logic,
 # and every example scenario must pass, on every backend (V-12 item 2). They are found, not listed, so a new applet is
 # checked as soon as its folder exists.
-BACKENDS = ("interp", "pyvm", "cvm")
+BACKENDS = ("interp", "pyvm", "cvm", "cvmj")
 
 def example_runs():
     L = layout.at(ROOT)
@@ -107,7 +114,7 @@ def main():
     have_cvm = cvm_built()
     for script, glob, what in RUNS + list(example_runs()):
         extra = glob.split() if glob else []                 # e.g. "--backend pyvm"
-        if extra[-2:] == ["--backend", "cvm"] and not have_cvm:
+        if extra[-2:] in (["--backend", "cvm"], ["--backend", "cvmj"], ["--journal", "c"]) and not have_cvm:
             if require_cvm:
                 print(f"[FAILED] {label(script):13} {glob:18}    0 passed  - {what}")
                 print("         the C VM is not built, and --require-cvm requires it"); failures += 1

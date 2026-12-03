@@ -44,6 +44,10 @@ enum CipherAlgorithm {
     AesCbcNoPadding;
 }
 
+enum AeadAlgorithm {
+    AesGcm;
+}
+
 // Multi-part operations (§8, B5).
 enum OperationLifetime {
     Command;

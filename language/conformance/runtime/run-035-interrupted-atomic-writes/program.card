@@ -1,0 +1,29 @@
+// rule: STA-11, RTF-10
+// source: DN §7.1
+// kind: application
+// expect: runtime
+// requires: fault-injection
+// note: Outside a transaction, each persistent assignment and each persistent key change commits on its own, so power lost at one leaves the ones before it done.
+errors TestError {
+    Malformed = 1;
+}
+
+persistent first: u32;
+persistent second: u32[2];
+
+const UPDATE: u8 = 0x01;
+const NEW_KEY: u8 = 0x02;
+
+command process(request: ref u8[], response: inout u8[]) -> u32 {
+    require request.length == 1 else TestError.Malformed;
+    if request[0] == UPDATE {
+        first = first + 1;
+        second = [first, first];
+    } else if request[0] == NEW_KEY {
+        attempt card.key.generate(5, KeySpec { type: KeyType.Aes128, storage: KeyStorage.Persistent });
+    }
+    response[0] = truncate<u8>(first);
+    response[1] = truncate<u8>(second[0]);
+    response[2] = truncate<u8>(second[1]);
+    return Ok(3);
+}

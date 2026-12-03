@@ -1,2 +1,4 @@
 # Conformance tests are byte-exact: some test BOM, CR/CRLF/LF and invalid UTF-8 handling.
 language/conformance/**/*.card -text
+# Shell scripts run under bash, also from a Windows checkout through WSL.
+*.sh text eol=lf

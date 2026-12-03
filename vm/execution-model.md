@@ -201,7 +201,9 @@ Session state, persistent writes outside a transaction, and other resources are 
 **VEX-42 The execution budget.** Each entry starts with the configured budget in a counter. Every instruction decrements it by one; natives and intrinsics over aggregates also charge a fixed cost per call and a cost per byte, defined in `bytecode.md`. When the counter would go below zero, the result is `trap(EXHAUSTED)`. The same program, state and request always exhaust the budget at the same point (RTF-5).
 *Serves: V-18; RTF-5, RTF-6.*
 
-**VEX-43 Interruption.** A power loss or a security reset may end an entry with no result. On the next start, the HAL's recovery completes or undoes any interrupted atomic update and transaction before the VM runs again (TXN-13, RTF-10). The VM context itself is volatile and is set up again by `cl_vm_load`.
+**VEX-43 Interruption.** A power loss or a security reset may end an entry with no result. On the next start, the HAL's recovery completes or undoes any interrupted atomic update and transaction before the VM runs again (TXN-13, RTF-10). The VM context itself is volatile and is set up again by `cl_vm_load`, which leaves the application not installed.
+
+The VM has no storage of its own, so the platform records which applications are installed, and calls `cl_vm_resume` for each of them after `cl_vm_load`. The record is written once `cl_vm_install` has succeeded, so an installation that was cut short leaves the application not installed, and the platform clears what it stored before installing it again. With the record, the platform keeps the storage fingerprint of the installed image (IMG-14). If the image it would resume has another one, it doesn't resume the application and leaves its data as it is, because the new program would misread it.
 *Serves: TXN-13, RTF-9, RTF-10.*
 
 ## 10. Lifecycle and the platform API
@@ -215,6 +217,7 @@ Session state, persistent writes outside a transaction, and other resources are 
 |---|---|
 | `cl_vm_load(vm, config, image, size, hal)` | Sets up the context; runs the load-time checks (VEX-9, IMG-11). The configuration supplies the `SESSION` and `STACK` areas, the budget, the binding, whether test natives are allowed, and the resource area (HAL-27) |
 | `cl_vm_install(vm)` | The new partition already reads as zero, which is every default (HAL-15, VEX-5); runs `on_install` if declared. If it traps or returns `Err`, installation fails and the result says so (BP-55) |
+| `cl_vm_resume(vm)` | For an application that the platform's record says is installed, after `cl_vm_load` (VEX-43): the application is installed, with no session. Runs nothing, and touches no storage |
 | `cl_vm_session_start(vm)` | Ends any open session; zero-fills `SESSION`; tells the HAL to drop volatile keys and session operations; runs `on_session_start` if declared. If it traps or returns `Err`, the application is unavailable until the next session start (BP-55) |
 | `cl_vm_session_end(vm)` | Zero-fills `SESSION`; tells the HAL to drop volatile keys and session operations (STA-4, BP-14) |
 | `cl_vm_security_reset(vm)` | As a session end, for every context (RTF-9) |

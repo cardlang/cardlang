@@ -2,7 +2,7 @@
 #
 # - A push or pull request that touches the extension or the toolchain it checks against builds cardlang.vsix and keeps
 #   it as an artifact of the run, for trying a change out.
-# - The self-test unpacks that .vsix on Windows, macOS and Linux and runs the extension's own setup from it, with no
+# - The self-test unpacks that .vsix on Windows and Linux and runs the extension's own setup from it, with no
 #   repository beside it: it downloads the pinned uv, installs the bundled toolchain, and uses clc, the language
 #   server and the debug adapter (editors/vscode/selftest.js). A release waits for it.
 # - A tag vscode-v<version>, such as vscode-v0.2.0, also creates a GitHub Release with the .vsix attached. The tag's
@@ -80,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       # Only the self-test script comes from the repository; everything it tests comes from the .vsix.

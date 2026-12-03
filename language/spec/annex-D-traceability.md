@@ -492,7 +492,7 @@ Every rule has at least one conformance test, or a stated reason why no conforma
 | EXP-44 | cited | exp-011-fill-forms, exp-130-fill-without-context, run-030-fields-through-references |
 | EXP-45 | cited | exp-012-constructor-order, exp-131-constructor-missing-field, exp-132-constructor-unknown-field, exp-133-constructor-duplicate-field |
 | EXP-46 | cited | run-017-evaluation-and-copies |
-| EXP-47 | cited | exp-138-argument-count, exp-139-call-non-function, hep-108-call-command, plt-102-wrong-argument-type, plt-103-wrong-argument-count, plt-109-key-spec-wrong-type, plt-111-wrong-algorithm-family, plt-113-cbor-major-as-integer, plt-114-der-length-as-bool |
+| EXP-47 | cited | exp-138-argument-count, exp-139-call-non-function, hep-108-call-command, plt-102-wrong-argument-type, plt-103-wrong-argument-count, plt-109-key-spec-wrong-type, plt-111-wrong-algorithm-family, plt-113-cbor-major-as-integer, plt-114-der-length-as-bool, plt-119-cbc-for-gcm, plt-120-gcm-for-cbc |
 | EXP-48 | cited | exp-014-checked-in-match, exp-127-outcome-as-value |
 | EXP-49 | cited | exp-124-nested-convert, exp-125-intrinsic-in-argument, exp-126-attempt-in-argument |
 | EXP-50 | cited | run-017-evaluation-and-copies |
@@ -572,17 +572,17 @@ Every rule has at least one conformance test, or a stated reason why no conforma
 | OUT-20 | cited | run-007-outcomes, run-011-counter-application, run-012-wallet-application |
 | OUT-21 | cited | out-010-error-codes-and-mapping, out-132-card-error-set-pattern, run-024-ergonomics |
 | OUT-22 | cited | out-010-error-codes-and-mapping, out-133-attempt-else-card-error, run-024-ergonomics |
-| STA-1 | cited | sta-001-global-declarations |
+| STA-1 | cited | run-036-restart, sta-001-global-declarations |
 | STA-2 | cited | sta-001-global-declarations, sta-101-persistent-initializer, sta-102-session-fill-initializer, sta-103-persistent-zero-initializer, sta-104-session-false-initializer |
-| STA-3 | cited | run-008-state-lifecycle |
-| STA-4 | cited | run-008-state-lifecycle, run-012-wallet-application, run-026-raw-binding-sessions, run-032-deselection-ends-session, sta-002-setup-helper |
+| STA-3 | cited | run-008-state-lifecycle, run-036-restart |
+| STA-4 | cited | run-008-state-lifecycle, run-012-wallet-application, run-026-raw-binding-sessions, run-032-deselection-ends-session, run-036-restart, sta-002-setup-helper |
 | STA-5 | cited | sta-002-setup-helper |
-| STA-6 | cited | run-008-state-lifecycle, run-016-signer-application, run-026-raw-binding-sessions, run-027-install-failure, run-028-session-start-failure, run-032-deselection-ends-session, sta-004-lifecycle-handlers |
+| STA-6 | cited | run-008-state-lifecycle, run-016-signer-application, run-026-raw-binding-sessions, run-027-install-failure, run-028-session-start-failure, run-032-deselection-ends-session, run-036-restart, sta-004-lifecycle-handlers |
 | STA-7 | cited | sta-004-lifecycle-handlers, sta-105-handler-with-payload, sta-106-handler-with-parameter |
 | STA-8 | cited | plt-011-on-select, plt-117-on-select-signature, plt-118-call-on-select, sta-108-constant-named-like-handler |
 | STA-9 | cited | sta-107-call-handler |
 | STA-10 | cited | sta-004-lifecycle-handlers |
-| STA-11 | cited | sta-003-persistent-assignments |
+| STA-11 | cited | run-035-interrupted-atomic-writes, run-037-restart-after-interrupt, sta-003-persistent-assignments |
 | STA-12 | cited | sta-003-persistent-assignments |
 | STA-13 | not testable | Rejection depends on a target's atomic-update limit, which is platform-defined |
 | STA-14 | exercised | run-009-transactions, run-008-state-lifecycle |
@@ -598,7 +598,7 @@ Every rule has at least one conformance test, or a stated reason why no conforma
 | TXN-10 | cited | txn-114-lexical-nesting, txn-115-nesting-through-call, txn-116-nesting-two-step, txn-117-nesting-untaken-path |
 | TXN-11 | cited | run-009-transactions, run-019-keys |
 | TXN-12 | not testable | The scenario format cannot inject a contained commit failure |
-| TXN-13 | cited | run-014-recovery-after-interrupt |
+| TXN-13 | cited | run-014-recovery-after-interrupt, run-037-restart-after-interrupt |
 | TXN-14 | not testable | Not observable: commands never interleave, so no other context runs during a transaction |
 | TXN-15 | cited | txn-010-ends-with-abort |
 | TXN-16 | not testable | Transaction capacity is platform-defined; the suite has no target profile |
@@ -629,7 +629,7 @@ Every rule has at least one conformance test, or a stated reason why no conforma
 | RTF-7 | not testable | Stack limits are per target profile and platform-defined |
 | RTF-8 | not testable | A rule about how limits are enforced; the suite has no target profile |
 | RTF-9 | cited | run-008-state-lifecycle, run-012-wallet-application |
-| RTF-10 | cited | run-014-recovery-after-interrupt |
+| RTF-10 | cited | run-014-recovery-after-interrupt, run-035-interrupted-atomic-writes, run-036-restart, run-037-restart-after-interrupt |
 | RTF-11 | exercised | run-007-outcomes, run-001-integer-traps |
 | RTF-12 | exercised | run-009-transactions, run-008-state-lifecycle |
 | PLT-1 | not testable | A platform obligation: it is checked by a platform's own conformance, not by language tests |
@@ -655,8 +655,8 @@ Every rule has at least one conformance test, or a stated reason why no conforma
 | PLT-21 | cited | plt-003-base-types |
 | PLT-22 | cited | run-015-resource-identifiers, run-016-signer-application, run-019-keys, run-025-command-keys-and-strings |
 | PLT-23 | cited | run-015-resource-identifiers, run-025-command-keys-and-strings |
-| PLT-24 | cited | plt-002-immediate-api-in-transaction, plt-005-key-in-transaction, run-019-keys, run-020-crypto, run-033-seeded-generation |
-| PLT-25 | cited | plt-001-platform-call, plt-004-key-apis, plt-006-crypto-apis, plt-007-cbor-apis, plt-008-tlv-apis, plt-102-wrong-argument-type, plt-103-wrong-argument-count, plt-104-missing-ref-mode, plt-108-key-import-missing-ref, plt-109-key-spec-wrong-type, plt-111-wrong-algorithm-family, plt-112-crypto-missing-inout, plt-113-cbor-major-as-integer, plt-114-der-length-as-bool, run-020-crypto, run-021-cbor, run-022-tlv, run-033-seeded-generation |
+| PLT-24 | cited | plt-002-immediate-api-in-transaction, plt-005-key-in-transaction, plt-012-aead, run-019-keys, run-020-crypto, run-033-seeded-generation, run-034-aes-gcm |
+| PLT-25 | cited | plt-001-platform-call, plt-004-key-apis, plt-006-crypto-apis, plt-007-cbor-apis, plt-008-tlv-apis, plt-012-aead, plt-102-wrong-argument-type, plt-103-wrong-argument-count, plt-104-missing-ref-mode, plt-108-key-import-missing-ref, plt-109-key-spec-wrong-type, plt-111-wrong-algorithm-family, plt-112-crypto-missing-inout, plt-113-cbor-major-as-integer, plt-114-der-length-as-bool, plt-119-cbc-for-gcm, plt-120-gcm-for-cbc, run-020-crypto, run-021-cbor, run-022-tlv, run-033-seeded-generation, run-034-aes-gcm |
 | PLT-26 | exercised | plt-001-platform-call and every test that uses the test-only catalog |
 | PLT-27 | exercised | run-002-checked-and-conversions, run-015-resource-identifiers |
 | PLT-28 | exercised | run-001-integer-traps, run-013-execution-budget |

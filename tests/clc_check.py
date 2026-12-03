@@ -24,6 +24,12 @@ def main(repo):
             info = json.loads(out) if rc == 0 else {}
             check(f"build examples/{app}", rc == 0 and (tmp / f"{app}.clvm").stat().st_size == info.get("image"), out)
             rc, out = clc(repo, "disasm", str(tmp / f"{app}.clvm")); check(f"disasm {app}.clvm", rc == 0 and "function 0" in out, out)
+            rc, out = clc(repo, "build", f"examples/{app}", "-o", str(tmp / f"{app}-plain.clvm"), "--no-debug", "--json")
+            plain = (tmp / f"{app}-plain.clvm").read_bytes() if rc == 0 else b""
+            check(f"build --no-debug examples/{app}", rc == 0 and 0 < len(plain) == info.get("image", 0) - info.get("debug", 0)
+                  and b".card" not in plain, f"{info.get('image')} bytes, {len(plain)} without debug information")
+            rc, out = clc(repo, "disasm", str(tmp / f"{app}-plain.clvm"))
+            check(f"disasm {app}.clvm without debug information", rc == 0 and "function 0" in out, out)
         bad = str(layout.at(repo).invalid / "exp-105-mixed-arithmetic.card")
         rc, out = clc(repo, "check", bad, "--fragment", "--json")
         d = json.loads(out)[0] if rc == 1 else {}

@@ -94,7 +94,7 @@ class Card:
         self.consts = {n: self.conv(cp.const_value(n)[0], self.chk.consts[n]) for n in cp.consts}
         self.codes = self.error_codes(toks)
         self.persistent = None; self.session = None
-        self.interrupt_commit = False; self.in_txn = None
+        self.cut_at = 0; self.in_txn = False                 # the test hook: cut the power at this commit (1 = next)
         self.unavailable = False                               # BP-55: on_session_start failed
 
     @staticmethod
@@ -381,6 +381,7 @@ class Card:
                     material = pt
             store = pkeys if storage == "Persistent" else vkeys
             if len(store) >= (8 if storage == "Persistent" else 4): return err("Capacity")
+            if storage == "Persistent" and not self.in_txn: self.commit()
             store[ident] = (ktype, material) + (("Command",) if storage == "Command" else ())    # BP-14
             return ("ok", None)
         if key is None:
@@ -390,9 +391,11 @@ class Card:
             out = view(args[1][1])
             if out.length < 65: return err("Capacity")
             pt = p256.mul(key[1]) if key[0] == "EcP256Private" else key[1]
+            self.storing(out.lst)
             for i, b in enumerate(p256.encode_point(pt)): out.lst[out.start + i] = Int(b, "u8")
             return ("ok", Int(65, "u32"))
         if path == "card.key.delete":                                     # BP-23
+            if ident in pkeys and not self.in_txn: self.commit()
             (pkeys if ident in pkeys else vkeys).pop(ident); return ("ok", None)
         raise RuntimeError("no behaviour for " + path)
 
@@ -407,6 +410,7 @@ class Card:
         def write(i, out):
             v = view(i)
             if v.length < len(out): return err("Capacity")
+            self.storing(v.lst)
             for k, b in enumerate(out): v.lst[v.start + k] = Int(b, "u8")
             return ("ok", Int(len(out), "u32"))
         num = lambda i: self.eval(args[i][1], env).v
@@ -427,11 +431,20 @@ class Card:
             length = num(4)
             if not 1 <= length <= 8160: return err("Malformed")
             return write(5, testcrypto.hkdf_sha256(data(1), data(2), data(3), length))
-        if name in ("mac", "sign", "verify", "agree", "encrypt", "decrypt", "sign_digest", "verify_digest"):
+        if name in ("mac", "sign", "verify", "agree", "encrypt", "decrypt", "sign_digest", "verify_digest",
+                    "encrypt_aead", "decrypt_aead"):
             types = {"mac": ("Hmac256",), "sign": ("EcP256Private",), "verify": EC, "agree": ("EcP256Private",),
-                     "encrypt": AES, "decrypt": AES, "sign_digest": ("EcP256Private",), "verify_digest": EC}[name]
+                     "encrypt": AES, "decrypt": AES, "sign_digest": ("EcP256Private",), "verify_digest": EC,
+                     "encrypt_aead": AES, "decrypt_aead": AES}[name]
             key, e = get_key(num(0), types)
             if e: return e
+            if name in ("encrypt_aead", "decrypt_aead"):                       # BP-29: AES-GCM
+                nonce, aad, text = data(2), data(3), data(4)
+                if len(nonce) != 12 or (name == "decrypt_aead" and len(text) < 16): return err("Malformed")
+                if name == "encrypt_aead": return write(5, testcrypto.aes_gcm(key[1], nonce, aad, text))
+                if view(5).length < len(text) - 16: return err("Capacity")       # before the tag (BP-8)
+                plain = testcrypto.aes_gcm(key[1], nonce, aad, text, decrypt=True)
+                return err("AuthenticationFailed") if plain is None else write(5, plain)
             if name in ("sign_digest", "verify_digest"):                       # BP-29: the digest as is
                 digest = data(2)
                 if len(digest) != 32: return err("Malformed")
@@ -500,6 +513,7 @@ class Card:
         def write(i, out):
             v = view(i)
             if v.length < len(out): return ("err", ErrVal("platform", "Capacity"))
+            self.storing(v.lst)
             for k, b in enumerate(out): v.lst[v.start + k] = Int(b, "u8")
             return ("ok", Int(len(out), "u32"))
         name = path.split(".")[-1]
@@ -536,6 +550,7 @@ class Card:
         def write(i, out):
             v = view(i)
             if v.length < len(out): return ("err", ErrVal("platform", "Capacity"))
+            self.storing(v.lst)
             for k, b in enumerate(out): v.lst[v.start + k] = Int(b, "u8")
             return ("ok", Int(len(out), "u32"))
         try:
@@ -569,6 +584,7 @@ class Card:
             if key not in res: return err("NotFound")
             if res[key][0] != 2: return err("WrongResourceType")
             if sig.length < msg.length: return err("Capacity")
+            self.storing(sig.lst)
             for i in range(msg.length):
                 sig.lst[sig.start + i] = Int(msg.lst[msg.start + i].v ^ 0x5A, "u8")
             return ("ok", Int(msg.length, "u32"))
@@ -638,17 +654,20 @@ class Card:
                 if isinstance(val, View): val = [val.lst[val.start + i] for i in range(val.length)]   # a whole view
                 src = [copy_value(x) for x in val]
             if len(src) != dest.length: raise Trap("BOUNDS")
+            self.storing(dest.lst)
             for i, x in enumerate(src): dest.lst[dest.start + i] = x
         elif k == "wipe":                                    # STM-23
             dest = self.place(s[1], env)
+            self.storing(dest.lst if isinstance(dest, View) else dest.c)
             if isinstance(dest, View):
                 for i in range(dest.length): dest.lst[dest.start + i] = self.zero_like(dest.lst[dest.start + i])
             else: dest.set(self.zero_like(dest.get()))
         elif k == "assign":
             dest = self.place(s[1], env)                       # destination path first (STM-9)
             t = self.type_of(dest.get())
-            v = self.eval(s[2], env, t)
-            dest.set(self.coerce(copy_value(v), t))
+            v = self.coerce(copy_value(self.eval(s[2], env, t)), t)
+            self.storing(dest.c)
+            dest.set(v)
         elif k == "if":
             for cond, blk in s[1]:
                 if self.eval(cond, env, "bool"):
@@ -690,18 +709,24 @@ class Card:
             self.eval(s[1], env)
         elif k == "compound":                                  # STM-25: the place is evaluated once
             dest = self.place(s[1], env); cur = dest.get(); t = self.type_of(cur)
-            dest.set(self.coerce(self.binary(("bin", s[2], ("__value", cur), s[3]), env, t), t))
+            v = self.coerce(self.binary(("bin", s[2], ("__value", cur), s[3]), env, t), t)
+            self.storing(dest.c)
+            dest.set(v)
         elif k == "transaction":
             snap = copy.deepcopy(self.persistent)
+            self.in_txn = True                                 # its writes join it, and only its end commits
             try:
                 self.block(s[1], env)
             except Abort as a:
                 restore(self.persistent, snap); raise Ret(("err", a.err))
             except BaseException:
                 restore(self.persistent, snap); raise
-            if self.interrupt_commit:                          # power loss during the commit
-                self.interrupt_commit = False
-                restore(self.persistent, snap); raise Interrupted()
+            finally:
+                self.in_txn = False
+            try:
+                self.commit()
+            except Interrupted:                                # power loss during the commit
+                restore(self.persistent, snap); raise
         elif k == "abort":
             raise Abort(self.eval(s[1], env))
         else:
@@ -749,9 +774,32 @@ class Card:
         self.unavailable = out[0] != "ok"                      # BP-55: unavailable until the next session start
         return out
 
-    def interrupt_next_commit(self):
-        """Test hook: the next commit is interrupted by a power loss."""
-        self.interrupt_commit = True
+    def interrupt_next_commit(self, n=1):
+        """Test hook: the n-th commit from now is interrupted by a power loss. A commit is a transaction's end, or
+        an atomic write to persistent state or a persistent key change outside a transaction (VEX-28)."""
+        self.cut_at = n
+
+    def commit(self):
+        """A commit is about to happen: the test hook may cut the power here, before anything of it is stored."""
+        if self.cut_at:
+            self.cut_at -= 1
+            if self.cut_at == 0: raise Interrupted()
+
+    def storing(self, container):
+        """A write into `container` is about to happen. Outside a transaction, a write to persistent state is an
+        atomic update, a commit of its own."""
+        if self.cut_at and not self.in_txn and self.persistent_holds(container): self.commit()
+
+    def persistent_holds(self, container):
+        """Whether `container` (a dict or list) is part of the persistent state."""
+        stack = [v for k, v in self.persistent.items() if k != "#keys"]
+        if container is self.persistent: return True
+        while stack:
+            v = stack.pop()
+            if v is container: return True
+            if isinstance(v, list): stack.extend(v)
+            elif isinstance(v, dict): stack.extend(v.values())
+        return False
 
     def deselect(self):
         """ISO 7816 binding: another application is selected, which ends this one's session (BP-55, BP-56)."""
@@ -790,6 +838,11 @@ class Card:
     def reset(self):
         self.session = None
         self.volatile_keys = {}; self.operations = {}
+
+    def restart(self):
+        """The power is lost and comes back: everything volatile is gone, and the application is still installed, with
+        no session (RTF-10)."""
+        self.session_end(); self.unavailable = self.deselected = False
 
     def command(self, request, capacity):
         if self.persistent is None or self.session is None: raise RuntimeError("command before install/session_start")

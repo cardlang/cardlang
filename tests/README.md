@@ -27,7 +27,7 @@ It prints one line per run, with the number of tests that passed, and exits non-
 | Check | What it checks |
 |---|---|
 | `cardlang.interp.interp` | The runtime conformance tests on the reference interpreter |
-| `cardlang.harness.scenario` | The same tests on the Python VM and on the C VM, built with MSVC and with clang |
+| `cardlang.harness.scenario` | The same tests on the Python VM and on the C VM, built with MSVC and with clang, and on the C VM with its storage in the journal on a simulated flash (`--backend cvmj`) |
 | `cardlang.compiler.typer` | The typer types every valid, runtime and example program |
 | `compile_all.py` | Every program compiles, and on the C VM every image loads |
 | `check_state.py` | All of the Python VM's state is in its context, within 1 KiB |
@@ -40,12 +40,22 @@ It prints one line per run, with the number of tests that passed, and exits non-
 | Check | What it checks |
 |---|---|
 | `poscheck.py` | Diagnostics: valid programs are clean, and every error has its code at a position |
+| `restart_check.py` | The storage fingerprint changes with the shape of the stored data and nothing else, and an installed application resumes after a restart |
 | `clc_check.py` | `clc`: check, build, disassemble and run, and that the compiler refuses an invalid program |
 | `lsp_check.py` | The language server, through a scripted editor session |
 | `semantic_check.py` | Semantic colouring, against a pinned sample in `testdata/`, and completion |
 | `dap_check.py` | The debug adapter: breakpoints, stepping, the stack, variables and traps. Two applets in one session, and a card session against a stand-in vpcd, where a host's command stops at a breakpoint and the host gets its answer after continuing |
 | `fido2_client_check.py` | The FIDO2 example against Yubico's python-fido2, through the virtual card. Its client registers and authenticates and its server verifies the result. Then come both PIN protocols, a wrong PIN, a PIN change, and a reset. With pyscard installed (`uv sync --group reader`), python-fido2's own PC/SC device runs too |
 | `reader_check.py` | The security key behind vsmartcard's virtual reader and the system's PC/SC service, driven by python-fido2 over PC/SC and by OpenSC (`piv-tool`, `pkcs11-tool`), across a restart of `clc card`. It needs a reader, so `run_checks` leaves it out, and the *Virtual reader* workflow runs it on Linux |
+| `crypto_check.py` | The test-only crypto against `cryptography` on random inputs: AES-GCM and AES-CBC with both key sizes, and every GCM tag failing after a change |
+| `journal_check.py` | The storage journal's model (`vm/journal.md`) on a simulated flash: random sequences replayed with a power cut at every program and erase, and again during recovery, failed read-backs, and failing closed. Larger runs: `--seeds` and `--ops`. With `--journal c`, it checks the C journal (`vm/c/journal/`) the same way |
+| `tfm_hello.py` | Not in `run_checks`: boots TF-M with the CARDLANG partition on QEMU and calls it through the bridge (`vm/tfm/README.md`). It needs a Linux build of TF-M, and runs in the TF-M workflow |
+| `tfm_hal_check.py` | Not in `run_checks`: runs the HAL check (`vm/c/test/hal_check.h`) on the HAL of TF-M, on QEMU, and compares its report with the host HAL's. It runs in the TF-M workflow |
+| `tfm_applets.py` | Not in `run_checks`: compiles applets' images for the firmware, and runs their scenarios in the CARDLANG partition on QEMU. It runs in the TF-M workflow, with the device vault, FIDO2 and PIV |
+| `tfm_suite.py` | Not in `run_checks`: the scenario corpus, each example applet's check and the example scenarios on the backend `tfm`, the C VM in TF-M's partition on QEMU. It runs in the TF-M workflow |
+| `tfm_production.py` | Not in `run_checks`: checks a TF-M firmware built without the test calls, on QEMU from blank flash. It runs in the TF-M workflow |
+| `tfm_restart.py` | Not in `run_checks`: checks on QEMU that installed applets keep their data and keys over a restart, refuse to be installed again, and hand their data only to versions that store the same, and what security resets, fatal failures and power cuts during an install leave. It runs in the TF-M workflow, on both builds |
+| `journal_mutants.py` | Not in `run_checks`: puts known flaws back into the journal's model, one at a time, to see whether `journal_check.py` catches them |
 | `card_check.py` | The virtual card: APDU parsing, the ISO 7816 transport on an echo applet, state files, the link to vpcd and `clc card`, and the FIDO2 and PIV example checks replayed as APDUs |
 | `editors/vscode/check_extension.py` | The extension's grammars, keywords and scenario steps match the language; its uv pin covers every platform, and its bundle lists only files that exist |
 

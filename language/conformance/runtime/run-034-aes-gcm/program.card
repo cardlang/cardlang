@@ -1,0 +1,44 @@
+// rule: PLT-24, PLT-25
+// source: platform/base-profile.md BP-29 (encrypt_aead, decrypt_aead), BP-8, BP-12
+// kind: application
+// expect: runtime
+// note: AES-GCM through CardLang: the published test cases for AES-128 and AES-256, a tag that doesn't verify after any change, and each error in BP-8's order.
+errors AppError {
+    UnknownOperation = 1;
+}
+
+// Imports: request[1] is the key's identifier, then its bytes. Encryption and decryption: request[1] names the key, request[2..14] is the nonce, request[14] the length of the associated data, which follows;
+// the rest is the plaintext or, for decryption, the ciphertext and its tag.
+function aead(request: ref u8[], response: inout u8[], decrypt: bool) -> u32 {
+    var key: u32 = convert<u32>(request[1]);
+    var aad_end: u32 = 15 + convert<u32>(request[14]);
+    if decrypt {
+        return card.crypto.decrypt_aead(key, AeadAlgorithm.AesGcm, ref request[2..14], ref request[15..aad_end], ref request[aad_end..request.length], inout response);
+    }
+    return card.crypto.encrypt_aead(key, AeadAlgorithm.AesGcm, ref request[2..14], ref request[15..aad_end], ref request[aad_end..request.length], inout response);
+}
+
+command process(request: ref u8[], response: inout u8[]) -> u32 {
+    var operation: u8 = request[0];
+    if operation == 1 {
+        var id: u32 = convert<u32>(request[1]);
+        attempt card.key.import(id, KeySpec { type: KeyType.Aes128, storage: KeyStorage.Persistent }, ref request[2..request.length]);
+        return Ok(0);
+    } else if operation == 2 {
+        var id: u32 = convert<u32>(request[1]);
+        attempt card.key.import(id, KeySpec { type: KeyType.Aes256, storage: KeyStorage.Persistent }, ref request[2..request.length]);
+        return Ok(0);
+    } else if operation == 3 {
+        return aead(ref request, inout response, false);
+    } else if operation == 4 {
+        return aead(ref request, inout response, true);
+    } else if operation == 5 {
+        attempt card.key.import(7, KeySpec { type: KeyType.Hmac256, storage: KeyStorage.Persistent }, ref request[1..request.length]);
+        return Ok(0);
+    } else if operation == 6 {
+        // A nonce of request[1] bytes, then nothing else: only the nonce's length is wrong.
+        var nonce_end: u32 = 2 + convert<u32>(request[1]);
+        return card.crypto.encrypt_aead(1, AeadAlgorithm.AesGcm, ref request[2..nonce_end], ref request[0..0], ref request[nonce_end..request.length], inout response);
+    }
+    return Err(AppError.UnknownOperation);
+}

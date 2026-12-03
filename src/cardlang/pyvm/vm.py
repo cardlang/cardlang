@@ -66,7 +66,7 @@ def arith_trap(v):
 def load(ctx, image, config, hal):
     h = isa.HEADER.unpack_from(image, 0)
     (magic, fmt, profile, binding, image_size, persistent_size, session_size, stack_need, max_atomic, fcount,
-     e_cmd, e_inst, e_sess, e_sel, icount, foff, ioff, coff, csize, codeoff, codesize, doff, dsize) = h
+     e_cmd, e_inst, e_sess, e_sel, icount, foff, ioff, coff, csize, codeoff, codesize, doff, dsize, _) = h
     if magic != isa.MAGIC or fmt != isa.FORMAT: raise LoadError("format")          # format 1 only (V-41)
     if profile != 1 or binding not in (0, config.get("binding", binding)): raise LoadError("profile or binding")
     if image_size != len(image): raise LoadError("size")
@@ -83,6 +83,11 @@ def load(ctx, image, config, hal):
     ctx.hal = hal; ctx.bounce = bytearray(BOUNCE); ctx.txn = 0; ctx.atomic = 0; ctx.state = NOT_INSTALLED
     ctx.out_cat = 0; ctx.out_code = 0; ctx.pc = ctx.fp = ctx.sp = 0
     ctx.request = ctx.response = None; ctx.request_len = ctx.response_cap = 0
+
+def resume(ctx):
+    """cl_vm_resume (VEX-45): the application was installed before this context was loaded. Nothing runs."""
+    if ctx.state != NOT_INSTALLED: raise RuntimeError("an entry called in the wrong lifecycle state")
+    ctx.state = NO_SESSION
 
 def header_field(ctx, index):
     return isa.HEADER.unpack_from(ctx.image, 0)[index]

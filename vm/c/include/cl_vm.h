@@ -109,12 +109,20 @@ enum { CL_STATE_NOT_INSTALLED = 0, CL_STATE_NO_SESSION, CL_STATE_IN_SESSION, CL_
 
 /* ------------------------------------------------------------------ entry points (VEX-45) */
 
+/* The image's header (IMG-3): its size, and where the 32 bytes of the storage fingerprint are (IMG-14). */
+#define CL_IMAGE_HEADER 104u
+#define CL_IMAGE_FINGERPRINT 72u
+
 /* Set up the context and check the image's header (IMG-11). The image stays the platform's and is read in place. */
 cl_load_status cl_vm_load(cl_vm *vm, const cl_config *config, const uint8_t *image, uint32_t size, cl_hal *hal);
 
 /* The platform has created the application's persistent partition, which reads as zero (HAL-15). On a failed
  * on_install the application is not installed, and the platform deletes the partition (BP-55). */
 cl_result cl_vm_install(cl_vm *vm);
+
+/* After cl_vm_load, for an application that the platform's records say is installed, on the storage it left
+ * (VEX-43): installed, with no session. Nothing runs. */
+cl_result cl_vm_resume(cl_vm *vm);
 cl_result cl_vm_session_start(cl_vm *vm);
 void cl_vm_session_end(cl_vm *vm);
 void cl_vm_security_reset(cl_vm *vm);
