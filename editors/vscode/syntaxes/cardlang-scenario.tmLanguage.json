@@ -14,7 +14,7 @@
       }
     },
     {
-      "match": "^\\s*(install|power_on|session_start|session_end|reset|select|deselect|interrupt|seed|command)\\b",
+      "match": "^\\s*(install|power_on|session_start|session_end|reset|restart|select|deselect|interrupt|seed|command)\\b",
       "captures": { "1": { "name": "keyword.other.step.cardlang-scenario" } }
     },
     { "name": "keyword.other.capacity.cardlang-scenario", "match": "\\bcapacity\\b" },

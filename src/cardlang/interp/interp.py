@@ -839,6 +839,11 @@ class Card:
         self.session = None
         self.volatile_keys = {}; self.operations = {}
 
+    def restart(self):
+        """The power is lost and comes back: everything volatile is gone, and the application is still installed, with
+        no session (RTF-10)."""
+        self.session_end(); self.unavailable = self.deselected = False
+
     def command(self, request, capacity):
         if self.persistent is None or self.session is None: raise RuntimeError("command before install/session_start")
         if self.unavailable: return ("trap", None)              # BP-55: reported as a trap, with no kind

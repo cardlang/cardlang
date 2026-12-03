@@ -78,6 +78,7 @@ The application must first compile without errors. The harness then runs the sce
 | `command <hex bytes>` | Invoke the command with these request bytes, for example `command 01 ff`. With no bytes, the request is empty. The response capacity is 256 bytes |
 | `command <hex bytes> capacity <n>` | The same, with a response capacity of `n` bytes |
 | `reset` | A security reset: all session state is cleared (RTF-9). A `power_on` step is needed before the next command |
+| `restart` | The device loses power and starts again (RTF-10): everything volatile is gone, session state included. An installed application stays installed, with its persistent state and keys, and `on_install` doesn't run again. A `power_on` or `session_start` step is needed before the next command |
 | `interrupt during-commit [n]` | Fault injection. The next commit, or the `n`-th from now, is interrupted by power loss, so the command produces no outcome. A commit is a transaction's commit, or an atomic persistent assignment (STA-11) or a persistent key change made outside a transaction. The interrupted commit recovers to all-or-nothing (STA-11, TXN-13), the commits before it stand, and the session is lost. Needs `requires: fault-injection` |
 | `select` | ISO 7816 binding: a SELECT of the application. It runs `on_select`, if declared, and its outcome is checked by the following `expect` (profile BP-50a) |
 | `seed <hex>` | Restart the reference interpreter's deterministic random generator with this seed. It affects `card.random.fill` and key generation. A real platform ignores it |

@@ -27,6 +27,7 @@ In a good scenario every `command` has an `expect` after it, and the failures ge
 | `power_on` | Powers the device on: a session start, which runs `on_session_start` |
 | `session_start`, `session_end` | Start or end a session explicitly, as a raw-binding host does |
 | `reset` | A *security reset*: the platform's emergency stop, which ends every session (*RTF-9*) |
+| `restart` | The device loses power and starts again. The applet is still installed, and needs a `power_on` or `session_start` before the next command |
 | `select`, `deselect` | ISO 7816 only: select the applet, or another application |
 | `command <hex> [capacity n]` | Sends a request; `capacity` sets the room for the response, 256 bytes by default |
 | `interrupt during-commit [n]` | Makes the next commit fail, or the `n`-th from now, as if the power were cut. A commit is the end of a transaction, or a persistent write or key change made outside one |

@@ -2,9 +2,9 @@
 
 1. The storage fingerprint (vm/image-format.md IMG-14) stays the same when a program changes its code, its constants,
    its session globals, its comments or its folder, and differs when the stored data's shape changes.
-2. On the Python VM and the C VM: after a restart an application is still installed, with no session. Its persistent
-   data and keys are there, its session data and volatile keys aren't, and on_install didn't run again. An application
-   that wasn't installed still isn't, and one that is can't be resumed again.
+2. On the Python VM and the C VM: after a restart an application is still installed, with no session. One that wasn't
+   installed still isn't, and one that is can't be resumed again. What a scenario can show, such as keys and interrupted
+   commits, is in language/conformance/runtime/ (run-036 and run-037).
 Usage: uv run python -I tests/restart_check.py . [--backend pyvm|cvm|cvmj]
 """
 import argparse, hashlib, pathlib, sys, tempfile
@@ -62,29 +62,6 @@ DIFFERENT = {
     "an enum's members reordered": ("Idle; Active;", "Active; Idle;"),
 }
 
-KEYS = """
-persistent installs: u8;
-
-function on_install() {
-    installs = installs + 1;
-    return Ok();
-}
-
-command process(request: ref u8[], response: inout u8[]) -> u32 {
-    var id: u32 = convert<u32>(request[1]);
-    if request[0] == 1 {
-        attempt card.key.generate(id, KeySpec { type: KeyType.EcP256Private, storage: KeyStorage.Persistent });
-    } else if request[0] == 2 {
-        attempt card.key.generate(id, KeySpec { type: KeyType.EcP256Private, storage: KeyStorage.Volatile });
-    } else if request[0] == 3 {
-        var length: u32 = attempt card.key.export_public(id, inout response);
-        return Ok(length);
-    }
-    response[0] = installs;
-    return Ok(1);
-}
-"""
-
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("repo"); ap.add_argument("--backend")
     args = ap.parse_args(); ok = True
@@ -129,20 +106,6 @@ def main():
     out = [card.session_start(), card.command([], 8)]
     check(f"{backend}: persistent data stays, session data goes, on_install doesn't run", out[1] == ("ok", [10, 1]), out)
     check(f"{backend}: an installed application can't be resumed", refused(card.resume))
-    card.interrupt_next_commit()
-    out = card.command([], 8); card.restart(); card.session_start(); after = card.command([], 8)
-    check(f"{backend}: an interrupted update is undone", out == ("none",) and after == ("ok", [11, 1]), (out, after))
-
-    card = backends.build(backend, [write(KEYS, "keys")])
-    card.install(); card.session_start()
-    made = [card.command([1, 1], 8), card.command([2, 2], 8)]
-    before = [card.command([3, i], 65) for i in (1, 2)]
-    card.restart(); card.session_start()
-    after = [card.command([3, i], 65) for i in (1, 2)]
-    check(f"{backend}: a persistent key stays, a volatile one goes",
-          made == [("ok", [1])] * 2 and all(r[0] == "ok" for r in before) and after[0] == before[0] and after[1][0] == "err",
-          (made, before, after))
-    check(f"{backend}: on_install ran once", card.command([0, 0], 8) == ("ok", [1]))
     print("ALL PASS" if ok else "FAILURES")
     return ok
 

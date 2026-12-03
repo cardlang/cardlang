@@ -1,0 +1,67 @@
+// rule: STA-1, STA-3, STA-4, STA-6, RTF-10
+// source: platform/base-profile.md BP-24, BP-31, BP-56
+// kind: application
+// expect: runtime
+// note: After a loss of power the application is still installed: persistent state and keys stay, session state, volatile keys and operations don't, and on_install doesn't run again.
+struct Entry {
+    id: u16;
+    uses: u8;
+}
+
+persistent installs: u8;
+persistent starts: u8;
+persistent counter: u8;
+persistent entries: Entry[2];
+session level: u8;
+
+function on_install() {
+    installs += 1;
+    entries[1] = Entry { id: 0x0102, uses: 9 };
+    return Ok();
+}
+
+function on_session_start() {
+    starts += 1;
+    level = 3;
+    return Ok();
+}
+
+command process(request: ref u8[], response: inout u8[]) -> u32 {
+    var operation: u8 = request[0];
+    if operation == 1 {
+        counter += 1;
+        level += 1;
+        entries[0].uses += 1;
+        entries[0].id = 0x0304;
+    } else if operation == 2 {
+        var id: u32 = convert<u32>(request[1]);
+        attempt card.key.generate(id, KeySpec { type: KeyType.EcP256Private, storage: KeyStorage.Persistent });
+        return Ok(0);
+    } else if operation == 3 {
+        var id: u32 = convert<u32>(request[1]);
+        attempt card.key.generate(id, KeySpec { type: KeyType.EcP256Private, storage: KeyStorage.Volatile });
+        return Ok(0);
+    } else if operation == 4 {
+        // Whether the key exists: its public key has 65 bytes.
+        var id: u32 = convert<u32>(request[1]);
+        var point: u8[65] = fill(0);
+        var length: u32 = attempt card.key.export_public(id, inout point);
+        response[0] = truncate<u8>(length);
+        return Ok(1);
+    } else if operation == 5 {
+        attempt card.crypto.begin_digest(20, DigestAlgorithm.Sha256, OperationLifetime.Session);
+        return Ok(0);
+    } else if operation == 6 {
+        attempt card.crypto.update(20, ref request);
+        return Ok(0);
+    }
+    response[0] = installs;
+    response[1] = starts;
+    response[2] = counter;
+    response[3] = level;
+    response[4] = entries[0].uses;
+    response[5] = truncate<u8>(entries[0].id);
+    response[6] = entries[1].uses;
+    response[7] = truncate<u8>(entries[1].id);
+    return Ok(8);
+}

@@ -129,6 +129,8 @@ The behaviour in this chapter, and the runtime behaviour of earlier chapters, is
 | `runtime/run-013-execution-budget/` | RTF-6 |
 | `runtime/run-014-recovery-after-interrupt/` | TXN-13, RTF-10 (needs fault injection) |
 | `runtime/run-035-interrupted-atomic-writes/` | STA-11, RTF-10 (needs fault injection) |
+| `runtime/run-036-restart/` | STA-1, STA-3, STA-4, STA-6, RTF-10 |
+| `runtime/run-037-restart-after-interrupt/` | STA-11, TXN-13, RTF-10 (needs fault injection) |
 | `runtime/run-017-evaluation-and-copies/` | EXP-20, EXP-27, EXP-46, EXP-50, FUN-11, FUN-17, FUN-23, TXN-5, HEP-7 |
 
 ## 13.7 Errors defined in this chapter

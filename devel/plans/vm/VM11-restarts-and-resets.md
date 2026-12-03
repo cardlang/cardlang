@@ -1,6 +1,6 @@
 # VM11 — Restarts and security resets: detailed sub-plan
 
-Planned 2026-12-02, at the user's request, after VM10. An applet must survive a restart of the device, and a security reset must clear every applet, as the specification asks. Both must work before the VM runs on hardware. The user agreed R3 and R5 on 2026-12-02, and the other decisions in §3 by starting the work on 2026-12-03. They are V-57 to V-60 in `vm/decisions.md`. Step 1 is done (§8).
+Planned 2026-12-02, at the user's request, after VM10. An applet must survive a restart of the device, and a security reset must clear every applet, as the specification asks. Both must work before the VM runs on hardware. The user agreed R3 and R5 on 2026-12-02, and the other decisions in §3 by starting the work on 2026-12-03. They are V-57 to V-60 in `vm/decisions.md`. Steps 1 and 2 are done (§8).
 
 ## 1. What is wrong today
 
@@ -114,3 +114,10 @@ Steps 1 and 2 touch no TF-M code and can be checked by `run_checks` alone. Each 
 - **The host backends `pyvm`, `cvm` and `cvmj` already have a `restart()`,** because without it nothing would have tested the entry. On the C VM it fills the context and its RAM areas with garbage before loading again. Step 2 adds the scenario step, `interp`, and the corpus tests.
 - **`tests/restart_check.py`** checks both, as three rows of `run_checks`.
 - **The partition** now takes the header's size from `cl_vm.h`. It doesn't resume anything yet.
+
+**Step 2, 2026-12-03: done.**
+- **The scenario step `restart`** works on `interp`, `pyvm`, `cvm` and `cvmj`. The conformance README, the guide's table of steps and the editor's scenario grammar have it.
+- **Two corpus tests.** `run-036-restart` checks what stays and what goes: persistent state and keys stay, session state, volatile keys and session operations go, and `on_install` doesn't run again. `run-037-restart-after-interrupt` cuts the power at a transaction, at a write and at a key's deletion, then restarts.
+- **On `tfm` the runner skips both,** and prints SKIP for them, until step 5 gives that backend the step (`backends.NO_RESTART`).
+- **The seeded generator goes on over a restart** on these backends, so it doesn't repeat what it gave before. `tfm` will need a new seed for that (§4.3).
+- **`tests/restart_check.py`** keeps what a scenario can't show: the fingerprint, and the calls that must be refused.

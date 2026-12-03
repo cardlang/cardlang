@@ -60,6 +60,7 @@ def run_scenario(card, text, trace=None, before=None):
         elif step in ("power_on", "session_start"): pending = card.session_start()   # STA-4; power_on is the ISO name
         elif step == "session_end": card.session_end()
         elif step == "reset": card.reset()
+        elif step == "restart": card.restart()                              # power lost and back (RTF-10)
         elif step == "select": pending = card.select()
         elif step == "deselect": card.deselect()                            # another application selected (BP-56)
         elif step == "interrupt": card.interrupt_next_commit(int(line[2]) if len(line) > 2 else 1)   # the n-th commit
@@ -102,9 +103,12 @@ def main(argv, default_backend="interp"):
     repo = pathlib.Path(args[0]); glob = args[1] if len(args) > 1 else "runtime/run-*"
     ok = True
     for d in sorted((layout.at(repo).conformance).glob(glob)):
+        text = (d / "scenario.txt").read_text(encoding="utf-8")
+        if name in backends.NO_RESTART and re.search(r"^\s*restart\b", text, re.M):
+            print("SKIP", d.name, f"| {name} can't restart yet"); continue
         try:
             card = backends.build(name, program_files(d))
-            problem = run_scenario(card, (d / "scenario.txt").read_text(encoding="utf-8"))
+            problem = run_scenario(card, text)
         except backends.BuildError as e:
             problem = "does not compile: " + str(e)
         status = "PASS" if problem is None else "FAIL"; ok &= problem is None

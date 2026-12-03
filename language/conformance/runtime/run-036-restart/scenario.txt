@@ -1,0 +1,43 @@
+install
+restart              # before the first session
+session_start
+command 00
+expect ok 01 01 00 03 00 00 09 02
+command 01
+expect ok 01 01 01 04 01 04 09 02
+command 02 01        # a persistent key
+expect ok
+command 03 02        # a volatile key
+expect ok
+command 04 01
+expect ok 41
+command 04 02
+expect ok 41
+command 05           # a session operation
+expect ok
+command 06
+expect ok
+restart              # in a session, with no session end
+session_start
+command 00           # only level is back at its start value
+expect ok 01 02 01 03 01 04 09 02
+command 04 01
+expect ok 41
+command 04 02
+expect err platform NotFound
+command 06           # the operation is gone
+expect err platform NotFound
+command 02 01        # the persistent key is still in use
+expect err platform AlreadyExists
+command 03 02        # the volatile key's identifier is free
+expect ok
+command 01
+expect ok 01 02 02 04 02 04 09 02
+session_end
+restart              # between sessions, twice
+restart
+session_start
+command 00
+expect ok 01 03 02 03 02 04 09 02
+command 04 01
+expect ok 41
