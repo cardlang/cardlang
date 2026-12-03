@@ -521,6 +521,7 @@ The VM relies on these, and checks none of them (VEX-1).
 | 2026-11-21 | Compiler only: shared error exits, no new instruction | All code 25,499 → 25,443. The second revision in all: 27,268 → 25,443 (−6.7%); FIDO2 7,021 → 6,687 (−4.8%); PIV 4,505 → 4,104 (−8.9%) |
 | 2026-11-21 | The debug section (IMG-10) gains a filled line table, types, variables and globals; no change to the code | `tests/debug_check.py` |
 | 2026-11-29 | BC-32: natives 37 `card.crypto.encrypt_aead` and 38 `card.crypto.decrypt_aead`, appended | AES-GCM in the Base Profile |
+| 2026-12-03 | IMG-3: the image's header gains the storage fingerprint (IMG-14), and grows from 72 to 104 bytes; no change to the code | V-58 |
 
 ## Annex A: compiling the language constructs
 

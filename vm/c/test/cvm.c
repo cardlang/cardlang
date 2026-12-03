@@ -21,7 +21,8 @@ typedef struct cvm {
     cl_vm vm;
     cl_hal *hal;
     uint8_t *image, *session, *stack, *ops;
-    uint32_t persistent_size;
+    uint32_t image_size, persistent_size;
+    cl_config cfg;
     bool deselected;
 } cvm;
 
@@ -50,11 +51,11 @@ CVM_API cvm *cvm_new_journal(const uint8_t *image, uint32_t size, uint32_t budge
 
 static cvm *make(const uint8_t *image, uint32_t size, uint32_t budget, int binding, int *load_status, bool journal) {
     *load_status = CL_LOAD_FORMAT;
-    if (size < 72) return NULL;
+    if (size < CL_IMAGE_HEADER) return NULL;
     cvm *c = calloc(1, sizeof *c);
     if (c == NULL) return NULL;
     uint32_t session = le32(image + 16), stack = le32(image + 20);
-    c->persistent_size = le32(image + 12);
+    c->image_size = size; c->persistent_size = le32(image + 12);
     c->hal = malloc(sizeof *c->hal);
     c->image = malloc(size);
     c->session = calloc(session ? session : 1, 1);
@@ -64,9 +65,9 @@ static cvm *make(const uint8_t *image, uint32_t size, uint32_t budget, int bindi
     memcpy(c->image, image, size);
     if (!cl_host_hal_init(c->hal)) { cvm_free(c); return NULL; }
     if (journal) cl_host_use_journal(c->hal);
-    cl_config cfg = {c->session, session, c->stack, stack, budget, (uint8_t)binding, true,
-                     c->ops, CL_OP_SLOTS * CL_HAL_OP_CTX_SIZE};
-    *load_status = (int)cl_vm_load(&c->vm, &cfg, c->image, size, c->hal);
+    c->cfg = (cl_config){c->session, session, c->stack, stack, budget, (uint8_t)binding, true,
+                         c->ops, CL_OP_SLOTS * CL_HAL_OP_CTX_SIZE};
+    *load_status = (int)cl_vm_load(&c->vm, &c->cfg, c->image, size, c->hal);
     if (*load_status != CL_LOAD_OK) { cvm_free(c); return NULL; }
     return c;
 }
@@ -86,6 +87,24 @@ CVM_API void cvm_session_start(cvm *c, cl_result *out) {
 CVM_API void cvm_session_end(cvm *c) { cl_vm_session_end(&c->vm); }
 CVM_API void cvm_reset(cvm *c) { cl_vm_security_reset(&c->vm); }
 CVM_API void cvm_deselect(cvm *c) { cl_vm_session_end(&c->vm); c->deselected = true; }      /* BP-56 */
+
+/* The device restarts: the RAM holds garbage, the HAL has only its storage and persistent keys, and an installed
+ * application is loaded again and resumed (VEX-43). */
+CVM_API void cvm_restart(cvm *c, cl_result *out) {
+    bool installed = c->vm.state != CL_STATE_NOT_INSTALLED;
+    memset(&c->vm, 0xA5, sizeof c->vm);
+    memset(c->session, 0xA5, c->cfg.session_size);
+    memset(c->stack, 0xA5, c->cfg.stack_size);
+    memset(c->ops, 0xA5, c->cfg.ops_size);
+    c->deselected = false;
+    (void)cl_hal_keys_drop(c->hal, CL_STORAGE_VOLATILE);
+    (void)cl_hal_keys_drop(c->hal, CL_STORAGE_COMMAND);
+    cl_host_restart(c->hal);
+    memset(out, 0, sizeof *out);
+    if (cl_vm_load(&c->vm, &c->cfg, c->image, c->image_size, c->hal) != CL_LOAD_OK) { out->kind = CL_RESULT_MISUSE; return; }
+    if (installed) *out = cl_vm_resume(&c->vm);
+}
+CVM_API void cvm_resume(cvm *c, cl_result *out) { *out = cl_vm_resume(&c->vm); }     /* on its own, for its misuse check */
 
 CVM_API void cvm_select(cvm *c, uint8_t *resp, uint32_t cap, cl_result *out) {
     if (c->deselected) {                                    /* the first SELECT after a deselection (BP-56) */

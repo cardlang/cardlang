@@ -40,6 +40,7 @@ It prints one line per run, with the number of tests that passed, and exits non-
 | Check | What it checks |
 |---|---|
 | `poscheck.py` | Diagnostics: valid programs are clean, and every error has its code at a position |
+| `restart_check.py` | The storage fingerprint changes with the shape of the stored data and nothing else, and an installed application resumes after a restart |
 | `clc_check.py` | `clc`: check, build, disassemble and run, and that the compiler refuses an invalid program |
 | `lsp_check.py` | The language server, through a scripted editor session |
 | `semantic_check.py` | Semantic colouring, against a pinned sample in `testdata/`, and completion |

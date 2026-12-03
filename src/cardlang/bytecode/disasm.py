@@ -11,7 +11,7 @@ def read_image(img):
     h = dict(zip(["magic", "format", "profile", "binding", "image_size", "persistent_size", "session_size", "stack_need",
                   "max_atomic", "function_count", "entry_command", "entry_install", "entry_session_start", "entry_select",
                   "import_count", "functions_offset", "imports_offset", "const_offset", "const_size", "code_offset",
-                  "code_size", "debug_offset", "debug_size"], isa.HEADER.unpack_from(img, 0)))
+                  "code_size", "debug_offset", "debug_size", "storage_fingerprint"], isa.HEADER.unpack_from(img, 0)))
     funcs = [dict(zip(["code", "frame_size", "argc", "payload", "operand_base"], isa.FUNC.unpack_from(img, h["functions_offset"] + 12 * i)))
              for i in range(h["function_count"])]
     imports = [struct.unpack_from("<H", img, h["imports_offset"] + 2 * i)[0] for i in range(h["import_count"])]
@@ -50,6 +50,7 @@ def listing(img):
     lines = [f"image {h['image_size']} bytes, format {h['format']}, profile {h['profile']}, binding {h['binding']}",
              f"PERSISTENT {h['persistent_size']}  SESSION {h['session_size']}  stack need {h['stack_need']}  "
              f"max atomic {h['max_atomic']}  CONST {h['const_size']}  code {h['code_size']}",
+             f"storage fingerprint {h['storage_fingerprint'].hex()}",
              "natives: " + (", ".join(f"{n} {isa.NATIVE_NAMES.get(n, '?')}" for n in imports) or "none")]
     bounds = [f["code"] for f in funcs] + [len(code)]
     for i, f in enumerate(funcs):

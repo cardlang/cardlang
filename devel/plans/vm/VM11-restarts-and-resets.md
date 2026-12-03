@@ -1,6 +1,6 @@
 # VM11 — Restarts and security resets: detailed sub-plan
 
-Planned 2026-12-02, at the user's request, after VM10. An applet must survive a restart of the device, and a security reset must clear every applet, as the specification asks. Both must work before the VM runs on hardware. Nothing here is built yet. The user agreed R3 and R5 on 2026-12-02; the other decisions in §3 are proposals.
+Planned 2026-12-02, at the user's request, after VM10. An applet must survive a restart of the device, and a security reset must clear every applet, as the specification asks. Both must work before the VM runs on hardware. The user agreed R3 and R5 on 2026-12-02, and the other decisions in §3 by starting the work on 2026-12-03. They are V-57 to V-60 in `vm/decisions.md`. Step 1 is done (§8).
 
 ## 1. What is wrong today
 
@@ -24,7 +24,7 @@ Reproduced on QEMU on 2026-12-02: the device vault, built in, was installed and 
 
 ## 3. Decisions
 
-| # | Question | Proposal |
+| # | Question | Decision |
 |---|---|---|
 | R1 | Where the platform records an installation | **In the applet's own second journal partition, after its key map:** a state byte and the identity of what is installed, a SHA-256 over the applet's name and its storage fingerprint (R3). The record is written last, in one update, once `on_install` has succeeded |
 | R2 | How the VM learns it | **A new entry, `cl_vm_resume(vm)`,** called after `cl_vm_load`: not installed becomes installed with no session, and nothing runs. The platform keeps the record, since the VM has no storage of its own (V-6) |
@@ -105,3 +105,12 @@ Steps 1 and 2 touch no TF-M code and can be checked by `run_checks` alone. Each 
 - **The persistent keys are in TF-M's own storage** (ITS), not in our journal. They should survive a restart like any ITS entry, and the sweep at start destroys only those that no key map names, but no test has restarted with one yet. Step 4 tries it first.
 - **A restart of QEMU isn't a power cut on flash.** Its flash is memory, so a program is never half done. The host's power-cut tests of the journal remain the evidence for that.
 - **A caller that gets no answer.** With R5, normal-world software must cope with a restart in the middle of a call, and work out what happened when it's back.
+
+## 8. Progress
+
+**Step 1, 2026-12-03: done.**
+- **The fingerprint** is the last 32 bytes of the image's header, which is now 104 bytes (IMG-3, IMG-14). `clc disasm` shows it. The names of enum and struct types aren't in it, since renaming a type changes nothing that is stored. Adding a member at the end of an enum does change it, as planned, although the old data would still be read correctly.
+- **`cl_vm_resume`** in the C VM, and `resume` in the Python VM, whose import of a saved state uses it too.
+- **The host backends `pyvm`, `cvm` and `cvmj` already have a `restart()`,** because without it nothing would have tested the entry. On the C VM it fills the context and its RAM areas with garbage before loading again. Step 2 adds the scenario step, `interp`, and the corpus tests.
+- **`tests/restart_check.py`** checks both, as three rows of `run_checks`.
+- **The partition** now takes the header's size from `cl_vm.h`. It doesn't resume anything yet.

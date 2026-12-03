@@ -44,7 +44,7 @@ char cl_vm_probe[sizeof(cl_vm)] = {1};
 char cl_op_probe[sizeof(cl_op)] = {1};
 char cl_config_probe[sizeof(cl_config)] = {1};
 """
-ENTRIES = ["cl_vm_load", "cl_vm_install", "cl_vm_session_start", "cl_vm_session_end", "cl_vm_select", "cl_vm_command"]
+ENTRIES = ["cl_vm_load", "cl_vm_install", "cl_vm_resume", "cl_vm_session_start", "cl_vm_session_end", "cl_vm_select", "cl_vm_command"]
 BENCH = HERE / "test" / "bench.card"
 ROUNDS = 20000
 

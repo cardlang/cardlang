@@ -44,6 +44,7 @@ RUNS = [
     ("tests/poscheck.py", None, "diagnostics: valid programs clean; every error with its code at a position"),
     ("tests/clc_check.py", None, "clc: check, build, disasm and run on the applets and scenarios"),
     ("tests/debug_check.py", None, "debug information: lines, variables, globals, traps; never changes the code"),
+    ("tests/restart_check.py", None, "storage fingerprint: changes with the stored data's shape only; resuming, on pyvm"),
     ("tests/lsp_check.py", None, "language server: a scripted editor session, diagnostics as you type"),
     ("tests/semantic_check.py", None, "semantic colouring: every identifier has a kind; a pinned sample"),
     ("tests/dap_check.py", None, "debug adapter: breakpoints, stepping, stack, variables, traps"),
@@ -76,6 +77,8 @@ RUNS = [
     ("cardlang.harness.scenario", "--backend cvm", "cvm: runtime scenarios on the C VM"),
     ("tests/journal_check.py", "--seeds 1 --ops 14 --journal c", "C storage journal: the same power cuts and failures as the model"),
     ("cardlang.harness.scenario", "--backend cvmj", "cvmj: runtime scenarios on the C VM, its storage in the journal on flash"),
+    ("tests/restart_check.py", "--backend cvm", "cvm: an installed application resumes after a restart"),
+    ("tests/restart_check.py", "--backend cvmj", "cvmj: the same, its storage recovered from the journal"),
     ("tests/card_check.py", "--backend cvm", "virtual card on cvm: the transport and the examples behind it"),
     ("tests/fido2_client_check.py", "--backend cvm", "virtual card on cvm: python-fido2's client and server against the FIDO2 applet"),
 ]

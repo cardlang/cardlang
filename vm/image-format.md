@@ -18,7 +18,7 @@ An *image* is one compiled CardLang application, as the platform's loader stores
 
 *Serves: V-24, V-27.*
 
-**IMG-3 Header.** 72 bytes:
+**IMG-3 Header.** 104 bytes:
 
 | Offset | Size | Field | Meaning |
 |---:|---:|---|---|
@@ -45,6 +45,7 @@ An *image* is one compiled CardLang application, as the platform's loader stores
 | 60 | 4 | `code_size` | Bytes of code |
 | 64 | 4 | `debug_offset` | Where the debug section starts, or 0 |
 | 68 | 4 | `debug_size` | Bytes of the debug section, or 0 |
+| 72 | 32 | `storage_fingerprint` | Identifies the shape of the persistent data (IMG-14) |
 
 *Serves: V-24; VEX-8, VEX-9, VEX-45.*
 
@@ -53,6 +54,25 @@ An *image* is one compiled CardLang application, as the platform's loader stores
 
 **IMG-5 Entry points.** `entry_command` always names a function, because every application declares exactly one command (HEP-1). The lifecycle entries are `0xFFFF` when the handler is not declared. `entry_select` is `0xFFFF` unless the binding is ISO 7816 (BP-50a).
 *Serves: HEP-1, STA-6, BP-50a, BP-55.*
+
+**IMG-14 The storage fingerprint.** It tells a platform whether a new version of an application can take over the data of the one installed (VEX-43). It's the SHA-256 of a description of the persistent globals, in ASCII, with one line per global in order of their offsets:
+
+```text
+<offset> <name>:<type>
+```
+
+Each line ends with one line feed, and the offset is in decimal. A type is written out in full, with no spaces:
+- an integer type or `bool`, by its name;
+- an enum, as `enum{A,B}`, with its members in ordinal order;
+- a struct, as `struct{f:T,g:U}`, with its fields in order;
+- an array, as `[n]T`, with its length in decimal.
+
+For example, `persistent total: u32;` and `persistent modes: Mode[4];` give `0 total:u32` and `4 modes:[4]enum{Idle,Active}`. A program with no persistent globals has the SHA-256 of nothing.
+
+The names of enum and struct types aren't in it, and neither is anything else of the program: its code, constants, session globals and file names can change without changing the fingerprint. A global's name is in it, because it tells two globals of the same type that changed places. The fingerprint can't tell when a new version gives the same data another meaning, or uses a key identifier for another purpose. That's for the application's author.
+
+The VM doesn't read it. The platform does, before it resumes an application.
+*Serves: VEX-43; STA-4.*
 
 ## 2. Sections
 

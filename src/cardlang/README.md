@@ -31,6 +31,8 @@ uv run clc run examples/fido2/getinfo.scenario --backend pyvm
 
 `clc build --no-debug` leaves out the image's debug section (IMG-10), which is often more than half of it and which no device reads. Use it for an image that goes onto a device.
 
+`clc disasm` shows an image's storage fingerprint (IMG-14). Two versions of a program with the same one store their persistent data in the same way, so a device can go from one to the other and keep the data.
+
 `uv run clc card examples/security-key.json` serves a virtual card to a virtual smart card reader, so other software can talk to the applets (see [`card/README.md`](card/README.md)). `cardlang-lsp` and `cardlang-dap` are the language server and the debug adapter, which the editor starts. Any module with its own entry runs as `uv run python -I -m cardlang.<module>`.
 
 ## Run everything

@@ -202,7 +202,7 @@ static uint16_t function_at(const cl_vm *vm, uint32_t pc) {
 
 cl_load_status cl_vm_load(cl_vm *vm, const cl_config *cfg, const uint8_t *image, uint32_t size, cl_hal *hal) {
     memset(vm, 0, sizeof *vm);
-    if (size < 72 || memcmp(image, "CLVM", 4) != 0 || le16(image + 4) != 1) return CL_LOAD_FORMAT;
+    if (size < CL_IMAGE_HEADER || memcmp(image, "CLVM", 4) != 0 || le16(image + 4) != 1) return CL_LOAD_FORMAT;
     if (image[6] != 1 || (image[7] != 0 && image[7] != cfg->binding)) return CL_LOAD_PROFILE;
     uint32_t persistent = le32(image + 12), session = le32(image + 16), stack = le32(image + 20), max_atomic = le32(image + 24);
     uint16_t fcount = le16(image + 28), icount = le16(image + 38);
@@ -587,6 +587,12 @@ cl_result cl_vm_install(cl_vm *vm) {
     cl_result r = handler(vm, 1);
     if (r.kind != CL_RESULT_OK) vm->state = CL_STATE_NOT_INSTALLED;          /* BP-55 */
     return r;
+}
+
+cl_result cl_vm_resume(cl_vm *vm) {
+    if (vm->state != CL_STATE_NOT_INSTALLED) return misuse();
+    vm->state = CL_STATE_NO_SESSION;
+    return ok_result();
 }
 
 static void end_session(cl_vm *vm) {

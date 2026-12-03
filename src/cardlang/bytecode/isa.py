@@ -125,8 +125,8 @@ NATIVE_NAMES = {v: k for k, v in NATIVE_NUMBERS.items()}
 
 # ------------------------------------------------------------------ image (IMG-3, IMG-6)
 MAGIC = b"CLVM"
-HEADER = struct.Struct("<4sHBBIIIIIHHHHHHIIIIIIII")       # 72 bytes
+HEADER = struct.Struct("<4sHBBIIIIIHHHHHHIIIIIIII32s")    # 104 bytes; the last field is the storage fingerprint (IMG-14)
 FUNC = struct.Struct("<IIBBH")                           # code, frame_size, argc, payload, operand_base
 NONE_ENTRY = 0xFFFF
 BINDINGS = {None: 0, "iso7816": 1, "raw": 2}
-assert HEADER.size == 72 and FUNC.size == 12
+assert HEADER.size == 104 and FUNC.size == 12

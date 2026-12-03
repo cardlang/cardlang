@@ -29,6 +29,8 @@ void cvm_install(cvm *c, cl_result *out);
 void cvm_session_start(cvm *c, cl_result *out);
 void cvm_session_end(cvm *c);
 void cvm_reset(cvm *c);
+void cvm_restart(cvm *c, cl_result *out);
+void cvm_resume(cvm *c, cl_result *out);
 void cvm_deselect(cvm *c);
 void cvm_select(cvm *c, uint8_t *resp, uint32_t cap, cl_result *out);
 void cvm_command(cvm *c, const uint8_t *req, uint32_t len, uint8_t *resp, uint32_t cap, cl_result *out);
@@ -103,6 +105,8 @@ class CvmCard:
     def session_start(self): return self.outcome(self._call(self.lib.cvm_session_start))
     def session_end(self): self.lib.cvm_session_end(self.c)
     def reset(self): self.lib.cvm_reset(self.c)
+    def restart(self): self.outcome(self._call(self.lib.cvm_restart))
+    def resume(self): self.outcome(self._call(self.lib.cvm_resume))
     def deselect(self): self.lib.cvm_deselect(self.c)
     def seed(self, data): self.lib.cvm_seed(self.c, bytes(data), len(data))
     def interrupt_next_commit(self, n=1): self.lib.cvm_interrupt_commit(self.c, n)

@@ -84,7 +84,7 @@ static void start_applets(bool erase)
     }
     for (uint32_t i = 0; i < app_count; i++) {
         apps[i].status = CARDLANG_TFM_NO_ROOM;
-        sizes[i] = table[i].size >= 72 ? le32(table[i].image + 12) : 0;
+        sizes[i] = table[i].size >= CL_IMAGE_HEADER ? le32(table[i].image + 12) : 0;
     }
     if (erase && cl_tfm_store_erase(&store) != CL_OK) {
         return;
@@ -96,7 +96,7 @@ static void start_applets(bool erase)
     for (uint32_t i = 0; i < app_count; i++) {
         const cardlang_applet *a = &table[i];
         applet *p = &apps[i];
-        if (a->size < 72 || cl_tfm_hal_init(&p->hal, &store, i) != CL_OK) {
+        if (a->size < CL_IMAGE_HEADER || cl_tfm_hal_init(&p->hal, &store, i) != CL_OK) {
             continue;
         }
         uint32_t session = le32(a->image + 16), stack = le32(a->image + 20);

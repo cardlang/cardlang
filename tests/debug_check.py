@@ -13,12 +13,12 @@ Usage: uv run python -I tests/debug_check.py .
 import sys, pathlib, hashlib
 from cardlang.harness import backends, scenario
 from cardlang.compiler import compiler, typer
-from cardlang.bytecode import disasm, debuginfo
+from cardlang.bytecode import disasm, debuginfo, isa
 from cardlang import layout
 
 def body(img):
     h, _, _, _ = disasm.read_image(img)
-    return hashlib.sha256(img[72:h["debug_offset"] or len(img)]).hexdigest()
+    return hashlib.sha256(img[isa.HEADER.size:h["debug_offset"] or len(img)]).hexdigest()
 
 def main(repo):
     ok = True

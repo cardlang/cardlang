@@ -21,8 +21,13 @@ class VmCard:
         self.persistent_size, self.session_size, self.stack_need = h[5], h[6], h[7]
         self.entries = {"command": h[10], "on_install": h[11], "on_session_start": h[12], "on_select": h[13]}
         self.hal = TestHal()
+        self.budget, self.binding = budget, isa.BINDINGS[binding]
+        self.load()
+
+    def load(self):
+        """A new context, with new RAM, over the HAL's storage (VEX-43)."""
         self.config = {"session": bytearray(self.session_size), "stack": bytearray(self.stack_need),
-                       "budget": budget, "binding": isa.BINDINGS[binding], "test_natives": True}
+                       "budget": self.budget, "binding": self.binding, "test_natives": True}
         self.ctx = vm.Ctx(); vm.load(self.ctx, self.image, self.config, self.hal)
         self.natives = Natives(self.hal)
 
@@ -75,6 +80,15 @@ class VmCard:
     def reset(self):
         self.session_end()
 
+    def restart(self):
+        """The device restarts: all RAM is lost, and an installed application resumes on its storage (VEX-43)."""
+        installed = self.ctx.state != vm.NOT_INSTALLED
+        self.hal.keys_drop("Volatile"); self.hal.keys_drop("Command")
+        self.load(); self.deselected = False
+        if installed: vm.resume(self.ctx)
+
+    def resume(self): vm.resume(self.ctx)                      # on its own, for its misuse check
+
     # ---- the state a platform keeps across restarts (the virtual card's state files)
     def export_state(self):
         """The installed application's committed state, or None if it isn't installed."""
@@ -85,7 +99,7 @@ class VmCard:
         """Restore an installed application from export_state, with no session open."""
         if len(state["partition"]) != self.persistent_size:
             raise ValueError(f"the state has {len(state['partition'])} persistent bytes; the program has {self.persistent_size}")
-        self.hal.import_persistent(state); self.end_session(); self.ctx.state = vm.NO_SESSION
+        self.hal.import_persistent(state); self.load(); vm.resume(self.ctx)
 
     def seed(self, data): self.hal.test_seed(data)
     def interrupt_next_commit(self, n=1): self.hal.test_interrupt_next_commit(n)

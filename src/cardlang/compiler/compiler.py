@@ -4,7 +4,7 @@ Stages: accept (pltcheck) -> parse and type (typer.py) -> lay out -> generate ->
 else is optimised (V-32). Usage:
     uv run python -I -m cardlang.compiler.compiler <program dir or .card file> [-o image.bin] [--report]
 """
-import sys, pathlib, struct
+import sys, hashlib, pathlib, struct
 from cardlang.bytecode import isa
 from cardlang.compiler import typer
 from cardlang.front import pltcheck
@@ -796,6 +796,17 @@ class Compiler:
             else:
                 self.const_agg[n] = (self.add_const(L.encode_value(v, t)), t)
 
+    def storage_description(self):
+        """The persistent globals as IMG-14 describes them: one line each, in order of their offsets, with every type
+        written out in full. Nothing else of the program is in it."""
+        L = self.layout
+        def text(t):
+            if L.is_enum(t): return "enum{" + ",".join(L.enum_order[t]) + "}"
+            if L.is_struct(t): return "struct{" + ",".join(f"{f}:{text(ft)}" for f, ft in L.struct_fields[t]) + "}"
+            if isinstance(t, tuple): return f"[{t[2]}]{text(t[1])}"
+            return t                                        # an integer type or bool
+        return "".join(f"{off} {name}:{text(t)}\n" for name, (off, t) in sorted(self.persistent.items(), key=lambda g: g[1][0]))
+
     def compile(self):
         self.gens = {n: FuncGen(self, n).generate() for n in self.typed.bodies}
         code = bytearray(); offsets = {}
@@ -823,7 +834,8 @@ class Compiler:
                                  self.session_size, stack, max_atomic, len(self.gens), self.findex[self.typed.command],
                                  entry("on_install"), entry("on_session_start"), entry("on_select"), len(self.natives),
                                  functions_off, imports_off, const_off, len(self.const_data), code_off, len(code),
-                                 debug_off if debug else 0, len(debug))
+                                 debug_off if debug else 0, len(debug),
+                                 hashlib.sha256(self.storage_description().encode("ascii")).digest())
         self.image = header + functions + imports + bytes(self.const_data) + bytes(code) + debug
         self.report = {"image": len(self.image), "debug": len(debug), "code": len(code), "const": len(self.const_data),
                        "functions": {n: {"code": len(g.bytes), "frame": g.frame_size, "depth": g.max_depth} for n, g in self.gens.items()},
