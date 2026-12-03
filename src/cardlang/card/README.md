@@ -51,7 +51,7 @@ uv run clc card examples/security-key.json
 
 It builds the applets, restores or installs them, and connects to vpcd on `localhost`, at vpcd's default port of 35963. If the reader service restarts, it connects again, and while vpcd isn't there it waits. Ctrl+C or `quit` stops it.
 
-Pressing Enter *taps* the card. It's taken out of the reader and put back a second later. Some hosts want the card presented after they ask for it, as if it were tapped on a contactless reader, and Windows' WebAuthn is one of them. `remove` and `insert` take the card out and put it back in two steps. vpcd shows a card only while a card process is connected to it, so taking the card out closes the connection, and putting it back opens a new one.
+Pressing Enter *taps* the card. It's taken out of the reader and put back a second later. If a command is running, the card answers it first. Some hosts want the card presented after they ask for it, as if it were tapped on a contactless reader, and Windows' WebAuthn is one of them. `remove` and `insert` take the card out and put it back in two steps. vpcd shows a card only while a card process is connected to it, so taking the card out closes the connection, and putting it back opens a new one.
 
 In VS Code, the CardLang extension does the same from a card file. *Run Card* serves the card in a terminal, and *Debug Card* serves it with the debugger attached, so a breakpoint in an applet stops the card in the middle of a host's command.
 

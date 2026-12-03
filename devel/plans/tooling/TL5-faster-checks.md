@@ -1,6 +1,6 @@
 # TL5 — Faster checks: a quick run and a full run
 
-Planned 2026-12-03, at the user's request: the checks take so long that they slow development down. The user agreed to it the same day. Step 1 is done (§10).
+Planned 2026-12-03, at the user's request: the checks take so long that they slow development down. The user agreed to it the same day. Steps 1 and 2 are done (§10).
 
 ## 1. The goal
 
@@ -109,3 +109,5 @@ A prototype outside the repository did steps 1 to 4 and ran every row. Nothing f
 **Step 1, 2026-12-03: done.** `run_checks.py` runs its rows in parallel, and has `--quick`, `--jobs`, `--list`, and names. The quick run has 44 of the 67 rows and takes 11 seconds. The full run takes 139 seconds instead of 341, nearly all of it waiting for `card_check.py`, and every row passes the same number of tests as in a sequential run. The slowest rows start first.
 
 The runner used to report a failed test as a crash of the checker as well, and to count it up to three times. It now counts each failed test once.
+
+**Step 2, 2026-12-03: done.** The stand-in reader tells a timeout from a closed connection, and with that the old tap check failed. `tap()` now waits until the link has closed the connection, and counts its time from there. A new check taps the card during a command that takes longer than the tap. Before the fix, such a tap was lost for users too, for example while the debugger was stopped in an applet. The same mistake about timeouts was in two other checks, of `clc card` and of the debug adapter, whose taps did work.

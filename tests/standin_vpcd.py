@@ -26,6 +26,13 @@ class StandInVpcd:
     def control(self, code): self.send(bytes([code]))
     def atr(self): self.control(vpcd.GET_ATR); return self.receive()
     def apdu(self, raw): self.send(raw); return self.receive()
+    def closed(self, timeout=5):
+        """Whether the card's side closes the connection within the timeout: the card is out of the reader."""
+        self.conn.settimeout(timeout)
+        try: self.receive(); return False
+        except TimeoutError: return False               # an OSError too: nothing happened
+        except OSError: return True
+        finally: self.conn.settimeout(60)
     def drop(self): self.conn.close(); self.conn = None
     def close(self):
         if self.conn: self.conn.close()

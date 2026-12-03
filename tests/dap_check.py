@@ -181,9 +181,7 @@ def card_session(repo, check):
         check("card: and the host gets the trap's status word", box.get("r") == b"\x6F\x00", box)
 
         r = c.request("tap", {})
-        try: reader.receive(); out = False
-        except OSError: out = True
-        reader.drop(); reader.accept()
+        out = reader.closed(); reader.drop(); reader.accept()
         check("card: the tap request takes the card out of the reader and puts it back",
               r["success"] and out and reader.atr() == bytes.fromhex("3B888001436172644C616E6719"), r)
     except (OSError, TimeoutError, KeyError) as e:
