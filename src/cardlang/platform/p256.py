@@ -19,8 +19,8 @@ def add(p1, p2):
     if p2 is None: return p1
     (x1, y1), (x2, y2) = p1, p2
     if x1 == x2 and (y1 + y2) % P == 0: return None
-    if p1 == p2: lam = (3 * x1 * x1 + A) * pow(2 * y1, P - 2, P) % P
-    else: lam = (y2 - y1) * pow(x2 - x1, P - 2, P) % P
+    if p1 == p2: lam = (3 * x1 * x1 + A) * pow(2 * y1, -1, P) % P
+    else: lam = (y2 - y1) * pow(x2 - x1, -1, P) % P
     x3 = (lam * lam - x1 - x2) % P
     return (x3, (lam * (x1 - x3) - y1) % P)
 

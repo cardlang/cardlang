@@ -275,7 +275,7 @@ def build(files, binding):
     """A card for a program: its image loaded into a newly started QEMU, which stops when the card goes away."""
     import weakref
     from cardlang.compiler import compiler
-    image = compiler.compile_files(files, binding, debug=False).image
+    image = compiler.compile_image(files, binding, debug=False)
     tree = build_tree()
     bl2, firmware = tree / "spe" / "bin" / "bl2.axf", tree / "ns" / "bin" / "tfm_s_ns_signed.bin"
     if not (bl2.exists() and firmware.exists()):

@@ -81,7 +81,7 @@ class CvmCard:
     journal (vm/journal.md) on a simulated flash, where `interrupt` is a real power cut."""
     def __init__(self, files, binding=None, budget=1_000_000, fragment=False, journal=False):
         self.lib = library()
-        self.image = compiler.compile_files(files, binding, fragment).image
+        self.image = compiler.compile_image(files, binding, fragment)
         status = ffi.new("int *")
         new = self.lib.cvm_new_journal if journal else self.lib.cvm_new
         c = new(self.image, len(self.image), budget, isa.BINDINGS[binding], status)

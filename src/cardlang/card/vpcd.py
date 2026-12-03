@@ -43,8 +43,11 @@ class Link:
         self.present.set()
 
     def tap(self, seconds=1.0):
-        """Take the card out and put it back after a moment, as when a card is tapped on a contactless reader."""
+        """Take the card out and put it back after a moment, as when a card is tapped on a contactless reader. The card
+        is out for that long, counted from when the connection has closed: a command that is running ends first. Not
+        for the thread that runs serve()."""
         self.remove()
+        while self.connected.is_set() and not self.stopping.is_set(): self.stopping.wait(0.02)
         self.stopping.wait(seconds)
         self.insert()
 

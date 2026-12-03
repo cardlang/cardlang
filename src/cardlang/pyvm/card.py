@@ -15,8 +15,7 @@ STACK, RESPONSE, REQUEST = vm.STACK, vm.RESPONSE, vm.REQUEST
 
 class VmCard:
     def __init__(self, files, binding=None, fragment=False, budget=1_000_000):
-        self.compiled = compiler.compile_files(files, binding, fragment)
-        self.image = self.compiled.image
+        self.image = compiler.compile_image(files, binding, fragment)
         h = isa.HEADER.unpack_from(self.image, 0)
         self.persistent_size, self.session_size, self.stack_need = h[5], h[6], h[7]
         self.entries = {"command": h[10], "on_install": h[11], "on_session_start": h[12], "on_select": h[13]}

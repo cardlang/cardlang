@@ -14,10 +14,11 @@ itself in one commit. Then:
   that state must stay put through more starts, some of them cut, while weak bits fade (JNL-25);
 - failing closed: a lost log, another layout, and a page with no copy must make the journal fail, not format (JNL-24).
 
-Usage: uv run python -I tests/journal_check.py [--seeds N] [--ops N] [--journal model|c]
+Usage: uv run python -I tests/journal_check.py [--seeds N] [--ops N] [--journal model|c] [--part I/N]
 
 `--journal c` checks the C journal (vm/c/journal/) instead of the Python model, through cffi; it needs the C VM's shared
-library built.
+library built. `--part 2/4` does every fourth run of each layout, starting with the second, so that four processes can
+share the work: the four parts together do exactly the runs of the whole.
 """
 import sys, random, argparse
 from cardlang.journal.flash import Flash, PowerCut
@@ -264,12 +265,14 @@ LAYOUTS_BY_ID = {}
 DRIFT = True
 
 # ------------------------------------------------------------------ the bench
-def bench(lay, seeds, count, journal_class=Journal, stop_early=False, quiet=False):
-    """Every check on one layout; returns (runs, failures, first failure)."""
-    runs = failures = 0
+def bench(lay, seeds, count, journal_class=Journal, stop_early=False, quiet=False, part=(1, 1)):
+    """Every check on one layout, or the runs of one part (I, N) of it; returns (runs, failures, first failure)."""
+    runs = failures = turn = 0
     first = None
     def attempt(desc, **kw):
-        nonlocal runs, failures, first
+        nonlocal runs, failures, first, turn
+        turn += 1
+        if (turn - part[0]) % part[1]: return               # another part's
         runs += 1
         try:
             run(lay, ops, seed, journal_class=journal_class, **kw)
@@ -302,6 +305,7 @@ def bench(lay, seeds, count, journal_class=Journal, stop_early=False, quiet=Fals
             if bad % 3 == 0:
                 attempt(f"read-back failure at {bad}, cut later", fail_at=(bad,), cut_at=bad + rng.randint(1, 30))
             if stop_early and failures: return runs, failures, first
+        if part[0] != 1: continue
         for problem in fail_closed(lay, ops, journal_class):
             failures += 1; runs += 1; first = first or f"seed {seed}, failing closed: {problem}"
     return runs, failures, first
@@ -311,8 +315,12 @@ def main():
     ap.add_argument("--seeds", type=int, default=2)
     ap.add_argument("--ops", type=int, default=20)
     ap.add_argument("--journal", choices=("model", "c"), default="model")
+    ap.add_argument("--part", default="1/1", help="I/N: every N-th run, starting with the I-th")
     ap.add_argument("root", nargs="?", help="the repository root, as run_checks passes it")
     args = ap.parse_args()
+    try: part = tuple(int(x) for x in args.part.split("/"))
+    except ValueError: part = ()
+    if len(part) != 2 or not 1 <= part[0] <= part[1]: ap.error("--part takes I/N, with I from 1 to N")
     journal_class = Journal
     if args.journal == "c":
         from cardlang.journal.cjournal import CJournal
@@ -321,7 +329,7 @@ def main():
     for name, cfg in LAYOUTS.items():
         lay = Layout(**cfg)
         LAYOUTS_BY_ID[id(lay)] = cfg
-        runs, failures, first = bench(lay, args.seeds, args.ops, journal_class=journal_class)
+        runs, failures, first = bench(lay, args.seeds, args.ops, journal_class=journal_class, part=part)
         good = failures == 0
         ok &= good
         print(("PASS " if good else "FAIL ") + f"{name}: {runs} runs" + ("" if good else f", {failures} failed; first: {first}"))

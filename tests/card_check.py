@@ -221,12 +221,8 @@ def vpcd_checks(tmp):
         reader.accept()
         check("vpcd: after the connection drops, the card connects again", reader.atr() == iso7816.DEFAULT_ATR)
 
-        def closed():
-            """Whether the card's side has closed the connection: the card is out of the reader."""
-            try: reader.receive(); return False
-            except OSError: return True
         link.remove()
-        out = closed(); reader.drop()
+        out = reader.closed(); reader.drop()
         reader.server.settimeout(1.5)
         try: reader.server.accept(); back = True
         except (socket.timeout, TimeoutError): back = False
@@ -235,8 +231,20 @@ def vpcd_checks(tmp):
         reader.accept()
         check("vpcd: insert() puts it back: the card connects again", reader.atr() == iso7816.DEFAULT_ATR)
         tapping = threading.Thread(target=link.tap, kwargs={"seconds": 0.3}); tapping.start()
-        out = closed(); reader.drop(); reader.accept(); tapping.join(5)
+        out = reader.closed(); reader.drop(); reader.accept(); tapping.join(5)
         check("vpcd: tap() takes the card out and puts it back", out and reader.atr() == iso7816.DEFAULT_ATR)
+
+        busy, go, transmit = threading.Event(), threading.Event(), link.card.transmit
+        def slow(raw): busy.set(); go.wait(30); return transmit(raw)
+        link.card.transmit = slow
+        reader.send(apdu.build(0x00, 0xA4, 0x04, 0x00, ECHO1, 256)); busy.wait(30)
+        tapping = threading.Thread(target=link.tap, kwargs={"seconds": 0.1}); tapping.start()
+        time.sleep(0.3); go.set()                       # the command takes longer than the tap
+        answered = sw(reader.receive()) == 0x9000
+        out = reader.closed(); reader.drop(); reader.accept(); tapping.join(5)
+        link.card.transmit = transmit
+        check("vpcd: a tap during a command takes the card out once it has answered",
+              answered and out and reader.atr() == iso7816.DEFAULT_ATR, (answered, out))
     except OSError as e:
         check("vpcd: the conversation", False, repr(e))
     finally:
@@ -270,9 +278,7 @@ def vpcd_checks(tmp):
         check("clc card: SELECT of the PIV applet by its short AID", sw(r) == 0x9000 and data(r)[:1] == b"\x61", r.hex())
         check("clc card: the state file is written", key_state.exists())
         proc.stdin.write("\n"); proc.stdin.flush()                  # Enter: a tap
-        try: reader.receive(); tapped = False
-        except OSError: tapped = True
-        reader.drop(); reader.accept(timeout=30)
+        tapped = reader.closed(); reader.drop(); reader.accept(timeout=30)
         check("clc card: Enter taps the card: out of the reader, and back", tapped and reader.atr() == iso7816.DEFAULT_ATR)
         proc.stdin.write("quit\n"); proc.stdin.flush()
         try: proc.wait(20); quitted = proc.returncode == 0
