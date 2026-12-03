@@ -43,7 +43,7 @@ From the repository root:
 uv run python -I tests/run_checks.py
 ```
 
-It runs every checker over the conformance tests it covers, and every check of the tools. It prints one line per run and exits non-zero if any test does not give its expected result. Run it after every change. The checks are described in [`tests/README.md`](../../tests/README.md).
+It runs every checker over the conformance tests it covers, and every check of the tools. It prints one line per run and exits non-zero if any test does not give its expected result. Run it before a commit, and `run_checks.py --quick`, which takes about ten seconds, after an edit. The checks are described in [`tests/README.md`](../../tests/README.md).
 
 ## The reference checkers: `src/cardlang/front/`
 

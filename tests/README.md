@@ -1,14 +1,28 @@
 # Checks
 
-`run_checks.py` runs every check in the repository. From the repository root:
+`run_checks.py` runs the repository's checks, several at a time. There are two runs. **After an edit, the quick one,** which takes about ten seconds and covers the language, the compiler and the VMs:
+
+```bash
+uv run python -I tests/run_checks.py --quick
+```
+
+**Before a commit, the full one.** CI runs it on every push:
 
 ```bash
 uv run python -I tests/run_checks.py
 ```
 
+The quick run has the language's checkers, the compiler, the runtime scenarios on every backend, and the example applets on the C VM. It leaves out the virtual card, the storage journal's power cuts, `clc`, the language server, the debug adapter, the guide's examples, and the applets on most of the other backends. After a change to one of those, run its checks too. Any words given as arguments choose the rows that have one of them in their command, and `--list` shows every row:
+
+```bash
+uv run python -I tests/run_checks.py journal cvmj
+```
+
+`--jobs` changes how many rows run at a time, which is 8 at most by default. With more, the full run was slower.
+
 The runs on the C VM need it built first, with `cmake -S vm/c -B vm/c/build` and `cmake --build vm/c/build` (`vm/c/README.md`). Without it, they are skipped and counted as skipped; `--require-cvm` makes them required, as CI does on every push.
 
-It prints one line per run, with the number of tests that passed, and exits non-zero on any failure. Run it after every change. A single check runs on its own with `uv run python -I tests/<check>.py .`, or, for a module of the package, `uv run python -I -m cardlang.<module> .`.
+It prints one line per run, with the number of tests that passed and the time it took, and exits non-zero on any failure. A run of all the rows ends with `ALL CHECKS PASSED`, and the quick run with `QUICK CHECKS PASSED`. A new row is in the quick run only if the table marks it `QUICK`, which is for checks that take a second or two. A single check runs on its own with `uv run python -I tests/<check>.py .`, or, for a module of the package, `uv run python -I -m cardlang.<module> .`.
 
 ## What it runs
 
