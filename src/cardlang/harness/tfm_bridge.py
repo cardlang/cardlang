@@ -4,8 +4,10 @@ frames of vm/tfm/include/cardlang_tfm.h over its UART.
 Standard library only. QEMU's UART is its standard input and output, where TF-M's boot log comes first; frames open
 with two magic bytes, so everything else is skipped.
 """
+import json
 import os
 import queue
+import socket
 import struct
 import subprocess
 import threading
@@ -30,17 +32,49 @@ class Bridge:
         """flash, if given, is a file with the contents of CARDLANG_FLASH's region. Otherwise it reads as zero."""
         self.timeout = timeout
         self.log = bytearray()               # everything QEMU wrote that wasn't a frame
+        control = socket.create_server(("127.0.0.1", 0))       # QEMU connects to it, for restart()
         self.proc = subprocess.Popen(
             [qemu, "-M", "mps2-an521", "-kernel", os.fspath(bl2),
              "-device", f"loader,file={os.fspath(image)},addr={QEMU_ADDR:#x}",
              *(["-device", f"loader,file={os.fspath(flash)},addr={FLASH_ADDR:#x},force-raw=on"] if flash else []),
-             "-display", "none", "-monitor", "none", "-serial", "stdio"],
+             "-display", "none", "-monitor", "none", "-serial", "stdio",
+             "-qmp", f"tcp:127.0.0.1:{control.getsockname()[1]}"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.bytes = queue.Queue()
         threading.Thread(target=self._pump, daemon=True).start()
+        with control:
+            control.settimeout(timeout)
+            self.control = control.accept()[0]
+        self.control.settimeout(timeout)
+        self.qmp = self.control.makefile("rw", encoding="utf-8", newline="\n")
+        self.qmp.readline()                  # QEMU's greeting
+        self._command("qmp_capabilities")
+        self._ready()
+
+    def _command(self, name):
+        """One command of QEMU's own protocol (QMP). Events that come before its answer are skipped."""
+        self.qmp.write(json.dumps({"execute": name}) + "\n")
+        self.qmp.flush()
+        while True:
+            line = self.qmp.readline()
+            if not line:
+                raise BridgeError(f"QEMU closed its control connection at {name}")
+            answer = json.loads(line)
+            if "error" in answer:
+                raise BridgeError(f"QEMU refused {name}: {answer['error']}")
+            if "return" in answer:
+                return
+
+    def _ready(self):
         status, payload, _ = self._frame()
         if status != 0 or payload != READY:
             raise BridgeError(f"the bridge didn't start: status {status}, {payload!r}")
+
+    def restart(self):
+        """Reset the machine and wait for the bridge. The flash, which QEMU keeps in memory, stays as it is, unless it
+        was given as a file: QEMU writes that file again at each reset."""
+        self._command("system_reset")
+        self._ready()
 
     def _pump(self):
         while True:
@@ -90,6 +124,8 @@ class Bridge:
         if self.proc.poll() is None:
             self.proc.kill()
         self.proc.wait()
+        self.qmp.close()
+        self.control.close()
 
     def __enter__(self):
         return self
@@ -102,6 +138,8 @@ class Bridge:
 INSTALL, SESSION_START, SESSION_END, RESET, COMMAND, SELECT, DESELECT, APPLETS, SEED, INTERRUPT, BUDGET, LOAD, START = \
     range(2, 15)
 STACK = 15
+NOT_INSTALLED, INSTALLED, OTHER_DATA, NOT_LOADED = range(4)          # an applet's state in the list
+ALREADY_EXISTS = -139                    # PSA_ERROR_ALREADY_EXISTS
 LOAD_CHUNK = 1024
 LOAD_STATUS = ["OK", "FORMAT", "PROFILE", "LAYOUT", "AREAS", "STORAGE", "ATOMIC", "NATIVE"]
 RESULT_OK, RESULT_ERR, RESULT_TRAP, RESULT_NONE, RESULT_MISUSE = range(5)
@@ -111,25 +149,26 @@ RAW = 2
 
 
 def applets(bridge):
-    """The applets built into the firmware: a list of (name, binding, SHA-256 of the image)."""
+    """The applets built into the firmware: a list of (name, binding, SHA-256 of the image, state)."""
     status, out = bridge.call(APPLETS)
     if status != 0:
         raise BridgeError(f"the applet list: status {status}")
     found, i = [], 0
     while i < len(out):
-        binding, sha, n = out[i], out[i + 1:i + 33], out[i + 33]
-        found.append((out[i + 34:i + 34 + n].decode(), binding, sha))
-        i += 34 + n
+        binding, state, sha, n = out[i], out[i + 1], out[i + 2:i + 34], out[i + 34]
+        found.append((out[i + 35:i + 35 + n].decode(), binding, sha, state))
+        i += 35 + n
     return found
 
 
-def load(bridge, image):
-    """Load an image into the partition's RAM and start it, on new storage, as its only applet (a test build)."""
+def load(bridge, image, keep=False):
+    """Load an image into the partition's RAM and start it as its only applet (a test build), on new storage, or on
+    the storage as it is with keep=True."""
     for off in range(0, len(image), LOAD_CHUNK):
         status, _ = bridge.call(LOAD, struct.pack("<I", off) + image[off:off + LOAD_CHUNK])
         if status != 0:
             raise BridgeError(f"loading the image: status {status}")
-    status, out = bridge.call(START, struct.pack("<I", len(image)))
+    status, out = bridge.call(START, struct.pack("<I", len(image)) + (b"\x01" if keep else b""))
     if status != 0:
         raise BridgeError(f"starting the image: status {status}")
     if out[0] != 0:
@@ -150,7 +189,7 @@ class TfmCard:
             return
         sha = hashlib.sha256(image).digest()
         table = applets(bridge)
-        match = [i for i, (_, _, s) in enumerate(table) if s == sha]
+        match = [i for i, (_, _, s, _) in enumerate(table) if s == sha]
         if not match:
             raise BridgeError("the firmware doesn't hold this image; it holds " + ", ".join(t[0] for t in table))
         self.index, self.binding = match[0], table[match[0]][1]

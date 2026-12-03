@@ -2,8 +2,8 @@
  * cardlang_partition.c - the CARDLANG secure partition: the C VM, one context for each applet built into the firmware
  * (applets.h), on the HAL of TF-M, behind one service (cardlang_tfm.h).
  *
- * At start it opens the storage journal, with one data partition and one key map for each applet, and loads each
- * applet's image. Each applet has its own VM context, HAL context, SESSION and STACK areas and operation contexts,
+ * At start it opens the storage journal, with one data partition, one key map and one install record for each applet,
+ * loads each applet's image, and resumes those that are installed. Each applet has its own VM context, HAL context, SESSION and STACK areas and operation contexts,
  * taken from one arena; the C stack is the partition's, since one applet runs at a time.
  */
 #include <stddef.h>
@@ -32,7 +32,7 @@
 typedef struct {
     cl_vm vm;
     cl_hal hal;
-    bool loaded, deselected;
+    bool loaded, other_data, deselected;
     uint8_t status;                  /* the image's cl_load_status, or CARDLANG_TFM_NO_ROOM */
     uint8_t binding;                 /* 1 ISO 7816, 2 raw (IMG-4) */
 } applet;
@@ -67,6 +67,38 @@ static uint8_t *take(uint32_t n)
     arena_used += n;
     memset(p, 0, n);
     return p;
+}
+
+/* What an install record says is installed: SHA-256 of the applet's name and its storage fingerprint (IMG-14). The
+ * fingerprint alone would let one applet take over the data of another of the same shape. */
+static bool identity(uint32_t i, uint8_t out[CL_TFM_IDENTITY])
+{
+    psa_hash_operation_t op = PSA_HASH_OPERATION_INIT;
+    size_t n = 0;
+    bool ok = psa_hash_setup(&op, PSA_ALG_SHA_256) == PSA_SUCCESS
+              && psa_hash_update(&op, (const uint8_t *)table[i].name, strlen(table[i].name)) == PSA_SUCCESS
+              && psa_hash_update(&op, table[i].image + CL_IMAGE_FINGERPRINT, 32) == PSA_SUCCESS
+              && psa_hash_finish(&op, out, CL_TFM_IDENTITY, &n) == PSA_SUCCESS;
+    (void)psa_hash_abort(&op);
+    return ok && n == CL_TFM_IDENTITY;
+}
+
+/* Resume a loaded applet if it's the one installed (VEX-43). If another is, or if the record can't be read, the
+ * applet isn't available, and its storage stays as it is. */
+static void resume(uint32_t i)
+{
+    applet *p = &apps[i];
+    uint8_t stored[CL_TFM_IDENTITY], mine[CL_TFM_IDENTITY];
+    bool installed = false;
+
+    if (cl_tfm_install_read(&p->hal, &installed, stored) != CL_OK || !identity(i, mine)) {
+        p->loaded = false;
+    } else if (installed && memcmp(stored, mine, sizeof mine) != 0) {
+        p->loaded = false;
+        p->other_data = true;
+    } else if (installed) {
+        (void)cl_vm_resume(&p->vm);
+    }
 }
 
 /* Open the storage and load every applet. The journal formats a region that holds no journal yet (JNL-6). Storage it
@@ -114,6 +146,9 @@ static void start_applets(bool erase)
                          ops, CL_OP_SLOTS * CL_HAL_OP_CTX_SIZE};
         p->status = (uint8_t)cl_vm_load(&p->vm, &cfg, a->image, a->size, &p->hal);
         p->loaded = p->status == CL_LOAD_OK;
+        if (p->loaded) {
+            resume(i);
+        }
     }
 }
 
@@ -234,8 +269,14 @@ static psa_status_t applet_list(const psa_msg_t *msg)
 {
     for (uint32_t i = 0; i < app_count; i++) {
         const cardlang_applet *a = &table[i];
-        uint8_t len = (uint8_t)strlen(a->name), binding = apps[i].loaded ? apps[i].binding : 0;
-        psa_write(msg->handle, 0, &binding, 1);
+        const applet *p = &apps[i];
+        uint8_t len = (uint8_t)strlen(a->name), head[2] = {p->loaded ? p->binding : 0, CARDLANG_TFM_NOT_LOADED};
+        if (p->loaded) {
+            head[1] = p->vm.state == CL_STATE_NOT_INSTALLED ? CARDLANG_TFM_NOT_INSTALLED : CARDLANG_TFM_INSTALLED;
+        } else if (p->other_data) {
+            head[1] = CARDLANG_TFM_OTHER_DATA;
+        }
+        psa_write(msg->handle, 0, head, sizeof head);
         psa_write(msg->handle, 0, a->sha256, 32);
         psa_write(msg->handle, 0, &len, 1);
         psa_write(msg->handle, 0, a->name, len);
@@ -264,16 +305,43 @@ static psa_status_t load_start(const psa_msg_t *msg)
 {
     uint32_t n = (uint32_t)psa_read(msg->handle, 0, req, sizeof req);
 
-    if (n != 4 || le32(req) > LOAD_MAX) {
+    if ((n != 4 && n != 5) || le32(req) > LOAD_MAX) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
     load_entry.size = le32(req);
     table = &load_entry;
-    start_applets(true);
+    start_applets(n == 4 || req[4] != 1);
     psa_write(msg->handle, 0, &apps[0].status, 1);
     return PSA_SUCCESS;
 }
 #endif
+
+/* Install an applet that isn't installed. The install record comes last, so a power cut before it leaves the applet not
+ * installed, whatever else was stored, and the next install starts over. */
+static psa_status_t install(const psa_msg_t *msg, applet *a, uint8_t *data)
+{
+    uint8_t id[CL_TFM_IDENTITY];
+    cl_status s = CL_OK;
+    cl_result r;
+
+    if (!identity((uint32_t)(a - apps), id)) {
+        return PSA_ERROR_GENERIC_ERROR;
+    }
+    if (cl_tfm_hal_clear(&a->hal) != CL_OK) {
+        return PSA_ERROR_STORAGE_FAILURE;
+    }
+    r = cl_vm_install(&a->vm);
+    if (r.kind == CL_RESULT_OK) {
+        s = cl_tfm_install_write(&a->hal, id);
+        if (s == CL_OK) {
+            return respond(msg, a, r, data);
+        }
+        a->vm.state = CL_STATE_NOT_INSTALLED;
+        r.kind = CL_RESULT_NONE;
+    }
+    (void)cl_tfm_hal_clear(&a->hal);                           /* BP-55 */
+    return s == CL_OK || s == CL_FATAL ? respond(msg, a, r, data) : PSA_ERROR_STORAGE_FAILURE;
+}
 
 static psa_status_t serve_applet(const psa_msg_t *msg)
 {
@@ -288,14 +356,7 @@ static psa_status_t serve_applet(const psa_msg_t *msg)
     a = &apps[req[0]];
     switch (msg->type) {
     case CARDLANG_TFM_INSTALL:
-        if (a->vm.state == CL_STATE_NOT_INSTALLED && cl_tfm_hal_clear(&a->hal) != CL_OK) {
-            return PSA_ERROR_STORAGE_FAILURE;
-        }
-        r = cl_vm_install(&a->vm);
-        if (r.kind != CL_RESULT_OK && r.kind != CL_RESULT_MISUSE) {
-            (void)cl_tfm_hal_clear(&a->hal);                   /* BP-55 */
-        }
-        return respond(msg, a, r, data);
+        return a->vm.state == CL_STATE_NOT_INSTALLED ? install(msg, a, data) : PSA_ERROR_ALREADY_EXISTS;
     case CARDLANG_TFM_SESSION_START:
         a->deselected = false;
         return respond(msg, a, cl_vm_session_start(&a->vm), data);

@@ -37,11 +37,11 @@ TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> vm/tfm/build.sh <build
 `CARDLANG_TFM_TEST=ON` makes a build for the test harness. It's off by default, and a product must never have it, because it lets the normal world erase the storage, run images of its own and predict every key. It adds:
 
 - **the test hooks** of `cl_hal_test.h`, as calls of the service: the seed of a deterministic generator, which then makes the random bytes and the keys, and a power cut at a commit;
-- **images loaded at run time:** two calls take an image into a 32 KiB buffer and start it, on erased storage, in place of the applets built in. They authenticate nothing, so they aren't a way to install applets on a device;
+- **images loaded at run time:** two calls take an image into a 32 KiB buffer and start it, on erased storage, in place of the applets built in. They can also start it on the storage as it is, as a firmware update would. They authenticate nothing, so they aren't a way to install applets on a device;
 - **the HAL check,** which erases the storage, and calls that read the instructions and the stack used;
 - **the test-only catalog** (`card.test.*`, V-33), which the corpus uses.
 
-The build without it isn't a product yet either. TF-M's development defaults are on: dummy provisioning, a fixed seed for its random generator, and MCUboot's example signing keys. And an applet's installation doesn't survive a restart (below).
+The build without it isn't a product yet either. TF-M's development defaults are on: dummy provisioning, a fixed seed for its random generator, and MCUboot's example signing keys.
 
 The first build downloads what TF-M's own build fetches: MCUboot, TF-PSA-Crypto, QCBOR, t_cose and CMSIS. The images end up in `<build folder>/spe/bin/bl2.axf`, which is MCUboot, and `<build folder>/ns/bin/tfm_s_ns_signed.bin`, the signed secure and non-secure images.
 
@@ -55,6 +55,12 @@ It boots the images on QEMU and calls the partition through the bridge. A build 
 
 ```bash
 python3 tests/tfm_production.py <build folder> examples/device-vault examples/piv
+```
+
+Both builds have the check of restarts, again with the same projects, the device vault first. It resets the machine, and checks that installed applets are still installed, with their data and keys:
+
+```bash
+python3 tests/tfm_restart.py <build folder> examples/device-vault examples/piv
 ```
 
 The other checks need a test build. With the C VM built for the host (`vm/c/README.md`), the HAL check compares the HAL on TF-M with the host HAL:
@@ -86,14 +92,17 @@ Each call is a `psa_call` whose type names the operation (`include/cardlang_tfm.
 - **The response** is the binding's: for an applet with the raw binding, the envelope of BP-53; for ISO 7816, the data and the status word (BP-51).
 - **A second output,** for the test harness, gives the VM's result: its kind, category and code, such as the kind of a trap, which the envelope doesn't show.
 - **Each applet** has its own VM and HAL contexts, storage and keys (HAL-5), and its SESSION, STACK and operation areas in one arena of 16 KiB. The VM's C stack is the partition's, since one applet runs at a time.
-- **Installing** gives the applet a new, zeroed partition with no keys, and runs `on_install`. **An applet stays installed only while the firmware runs.** After a restart, every applet is as if never installed, and installing it again erases its data and keys: the VM has no entry that resumes an applet without running `on_install`. It doesn't show on QEMU, whose flash is new at every start, and it must be solved before this runs on a device.
+- **Installing** gives the applet a new, zeroed partition with no keys, runs `on_install`, and then writes the applet's *install record*, in one atomic update. If the power goes before that, the applet isn't installed, and the next install starts over. An applet that is installed stays as it is, and the call fails with `PSA_ERROR_ALREADY_EXISTS`. Nothing removes an applet's data from a device.
+- **At a start,** an applet with an install record is resumed: it's installed, with its data and keys, and has no session (VEX-43). The record holds a SHA-256 of the applet's name and its storage fingerprint (IMG-14). So a new version of an applet in new firmware takes over the data if it stores the same data, and otherwise it isn't available and the data stays. The name keeps one applet from taking over the data of another. It's the image's file name, so it must stay the same from one firmware to the next.
+- **The list of applets** gives each one's state: not installed, installed, or not available, because the data isn't its own or because it couldn't be loaded.
+- **A firmware update can't change the applets' storage yet.** The journal's layout covers every applet's partitions, so firmware with more or fewer applets, or with one that needs more persistent storage, finds a journal for other partitions, and no applet starts.
 - **Storage:** the journal formats a region that holds no journal yet. Storage it can't use, such as a journal for other applets' partitions, stays as it is, and no applet starts (JNL-24).
 
 ## The HAL
 
 The HAL of `vm/hal.md`, for the applications in the partition:
 
-- **Storage:** the storage journal (`vm/journal.md`) on CARDLANG_FLASH's region. Each application has two journal partitions, its data and its key map.
+- **Storage:** the storage journal (`vm/journal.md`) on CARDLANG_FLASH's region. Each application has two journal partitions: its data, and its key map followed by its install record. The record is a state byte, 7 reserved bytes and the 32 bytes that say what is installed.
 - **Keys:** PSA keys of TF-M's crypto service, whose material never enters the partition. Persistent keys are PSA persistent keys, in a range of identifiers for each application, named by the key map (JNL-26), so that they join transactions; volatile and command keys are PSA volatile keys. Each key's policy allows every use the profile makes of its type: an AES key serves CBC and GCM, and a P-256 private key ECDSA and ECDH, through PSA's enrollment algorithm.
 - **Cryptography and randomness:** the crypto service, through the PSA Crypto API. Inputs go to it in chunks, so their size isn't bounded by its buffers.
 - **The test hooks,** in a test build: the host HAL's deterministic generator, which then also makes every key the HAL generates, so that the two HALs compute the same results, and the power cut at a commit.
@@ -102,31 +111,31 @@ The HAL of `vm/hal.md`, for the applications in the partition:
 
 ## Figures
 
-Measured on 2026-12-02 for Cortex-M33, with Arm GNU Toolchain 14.3.rel1, the device vault, FIDO2 and PIV, and no test calls, optimised for size (`MinSizeRel`). Code is each object file's, with its constants, before linking.
+Measured on 2026-12-03 for Cortex-M33, with Arm GNU Toolchain 14.3.rel1, the device vault, FIDO2 and PIV, and no test calls, optimised for size (`MinSizeRel`). Code is each object file's, with its constants, before linking.
 
 | Code | Bytes |
 |---|---|
-| The VM: interpreter and native library | 14,216 |
+| The VM: interpreter and native library | 14,242 |
 | The storage journal | 9,130 |
-| The HAL on TF-M | 6,048 |
-| The partition's service | 1,365 |
+| The HAL on TF-M | 6,266 |
+| The partition's service | 1,705 |
 | CARDLANG_FLASH | 424 |
-| **Total** | **31,183** |
+| **Total** | **31,767** |
 
-The three applets' images take 17,440 bytes more: 5,307 for the device vault, 7,478 for FIDO2 and 4,655 for PIV. Debug information would add 27,489, which is why the build refuses it. The whole secure image, with TF-M, its crypto service and the applets, takes 155 KB of flash and 110 KB of RAM.
+The three applets' images take 17,440 bytes more: 5,307 for the device vault, 7,478 for FIDO2 and 4,655 for PIV. Debug information would add 27,489, which is why the build refuses it. The whole secure image, with TF-M, its crypto service and the applets, takes 156 KB of flash and 110 KB of RAM.
 
 | RAM of the CARDLANG partition | Bytes |
 |---|---|
-| Four applet slots, of 5,924: a VM context (252), a HAL context (5,668, of which 4,096 hold one result) | 23,696 |
+| Four applet slots, of 5,928: a VM context (252), a HAL context (5,668, of which 4,096 hold one result) | 23,712 |
 | The arena: the applets' SESSION, STACK and operation areas | 16,384 |
 | The journal and its flash | 6,492 |
 | A request and a response, of 3,080 | 6,160 |
 | The C stack | 8,192 |
-| **Total,** with 8 bytes of counters | **60,932** |
+| **Total,** with 8 bytes of counters | **60,948** |
 
 CARDLANG_FLASH adds 1,792, its stack included. These are choices, not needs: the slots, the arena, the message size and the result buffer are settings, and the three applets use less than 2 KiB of the arena.
 
-**The stack:** the partition used at most 4,680 of its 8,192 bytes, over the whole of `tests/tfm_suite.py`, which fills the stack with a pattern at the start and looks for the deepest byte changed. That's a test build, optimised for speed, and a measure of what the tests reach rather than a bound.
+**The stack:** the partition used at most 4,688 of its 8,192 bytes, over the whole of `tests/tfm_suite.py`, which fills the stack with a pattern at the start and looks for the deepest byte changed. That's a test build, optimised for speed, and a measure of what the tests reach rather than a bound.
 
 ## The bridge's frames
 

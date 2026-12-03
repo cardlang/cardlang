@@ -1,6 +1,6 @@
 # VM11 — Restarts and security resets: detailed sub-plan
 
-Planned 2026-12-02, at the user's request, after VM10. An applet must survive a restart of the device, and a security reset must clear every applet, as the specification asks. Both must work before the VM runs on hardware. The user agreed R3 and R5 on 2026-12-02, and the other decisions in §3 by starting the work on 2026-12-03. They are V-57 to V-60 in `vm/decisions.md`. Steps 1 and 2 are done (§8).
+Planned 2026-12-02, at the user's request, after VM10. An applet must survive a restart of the device, and a security reset must clear every applet, as the specification asks. Both must work before the VM runs on hardware. The user agreed R3 and R5 on 2026-12-02, and the other decisions in §3 by starting the work on 2026-12-03. They are V-57 to V-60 in `vm/decisions.md`. Steps 1 to 3 are done (§8).
 
 ## 1. What is wrong today
 
@@ -121,3 +121,12 @@ Steps 1 and 2 touch no TF-M code and can be checked by `run_checks` alone. Each 
 - **On `tfm` the runner skips both,** and prints SKIP for them, until step 5 gives that backend the step (`backends.NO_RESTART`).
 - **The seeded generator goes on over a restart** on these backends, so it doesn't repeat what it gave before. `tfm` will need a new seed for that (§4.3).
 - **`tests/restart_check.py`** keeps what a scenario can't show: the fingerprint, and the calls that must be refused.
+
+**Step 3, 2026-12-03: done.**
+- **The install record** is 40 bytes after each applet's key map. Clearing an applet zeroes the record and the key map first, in one update, and the data after, so a clear that is cut short leaves the applet not installed.
+- **At a start** the partition compares the record with the applet's own identity, and resumes it or leaves it unavailable. An unreadable record makes it unavailable too.
+- **Installing an installed applet** returns `PSA_ERROR_ALREADY_EXISTS`, so a caller that never got the first answer can tell.
+- **The applet list** has a state for each applet: not installed, installed, other data, not loaded.
+- **Two things from step 5 came early,** since nothing could be tested without them: `Bridge.restart()` resets QEMU through its QMP connection, and the test build's START call can keep the storage.
+- **`tests/tfm_restart.py`** runs on both builds. It already covers most of step 6: the vault's key over two restarts, the refused second install, and new versions with the same and with other stored data. Step 6 still has the power cuts during an install and the sessions of two applets.
+- **Until step 4,** an install whose record can't be written is cleared, and reports no result or a storage failure.

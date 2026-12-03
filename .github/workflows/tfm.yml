@@ -106,3 +106,7 @@ jobs:
         run: uv run python -I tests/tfm_suite.py
       - name: Check the build without the test calls
         run: python3 tests/tfm_production.py "$RUNNER_TEMP/build-production" $APPLETS
+      - name: Restart the device, on both builds
+        run: |
+          python3 tests/tfm_restart.py "$RUNNER_TEMP/build" $APPLETS
+          python3 tests/tfm_restart.py "$RUNNER_TEMP/build-production" $APPLETS

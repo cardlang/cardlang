@@ -57,11 +57,11 @@ def main():
             status, _ = bridge.call(op, bytes(8))
             check(f"{name} is refused", status == PSA_ERROR_NOT_SUPPORTED, f"status {status}")
         table = tfm.applets(bridge)
-        check("every applet starts from blank flash", len(table) == len(args.projects) and all(b for _, b, _ in table), table)
+        check("every applet starts from blank flash", len(table) == len(args.projects) and all(b for _, b, _, _ in table), table)
 
     with start(flash=other) as bridge:
         table = tfm.applets(bridge)
-        check("no applet starts on a journal for other partitions",all(b == 0 for _, b, _ in table), table)
+        check("no applet starts on a journal for other partitions",all(b == 0 for _, b, _, _ in table), table)
 
     for d in args.projects:
         files, binding = project.program_files(d), (project.load(d) or {}).get("binding")

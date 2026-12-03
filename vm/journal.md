@@ -644,7 +644,7 @@ There's no static wear leveling: a page that never changes stays in its sector. 
 | Choice | Constraint |
 |---|---|
 | The flash: sector size, program unit, erase value | The part's (JNL-1). A sector holds a page header and two confirmations, or a log header and more than one largest record, and is at most 64 KB, the range of a retry record's offset |
-| The partitions and their sizes | One data partition per application, as large as its image's persistent size, and one key map per application, of 8 bytes per persistent key (JNL-4, JNL-26) |
+| The partitions and their sizes | One data partition per application, as large as its image's persistent size, and one key map per application, of 8 bytes per persistent key (JNL-4, JNL-26). A platform can keep records of its own after a key map, such as what is installed (VEX-43) |
 | Log sectors *L* | At least 4 |
 | Spares *k* | At least 1 |
 | Staging buffer size *Z* | At least 1 byte and at most 65,535, the segment's length field. The largest record must leave room in a log sector: *R* < log sector payload, so that *u* > 0 |

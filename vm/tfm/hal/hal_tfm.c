@@ -15,6 +15,7 @@
 #define HMAC PSA_ALG_HMAC(PSA_ALG_SHA_256)
 #define TRY(x) do { cl_status s_ = (x); if (s_ != CL_OK) return s_; } while (0)
 #define MAP_SIZE (CL_TFM_PKEYS * CL_TFM_MAP_ENTRY)
+#define META_SIZE (MAP_SIZE + CL_TFM_RECORD)     /* the second journal partition: the key map, then the install record */
 
 static uint32_t min32(uint32_t a, uint32_t b) { return a < b ? a : b; }
 
@@ -95,8 +96,8 @@ cl_status cl_tfm_store_open(cl_tfm_store *st, const uint32_t *sizes, uint32_t ap
     st->layout.part_count = 2u * apps;
     for (uint32_t a = 0; a < apps; a++) {
         st->layout.part_sizes[2u * a] = sizes[a] ? sizes[a] : 1u;
-        st->layout.part_sizes[2u * a + 1u] = MAP_SIZE;
-        total += st->layout.part_sizes[2u * a] + MAP_SIZE;
+        st->layout.part_sizes[2u * a + 1u] = META_SIZE;
+        total += st->layout.part_sizes[2u * a] + META_SIZE;
     }
     st->layout.log_sectors = 8; st->layout.spares = 1; st->layout.staging = 256;
     st->layout.index_entries = 128; st->layout.allowance = 64; st->layout.capacity = 0;
@@ -193,17 +194,40 @@ cl_status cl_tfm_hal_clear(cl_hal *hal) {
     TRY(up(hal));
     if (hal->in_txn || hal->update.open || step == 0) return CL_FATAL;
     memset(hal->chunk, 0, sizeof hal->chunk);
+    TRY(jst(st, cl_journal_update_begin(&st->journal, data + 1u, 0, META_SIZE)));     /* first: not installed, no keys */
+    TRY(jst(st, cl_journal_update_write(&st->journal, 0, hal->chunk, META_SIZE)));
+    TRY(jst(st, cl_journal_update_end(&st->journal)));
     for (uint32_t off = 0; off < hal->size; off += step) {
         uint32_t k = min32(hal->size - off, step);
         TRY(jst(st, cl_journal_update_begin(&st->journal, data, off, k)));
         TRY(jst(st, cl_journal_update_write(&st->journal, off, hal->chunk, k)));
         TRY(jst(st, cl_journal_update_end(&st->journal)));
     }
-    TRY(jst(st, cl_journal_update_begin(&st->journal, data + 1u, 0, MAP_SIZE)));
-    TRY(jst(st, cl_journal_update_write(&st->journal, 0, hal->chunk, MAP_SIZE)));
-    TRY(jst(st, cl_journal_update_end(&st->journal)));
     drop_volatile(hal);
     return load_map(hal);                                       /* no keys: the sweep destroys them all */
+}
+
+/* ------------------------------------------------------------------ the install record */
+
+cl_status cl_tfm_install_read(cl_hal *hal, bool *installed, uint8_t identity[CL_TFM_IDENTITY]) {
+    uint8_t b[CL_TFM_RECORD];
+    TRY(up(hal));
+    TRY(jst(hal->store, cl_journal_read(&hal->store->journal, 2u * hal->app + 1u, MAP_SIZE, b, sizeof b)));
+    if (b[0] > 1) return CL_FATAL;
+    *installed = b[0] == 1;
+    memcpy(identity, b + 8, CL_TFM_IDENTITY);
+    return CL_OK;
+}
+
+cl_status cl_tfm_install_write(cl_hal *hal, const uint8_t identity[CL_TFM_IDENTITY]) {
+    cl_tfm_store *st = hal->store;
+    uint8_t b[CL_TFM_RECORD] = {1};
+    TRY(up(hal));
+    if (hal->in_txn || hal->update.open) return CL_FATAL;
+    memcpy(b + 8, identity, CL_TFM_IDENTITY);
+    TRY(jst(st, cl_journal_update_begin(&st->journal, 2u * hal->app + 1u, MAP_SIZE, sizeof b)));
+    TRY(jst(st, cl_journal_update_write(&st->journal, MAP_SIZE, b, sizeof b)));
+    return jst(st, cl_journal_update_end(&st->journal));
 }
 
 /* ------------------------------------------------------------------ storage (HAL-15 to HAL-20) */
