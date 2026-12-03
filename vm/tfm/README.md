@@ -81,7 +81,7 @@ python3 tests/tfm_applets.py run <build folder> examples/device-vault examples/p
 CARDLANG_TFM_BUILD=<build folder> uv run python -I tests/tfm_suite.py
 ```
 
-It runs the scenario corpus, the device vault's, FIDO2's and PIV's own checks, and the example scenarios. One of them runs alone with, for example, `uv run python -I examples/piv/check.py . --backend tfm`.
+It runs the scenario corpus, the device vault's, FIDO2's and PIV's own checks, and the example scenarios, up to 8 at a time (`--jobs`), each on QEMUs of its own. One of them runs alone with, for example, `uv run python -I examples/piv/check.py . --backend tfm`.
 
 The CI workflow `.github/workflows/tfm.yml` makes both builds, with the device vault, FIDO2 and PIV, and runs all of these on every change to the VM, the partition, the compiler, the examples or the corpus.
 

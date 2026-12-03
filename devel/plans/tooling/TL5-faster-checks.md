@@ -1,6 +1,6 @@
 # TL5 — Faster checks: a quick run and a full run
 
-Planned 2026-12-03, at the user's request: the checks take so long that they slow development down. The user agreed to it the same day. Steps 1 to 4 are done (§10).
+Planned 2026-12-03, at the user's request: the checks take so long that they slow development down. The user agreed to it the same day. Steps 1 to 5 and 7 are done (§10). Step 6 needs a run on GitHub.
 
 ## 1. The goal
 
@@ -115,3 +115,7 @@ The runner used to report a failed test as a crash of the checker as well, and t
 **Step 3, 2026-12-03: done.** `compiler.compile_image` gives the image of `compile_files`, and keeps it for the process. The Python VM's card, the C VM's and `tfm`'s use it. `clc` and the checks of the compiler still call `compile_files`, which compiles every time. The test P-256 and ECDSA use Python's own modular inverse, and agree with `cryptography` on 305 scalars. With steps 1 to 3, the full run takes 49 to 61 seconds and the quick run 6 to 13, over two runs of each. The journal's model is now the row that everything else waits for.
 
 **Step 4, 2026-12-03: done.** `journal_check.py --part I/N` does every N-th run of each layout, so the rows take about the same time, which one row per layout would not. The model has four rows and the C journal two. With the runs replaced by a recorder, the parts did exactly the runs of the whole, once each, for 2, 3, 4 and 7 parts. The slowest row, `card_check.py`, now starts first. Run in turn, three times each, the full run took 68 to 69 seconds before this step and 41 to 52 after it.
+
+**Step 5, 2026-12-03: done.** `tfm_suite.py` runs up to 8 tests at a time, and each runtime test of the corpus is one of its own. On the development machine it takes 65 seconds instead of 149, over the same 48 runs of QEMU. With 4 at a time it takes 70, so the rest is mostly the applets' own checks, each of which uses one QEMU after another. A test must now also report at least one PASS, so that a name that matches nothing can't pass. The other TF-M checks passed too, with the image reuse of step 3.
+
+**Step 7, 2026-12-03: done** with each step: `tests/README.md` has both runs and when to use each, and says when to run the TF-M checks.
