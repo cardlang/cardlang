@@ -1,4 +1,4 @@
-// The self-test of the extension's own setup, run outside VS Code: by CI on Windows, macOS and Linux, and by hand.
+// The self-test of the extension's own setup, run outside VS Code: by CI on Windows and Linux, and by hand.
 //
 //   node selftest.js <extension> [<storage>]
 //
