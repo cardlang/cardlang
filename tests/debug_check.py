@@ -8,9 +8,11 @@
 4. The sample tests/testdata/semantic-sample.card has exactly its declared parameters and locals, with their
    types, and a breakpoint offset for each statement line.
 5. Traps report their statement: run-001's overflow and underflow, on lines 15 and 19.
+6. compile_image, which the backends use and which compiles a program once in a process, gives what compile_files
+   gives, and compiles again when the source or an option has changed.
 Usage: uv run python -I tests/debug_check.py .
 """
-import sys, pathlib, hashlib
+import sys, pathlib, hashlib, tempfile
 from cardlang.harness import backends, scenario
 from cardlang.compiler import compiler, typer
 from cardlang.bytecode import disasm, debuginfo, isa
@@ -92,6 +94,14 @@ def main(repo):
         positions.append((r, (pathlib.Path(p[0]).name, p[1]) if p else None))
     check("traps report their statement", positions == [(("trap", "OVERFLOW"), ("program.card", 15)), (("trap", "UNDERFLOW"), ("program.card", 19))],
           str(positions))
+    with tempfile.TemporaryDirectory() as tmp:
+        f = pathlib.Path(tmp) / "sample.card"; text = sample.read_text(encoding="utf-8"); wrong = []
+        for source in (text, text.replace("first: LIMIT", "first: 7"), text):
+            f.write_text(source, encoding="utf-8")
+            for options in ({}, {"debug": False}, {"binding": "raw"}):
+                want = compiler.compile_files([f], **options).image
+                if [compiler.compile_image([f], **options) for _ in range(2)] != [want, want]: wrong.append(options)
+        check("compile_image gives the image of the source as it is now", not wrong, str(wrong))
     print("ALL PASS" if ok else "FAILURES")
     return ok
 

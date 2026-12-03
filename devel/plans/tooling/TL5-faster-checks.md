@@ -1,6 +1,6 @@
 # TL5 — Faster checks: a quick run and a full run
 
-Planned 2026-12-03, at the user's request: the checks take so long that they slow development down. The user agreed to it the same day. Steps 1 and 2 are done (§10).
+Planned 2026-12-03, at the user's request: the checks take so long that they slow development down. The user agreed to it the same day. Steps 1 to 3 are done (§10).
 
 ## 1. The goal
 
@@ -111,3 +111,5 @@ A prototype outside the repository did steps 1 to 4 and ran every row. Nothing f
 The runner used to report a failed test as a crash of the checker as well, and to count it up to three times. It now counts each failed test once.
 
 **Step 2, 2026-12-03: done.** The stand-in reader tells a timeout from a closed connection, and with that the old tap check failed. `tap()` now waits until the link has closed the connection, and counts its time from there. A new check taps the card during a command that takes longer than the tap. Before the fix, such a tap was lost for users too, for example while the debugger was stopped in an applet. The same mistake about timeouts was in two other checks, of `clc card` and of the debug adapter, whose taps did work.
+
+**Step 3, 2026-12-03: done.** `compiler.compile_image` gives the image of `compile_files`, and keeps it for the process. The Python VM's card, the C VM's and `tfm`'s use it. `clc` and the checks of the compiler still call `compile_files`, which compiles every time. The test P-256 and ECDSA use Python's own modular inverse, and agree with `cryptography` on 305 scalars. With steps 1 to 3, the full run takes 49 to 61 seconds and the quick run 6 to 13, over two runs of each. The journal's model is now the row that everything else waits for.

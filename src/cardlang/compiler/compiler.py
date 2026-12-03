@@ -4,7 +4,7 @@ Stages: accept (pltcheck) -> parse and type (typer.py) -> lay out -> generate ->
 else is optimised (V-32). Usage:
     uv run python -I -m cardlang.compiler.compiler <program dir or .card file> [-o image.bin] [--report]
 """
-import sys, hashlib, pathlib, struct
+import sys, functools, hashlib, pathlib, struct
 from cardlang.bytecode import isa
 from cardlang.compiler import typer
 from cardlang.front import pltcheck
@@ -921,6 +921,16 @@ def compile_files(files, binding=None, fragment=False, debug=True):
     toks = sum((lex(f.read_bytes(), str(f)) for f in files), [])
     if fragment: toks = toks + lex(hepcheck.SCAFFOLD, "<scaffold>")
     c = Compiler(toks, binding); c.debug = debug; c.compile(); return c
+
+def compile_image(files, binding=None, fragment=False, debug=True):
+    """The image of compile_files, for the backends that run it. Within one process, a program that was compiled before
+    isn't compiled again: the checks load the same applets many times. The sources' names and contents, as they are now,
+    decide whether it's the same program."""
+    return _image(tuple((str(f), pathlib.Path(f).read_bytes()) for f in files), binding, fragment, debug)
+
+@functools.lru_cache(maxsize=64)
+def _image(sources, binding, fragment, debug):
+    return bytes(compile_files([name for name, _ in sources], binding, fragment, debug).image)
 
 if __name__ == "__main__":
     from cardlang.front.lexcheck import header
