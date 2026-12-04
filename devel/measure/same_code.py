@@ -76,7 +76,7 @@ def compare(name, before, after, objdump):
 
 
 def flags(root, folder):
-    c = root / "vm" / "c"
+    c = layout.at(root).vm_c
     include = [c / d for d in ("include", "src", "journal", "hal-host", "test")]
     common = ["-std=c11", "-Os", "-fno-common", "-w", *(f"-I{d}" for d in include)]
     if folder in ON_DEVICE:
@@ -91,8 +91,8 @@ def build(compiler, root, out):
     shim.mkdir(parents=True)
     (shim / "string.h").write_text(cvm_measure.SHIM, encoding="utf-8")
     objects = {}
-    for source in sorted((root / "vm" / "c").rglob("*.c")):
-        name = source.relative_to(root / "vm" / "c")
+    for source in sorted(layout.at(root).vm_c.rglob("*.c")):
+        name = source.relative_to(layout.at(root).vm_c)
         if name.parts[0].startswith("build"):
             continue
         for target, options in (cvm_measure.TARGETS if name.parts[0] in ON_DEVICE else HOST).items():
