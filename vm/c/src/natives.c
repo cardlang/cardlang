@@ -228,61 +228,64 @@ static int emit(cl_vm *vm, uint32_t o, uint32_t cap, const uint8_t *head, uint32
 }
 
 /* ------------------------------------------------------------------ byte access for the codecs */
+#define SOURCE_CACHE 32u
 typedef struct {
 	cl_vm *vm;
-	const uint8_t *p;
-	uint32_t off, len;
+	const uint8_t *memory;
+	uint32_t storage_offset;
+	uint32_t length;
 	int trap;
-	bool cached;
-	uint32_t base;
-	uint8_t cache[32];
-} src;
+	bool is_cached;
+	uint32_t cache_start;
+	uint8_t cache[SOURCE_CACHE];
+} byte_source;
 
-static int src_open(cl_vm *vm, uint32_t a, uint32_t n, src *s)
+static int source_open(cl_vm *vm, uint32_t address, uint32_t length, byte_source *source)
 {
-	memset(s, 0, sizeof *s);
-	s->vm = vm;
-	s->len = n;
-	if (CL_TAG(a) == CL_R_PERSISTENT) {
-		s->off = CL_OFF(a);
+	memset(source, 0, sizeof *source);
+	source->vm = vm;
+	source->length = length;
+	if (CL_TAG(address) == CL_R_PERSISTENT) {
+		source->storage_offset = CL_OFF(address);
 		return 0;
 	}
-	s->p = cl_region(vm, a, n, false);
-	return s->p ? 0 : CL_TRAP_VM;
+	source->memory = cl_region(vm, address, length, false);
+	return source->memory ? 0 : CL_TRAP_VM;
 }
 
 /* Byte i < len. A failed persistent read is recorded in s->trap, which the caller checks first. */
-static uint8_t at(src *s, uint32_t i)
+static uint8_t source_byte(byte_source *source, uint32_t index)
 {
-	if (s->p) {
-		return s->p[i];
+	if (source->memory) {
+		return source->memory[index];
 	}
-	uint32_t b = i & ~31u;
-	if (!s->cached || b != s->base) {
-		uint32_t k = s->len - b < 32u ? s->len - b : 32u;
-		int t = st(cl_hal_read(s->vm->hal, s->off + b, s->cache, k));
-		if (t) {
-			s->trap = t;
+	uint32_t chunk = index & ~(SOURCE_CACHE - 1u);
+	if (!source->is_cached || chunk != source->cache_start) {
+		uint32_t chunk_length = source->length - chunk < SOURCE_CACHE ? source->length - chunk : SOURCE_CACHE;
+		int result =
+			st(cl_hal_read(source->vm->hal, source->storage_offset + chunk, source->cache, chunk_length));
+		if (result) {
+			source->trap = result;
 			return 0;
 		}
-		s->base = b;
-		s->cached = true;
+		source->cache_start = chunk;
+		source->is_cached = true;
 	}
-	return s->cache[i - b];
+	return source->cache[index - chunk];
 }
 
-static int src_close(src *s, int r)
+static int source_close(byte_source *source, int result)
 {
-	memset(s->cache, 0, sizeof s->cache);
-	return s->trap ? s->trap : r;
+	memset(source->cache, 0, sizeof source->cache);
+	return source->trap ? source->trap : result;
 }
 
 /* Python's UTF-8 decoder: shortest forms only, no surrogates, nothing above U+10FFFF. */
-static bool utf8_ok(src *s, uint32_t i, uint32_t n)
+static bool utf8_ok(byte_source *s, uint32_t i, uint32_t n)
 {
 	uint32_t end = i + n;
 	while (i < end) {
-		uint8_t b = at(s, i), lo = 0x80, hi = 0xBF;
+		uint8_t b = source_byte(s, i), lo = 0x80, hi = 0xBF;
 		uint32_t k;
 		if (b < 0x80) {
 			i++;
@@ -312,12 +315,12 @@ static bool utf8_ok(src *s, uint32_t i, uint32_t n)
 		if (k > end - i - 1) {
 			return false;
 		}
-		uint8_t c = at(s, i + 1);
+		uint8_t c = source_byte(s, i + 1);
 		if (c < lo || c > hi) {
 			return false;
 		}
 		for (uint32_t j = 2; j <= k; j++) {
-			if ((at(s, i + j) & 0xC0) != 0x80) {
+			if ((source_byte(s, i + j) & 0xC0) != 0x80) {
 				return false;
 			}
 		}
@@ -328,184 +331,213 @@ static bool utf8_ok(src *s, uint32_t i, uint32_t n)
 
 /* ------------------------------------------------------------------ CBOR (BP-34 to BP-40;
  * src/cardlang/platform/testcbor.py) */
-static int cbor_read_head(src *s, uint32_t i, uint8_t *major, uint64_t *val, uint32_t *size)
+enum {
+	CBOR_UNSIGNED = 0,
+	CBOR_NEGATIVE = 1,
+	CBOR_BYTES = 2,
+	CBOR_TEXT = 3,
+	CBOR_ARRAY = 4,
+	CBOR_MAP = 5,
+	CBOR_TAG = 6,
+	CBOR_SIMPLE = 7
+};
+enum {
+	ADDITIONAL_1_BYTE = 24,
+	ADDITIONAL_2_BYTES = 25,
+	ADDITIONAL_4_BYTES = 26,
+	ADDITIONAL_8_BYTES = 27,
+	ADDITIONAL_MASK = 31
+};
+enum {
+	SIMPLE_FALSE = 20,
+	SIMPLE_UNDEFINED = 23
+};
+#define MAJOR_SHIFT 5
+
+static int cbor_read_head(byte_source *source, uint32_t position, uint8_t *major, uint64_t *argument, uint32_t *size)
 {
-	if (i >= s->len) {
+	if (position >= source->length) {
 		return ERR(CL_ERR_MALFORMED);
 	}
-	uint8_t ib = at(s, i), ai = ib & 31u;
-	*major = (uint8_t)(ib >> 5);
-	if (*major == 7) {
-		if (ai >= 20 && ai <= 23) {
-			*val = ai;
+	uint8_t initial = source_byte(source, position), additional = initial & ADDITIONAL_MASK;
+	*major = (uint8_t)(initial >> MAJOR_SHIFT);
+	if (*major == CBOR_SIMPLE) {
+		if (additional >= SIMPLE_FALSE && additional <= SIMPLE_UNDEFINED) {
+			*argument = additional;
 			*size = 1;
 			return 0;
 		}
-		return ERR((ai >= 25 && ai <= 27) ? CL_ERR_UNSUPPORTED : CL_ERR_MALFORMED); /* floats; the rest */
+		return ERR((additional >= ADDITIONAL_2_BYTES && additional <= ADDITIONAL_8_BYTES)
+				   ? CL_ERR_UNSUPPORTED
+				   : CL_ERR_MALFORMED); /* floats; the rest */
 	}
-	if (ai < 24) {
-		*val = ai;
+	if (additional < ADDITIONAL_1_BYTE) {
+		*argument = additional;
 		*size = 1;
 		return 0;
 	}
-	if (ai > 27) {
+	if (additional > ADDITIONAL_8_BYTES) {
 		return ERR(CL_ERR_MALFORMED); /* reserved, indefinite length */
 	}
-	uint32_t n = 1u << (ai - 24);
-	if (n > s->len - i - 1) {
+	uint32_t length = 1u << (additional - ADDITIONAL_1_BYTE);
+	if (length > source->length - position - 1) {
 		return ERR(CL_ERR_MALFORMED);
 	}
-	uint64_t v = 0;
-	for (uint32_t k = 0; k < n; k++) {
-		v = (v << 8) | at(s, i + 1 + k);
+	uint64_t value = 0;
+	for (uint32_t i = 0; i < length; i++) {
+		value = (value << 8) | source_byte(source, position + 1 + i);
 	}
-	if (v < (n == 1 ? 24u : (1ull << (4 * n)))) {
+	if (value < (length == 1 ? (uint64_t)ADDITIONAL_1_BYTE : (1ull << (4 * length)))) {
 		return ERR(CL_ERR_MALFORMED); /* not the shortest form */
 	}
-	*val = v;
-	*size = 1 + n;
+	*argument = value;
+	*size = 1 + length;
 	return 0;
 }
 
-static uint64_t sat_add(uint64_t p, uint64_t v, uint64_t cap)
+static uint64_t sat_add(uint64_t pending, uint64_t more, uint64_t limit)
 {
-	return (v > cap || p > cap - v) ? cap : p + v;
+	return (more > limit || pending > limit - more) ? limit : pending + more;
 }
 
-static int cbor_skip(src *s, uint32_t *end)
+static int cbor_skip(byte_source *source, uint32_t *end)
 {
 	/* Items still to read. Each takes at least a byte, so a count above len + 1 fails exactly as a larger one. */
-	uint64_t pending = 1, cap = (uint64_t)s->len + 1;
-	uint32_t pos = 0;
+	uint64_t pending = 1, limit = (uint64_t)source->length + 1;
+	uint32_t position = 0;
 	while (pending) {
 		uint8_t major;
-		uint64_t val;
+		uint64_t argument;
 		uint32_t size;
-		TRY(cbor_read_head(s, pos, &major, &val, &size));
-		pos += size;
+		TRY(cbor_read_head(source, position, &major, &argument, &size));
+		position += size;
 		pending--;
-		if (major == 2 || major == 3) {
-			if (val > s->len - pos) {
+		if (major == CBOR_BYTES || major == CBOR_TEXT) {
+			if (argument > source->length - position) {
 				return ERR(CL_ERR_MALFORMED);
 			}
-			pos += (uint32_t)val;
-		} else if (major == 4) {
-			pending = sat_add(pending, val, cap);
-		} else if (major == 5) {
-			pending = sat_add(pending, val > cap ? cap : 2 * val, cap);
-		} else if (major == 6) {
-			pending = sat_add(pending, 1, cap);
+			position += (uint32_t)argument;
+		} else if (major == CBOR_ARRAY) {
+			pending = sat_add(pending, argument, limit);
+		} else if (major == CBOR_MAP) {
+			pending = sat_add(pending, argument > limit ? limit : 2 * argument, limit);
+		} else if (major == CBOR_TAG) {
+			pending = sat_add(pending, 1, limit);
 		}
 	}
-	*end = pos;
+	*end = position;
 	return 0;
 }
 
 /* Is [a0, a1) bytewise less than [b0, b1)? */
-static bool less(src *s, uint32_t a0, uint32_t a1, uint32_t b0, uint32_t b1)
+static bool less(byte_source *source, uint32_t first, uint32_t first_end, uint32_t second, uint32_t second_end)
 {
-	for (; a0 < a1 && b0 < b1; a0++, b0++) {
-		uint8_t x = at(s, a0), y = at(s, b0);
-		if (x != y) {
-			return x < y;
+	for (; first < first_end && second < second_end; first++, second++) {
+		uint8_t first_byte = source_byte(source, first), second_byte = source_byte(source, second);
+		if (first_byte != second_byte) {
+			return first_byte < second_byte;
 		}
 	}
-	return a0 == a1 && b0 < b1;
+	return first == first_end && second < second_end;
 }
 
 /* One open array, map or tag: 16 bytes, so 16 levels take 256 bytes of C stack.
  * - remaining: items still to read (pairs, for a map), saturated at len + 1. Each item takes at least a byte, so
  *   a saturated count fails exactly where the true one would, as in cbor_skip. Views are below 2^29 bytes, which
- *   leaves the top two bits for LV_MAP (a map, not an array or tag) and LV_VALUE (the map's next item is a value).
- * - key0, prev0, prev1: where the current key starts, and the previous key's range. prev1 is 0 until a map has
- *   read its first key, since every key ends after the map's head. A tag is an array of one item. */
-#define LV_MAP   0x80000000u
-#define LV_VALUE 0x40000000u
-#define LV_COUNT 0x3FFFFFFFu
+ *   leaves the top two bits for IS_MAP (a map, not an array or tag) and VALUE_NEXT (the map's next item is a value).
+ * - key_start, previous_start, previous_end: where the current key starts, and the previous key's range. previous_end
+ * is 0 until a map has read its first key, since every key ends after the map's head. A tag is an array of one item. */
+#define IS_MAP         0x80000000u
+#define VALUE_NEXT     0x40000000u
+#define REMAINING_MASK 0x3FFFFFFFu
 typedef struct {
-	uint32_t remaining, key0, prev0, prev1;
-} cbor_level;
+	uint32_t remaining, key_start, previous_start, previous_end;
+} cbor_container;
 
 /* The strict check of BP-36, depth first in the order of testcbor._validate, with the nesting as a stack. */
-static NOINLINE int cbor_validate(src *s, uint32_t *end)
+static NOINLINE int cbor_validate(byte_source *source, uint32_t *end)
 {
-	cbor_level lv[MAX_DEPTH];
-	uint32_t depth = 0, pos = 0, cap = s->len + 1;
+	cbor_container open[MAX_DEPTH];
+	uint32_t depth = 0, position = 0, limit = source->length + 1;
 	for (;;) {
 		if (depth + 1 > MAX_DEPTH) {
 			return ERR(CL_ERR_UNSUPPORTED);
 		}
-		if (depth && (lv[depth - 1].remaining & (LV_MAP | LV_VALUE)) == LV_MAP) {
-			lv[depth - 1].key0 = pos;
+		if (depth && (open[depth - 1].remaining & (IS_MAP | VALUE_NEXT)) == IS_MAP) {
+			open[depth - 1].key_start = position;
 		}
 		uint8_t major;
-		uint64_t val;
+		uint64_t argument;
 		uint32_t size;
-		TRY(cbor_read_head(s, pos, &major, &val, &size));
-		pos += size;
-		if (major == 2 || major == 3) {
-			if (val > s->len - pos) {
+		TRY(cbor_read_head(source, position, &major, &argument, &size));
+		position += size;
+		if (major == CBOR_BYTES || major == CBOR_TEXT) {
+			if (argument > source->length - position) {
 				return ERR(CL_ERR_MALFORMED);
 			}
-			if (major == 3 && !utf8_ok(s, pos, (uint32_t)val)) {
+			if (major == CBOR_TEXT && !utf8_ok(source, position, (uint32_t)argument)) {
 				return ERR(CL_ERR_MALFORMED);
 			}
-			pos += (uint32_t)val;
-		} else if ((major == 4 || major == 5 || major == 6) && (major == 6 || val > 0)) {
-			cbor_level *l = &lv[depth++];
-			uint32_t count = major == 6 ? 1u : (val > cap ? cap : (uint32_t)val);
-			l->remaining = count | (major == 5 ? LV_MAP : 0u);
-			l->prev1 = 0;
+			position += (uint32_t)argument;
+		} else if ((major == CBOR_ARRAY || major == CBOR_MAP || major == CBOR_TAG) &&
+			   (major == CBOR_TAG || argument > 0)) {
+			cbor_container *container = &open[depth++];
+			uint32_t count = major == CBOR_TAG ? 1u : (argument > limit ? limit : (uint32_t)argument);
+			container->remaining = count | (major == CBOR_MAP ? IS_MAP : 0u);
+			container->previous_end = 0;
 			continue;
 		}
-		/* An item ended at pos: climb out of every container it completes. */
+		/* An item ended at position: climb out of every container it completes. */
 		while (depth) {
-			cbor_level *l = &lv[depth - 1];
-			if ((l->remaining & (LV_MAP | LV_VALUE)) == LV_MAP) { /* a key ended: keys strictly increase */
-				if (l->prev1 && !less(s, l->prev0, l->prev1, l->key0, pos)) {
+			cbor_container *container = &open[depth - 1];
+			if ((container->remaining & (IS_MAP | VALUE_NEXT)) ==
+			    IS_MAP) { /* a key ended: keys strictly increase */
+				if (container->previous_end &&
+				    !less(source, container->previous_start, container->previous_end,
+					  container->key_start, position)) {
 					return ERR(CL_ERR_MALFORMED);
 				}
-				l->prev0 = l->key0;
-				l->prev1 = pos;
-				l->remaining |= LV_VALUE;
+				container->previous_start = container->key_start;
+				container->previous_end = position;
+				container->remaining |= VALUE_NEXT;
 				break;
 			}
-			l->remaining &= ~LV_VALUE;
-			if (--l->remaining & LV_COUNT) {
+			container->remaining &= ~VALUE_NEXT;
+			if (--container->remaining & REMAINING_MASK) {
 				break;
 			}
 			depth--;
 		}
 		if (depth == 0) {
-			*end = pos;
+			*end = position;
 			return 0;
 		}
 	}
 }
 
-static uint32_t cbor_head(uint8_t major, uint32_t v, uint8_t *o)
+static uint32_t cbor_head(uint8_t major, uint32_t argument, uint8_t *out)
 {
-	uint8_t m = (uint8_t)(major << 5);
-	if (v < 24) {
-		o[0] = (uint8_t)(m | v);
+	uint8_t initial = (uint8_t)(major << MAJOR_SHIFT);
+	if (argument < ADDITIONAL_1_BYTE) {
+		out[0] = (uint8_t)(initial | argument);
 		return 1;
 	}
-	if (v < 0x100) {
-		o[0] = m | 24;
-		o[1] = (uint8_t)v;
+	if (argument < 0x100) {
+		out[0] = initial | ADDITIONAL_1_BYTE;
+		out[1] = (uint8_t)argument;
 		return 2;
 	}
-	if (v < 0x10000) {
-		o[0] = m | 25;
-		o[1] = (uint8_t)(v >> 8);
-		o[2] = (uint8_t)v;
+	if (argument < 0x10000) {
+		out[0] = initial | ADDITIONAL_2_BYTES;
+		out[1] = (uint8_t)(argument >> 8);
+		out[2] = (uint8_t)argument;
 		return 3;
 	}
-	o[0] = m | 26;
-	o[1] = (uint8_t)(v >> 24);
-	o[2] = (uint8_t)(v >> 16);
-	o[3] = (uint8_t)(v >> 8);
-	o[4] = (uint8_t)v;
+	out[0] = initial | ADDITIONAL_4_BYTES;
+	out[1] = (uint8_t)(argument >> 24);
+	out[2] = (uint8_t)(argument >> 16);
+	out[3] = (uint8_t)(argument >> 8);
+	out[4] = (uint8_t)argument;
 	return 5;
 }
 
@@ -517,20 +549,20 @@ typedef struct {
 } tlv;
 
 /* The head of the object at [i, end). */
-static int tlv_head(src *s, uint32_t i, uint32_t end, tlv *t)
+static int tlv_head(byte_source *s, uint32_t i, uint32_t end, tlv *t)
 {
 	uint32_t w = end - i, k = 1;
 	if (w == 0) {
 		return ERR(CL_ERR_MALFORMED);
 	}
-	uint8_t b0 = at(s, i);
+	uint8_t b0 = source_byte(s, i);
 	if ((b0 & 0x1F) == 0x1F) { /* subsequent tag bytes, bit 8 set on all but the last */
 		for (;;) {
 			if (k >= w) {
 				return ERR(CL_ERR_MALFORMED);
 			}
 			k++;
-			if (!(at(s, i + k - 1) & 0x80)) {
+			if (!(source_byte(s, i + k - 1) & 0x80)) {
 				break;
 			}
 		}
@@ -540,12 +572,12 @@ static int tlv_head(src *s, uint32_t i, uint32_t end, tlv *t)
 	}
 	uint32_t tag = 0;
 	for (uint32_t j = 0; j < k; j++) {
-		tag = (tag << 8) | at(s, i + j);
+		tag = (tag << 8) | source_byte(s, i + j);
 	}
 	if (k >= w) {
 		return ERR(CL_ERR_MALFORMED);
 	}
-	uint8_t l0 = at(s, i + k++);
+	uint8_t l0 = source_byte(s, i + k++);
 	uint32_t length;
 	if (l0 < 0x80) {
 		length = l0;
@@ -560,7 +592,7 @@ static int tlv_head(src *s, uint32_t i, uint32_t end, tlv *t)
 		}
 		length = 0;
 		for (uint32_t j = 0; j < n; j++) {
-			length = (length << 8) | at(s, i + k + j);
+			length = (length << 8) | source_byte(s, i + k + j);
 		}
 		k += n;
 	}
@@ -576,7 +608,7 @@ static int tlv_head(src *s, uint32_t i, uint32_t end, tlv *t)
 }
 
 /* testtlv._validate, with the enclosing objects' ends as a stack. */
-static NOINLINE int tlv_validate(src *s, uint32_t *end)
+static NOINLINE int tlv_validate(byte_source *s, uint32_t *end)
 {
 	uint32_t ends[MAX_DEPTH];
 	uint32_t depth = 0, pos = 0, first = 0;
@@ -585,7 +617,7 @@ static NOINLINE int tlv_validate(src *s, uint32_t *end)
 			return ERR(CL_ERR_UNSUPPORTED);
 		}
 		tlv t;
-		TRY(tlv_head(s, pos, depth ? ends[depth - 1] : s->len, &t));
+		TRY(tlv_head(s, pos, depth ? ends[depth - 1] : s->length, &t));
 		if (depth == 0) {
 			first = t.size + t.length;
 		}
@@ -649,14 +681,14 @@ static int der_head(uint32_t tag, uint32_t length, uint8_t *o, uint32_t *n)
 
 /* The DER INTEGER of an unsigned big-endian magnitude: its head (with any 0x00 byte) in head, and the content's
  * offset z into the magnitude. */
-static int der_integer(src *s, uint8_t *head, uint32_t *hl, uint32_t *z)
+static int der_integer(byte_source *s, uint8_t *head, uint32_t *hl, uint32_t *z)
 {
 	uint32_t i = 0;
-	while (i < s->len && at(s, i) == 0) {
+	while (i < s->length && source_byte(s, i) == 0) {
 		i++;
 	}
-	uint32_t m = s->len - i;
-	bool pad = m == 0 || (at(s, i) & 0x80);
+	uint32_t m = s->length - i;
+	bool pad = m == 0 || (source_byte(s, i) & 0x80);
 	head[0] = 0x02;
 	uint32_t n = 1 + der_length(m + (pad ? 1u : 0u), head + 1);
 	if (pad) {
@@ -1025,7 +1057,7 @@ static NOINLINE int codecs(cl_vm *vm, uint16_t number, const uint32_t *c, uint32
 {
 	cl_hal *hal = vm->hal;
 	int e;
-	src s;
+	byte_source s;
 	uint8_t buf[16];
 	uint32_t n = 0, z = 0, v = 0;
 	(void)hal;
@@ -1036,16 +1068,16 @@ static NOINLINE int codecs(cl_vm *vm, uint16_t number, const uint32_t *c, uint32
 	/* card.cbor */
 	case 22:
 	case 24:
-		TRY(src_open(vm, c[0], c[1], &s));
-		e = src_close(&s, number == 22 ? cbor_validate(&s, &n) : cbor_skip(&s, &n));
+		TRY(source_open(vm, c[0], c[1], &s));
+		e = source_close(&s, number == 22 ? cbor_validate(&s, &n) : cbor_skip(&s, &n));
 		*res = n;
 		return e;
 	case 23: {
 		uint8_t major = 0;
 		uint64_t val = 0;
 		uint32_t size = 0;
-		TRY(src_open(vm, c[0], c[1], &s));
-		TRY(src_close(&s, cbor_read_head(&s, 0, &major, &val, &size)));
+		TRY(source_open(vm, c[0], c[1], &s));
+		TRY(source_close(&s, cbor_read_head(&s, 0, &major, &val, &size)));
 		if (val > 0xFFFFFFFFu) {
 			return ERR(CL_ERR_UNSUPPORTED);
 		}
@@ -1083,8 +1115,8 @@ static NOINLINE int codecs(cl_vm *vm, uint16_t number, const uint32_t *c, uint32
 			return ERR(CL_ERR_MALFORMED);
 		}
 		if (c[0] == 3) {
-			TRY(src_open(vm, c[1], c[2], &s));
-			TRY(src_close(&s, utf8_ok(&s, 0, c[2]) ? 0 : ERR(CL_ERR_MALFORMED)));
+			TRY(source_open(vm, c[1], c[2], &s));
+			TRY(source_close(&s, utf8_ok(&s, 0, c[2]) ? 0 : ERR(CL_ERR_MALFORMED)));
 		}
 		n = cbor_head((uint8_t)c[0], c[2], buf);
 		TRY(emit(vm, c[3], c[4], buf, n, c[1], c[2], 0));
@@ -1098,8 +1130,8 @@ static NOINLINE int codecs(cl_vm *vm, uint16_t number, const uint32_t *c, uint32
 	/* card.tlv */
 	case 27: {
 		tlv t;
-		TRY(src_open(vm, c[0], c[1], &s));
-		TRY(src_close(&s, tlv_head(&s, 0, s.len, &t)));
+		TRY(source_open(vm, c[0], c[1], &s));
+		TRY(source_close(&s, tlv_head(&s, 0, s.length, &t)));
 		uint8_t h[14] = {(uint8_t)t.tag,
 				 (uint8_t)(t.tag >> 8),
 				 (uint8_t)(t.tag >> 16),
@@ -1118,14 +1150,14 @@ static NOINLINE int codecs(cl_vm *vm, uint16_t number, const uint32_t *c, uint32
 	}
 	case 28: {
 		tlv t;
-		TRY(src_open(vm, c[0], c[1], &s));
-		TRY(src_close(&s, tlv_head(&s, 0, s.len, &t)));
+		TRY(source_open(vm, c[0], c[1], &s));
+		TRY(source_close(&s, tlv_head(&s, 0, s.length, &t)));
 		*res = t.size + t.length;
 		return 0;
 	}
 	case 29:
-		TRY(src_open(vm, c[0], c[1], &s));
-		e = src_close(&s, tlv_validate(&s, &n));
+		TRY(source_open(vm, c[0], c[1], &s));
+		e = source_close(&s, tlv_validate(&s, &n));
 		*res = n;
 		return e;
 	/* card.der */
@@ -1136,8 +1168,8 @@ static NOINLINE int codecs(cl_vm *vm, uint16_t number, const uint32_t *c, uint32
 		return 0;
 	case 31:
 	case 32:
-		TRY(src_open(vm, c[0], c[1], &s));
-		TRY(src_close(&s, der_integer(&s, buf, &n, &z)));
+		TRY(source_open(vm, c[0], c[1], &s));
+		TRY(source_close(&s, der_integer(&s, buf, &n, &z)));
 		v = n + (c[1] - z);
 		if (number == 32) {
 			*res = v;
