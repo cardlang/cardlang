@@ -88,6 +88,7 @@ RUNS = [
     *(("tests/journal_check.py", f"--part {i}/2 --seeds 1 --ops 14 --journal c",
        "C storage journal: the same power cuts and failures as the model") for i in (1, 2)),
     ("cardlang.harness.scenario", "--backend cvmj", "cvmj: runtime scenarios on the C VM, its storage in the journal on flash", QUICK),
+    ("tests/cbor_check.py", "--backend cvm", "cvm: CBOR on random input, against the reference", QUICK),
     ("tests/restart_check.py", "--backend cvm", "cvm: an installed application resumes after a restart", QUICK),
     ("tests/restart_check.py", "--backend cvmj", "cvmj: the same, its storage recovered from the journal", QUICK),
     ("tests/card_check.py", "--backend cvm", "virtual card on cvm: the transport and the examples behind it"),

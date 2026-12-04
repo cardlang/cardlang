@@ -1,0 +1,84 @@
+// kind: application
+// Calls every card.cbor API on what the request holds, for tests/cbor_check.py. The first byte chooses the call. The
+// data is read from the request, or, with STORED added, from persistent storage, where the C VM reads it in chunks.
+errors CheckError {
+    UnknownOperation = 1;
+}
+
+const STORED: u8 = 0x80;
+
+persistent store: u8[256];
+
+function read(operation: u8, data: ref u8[], response: inout u8[]) -> u32 {
+    if operation == 1 {
+        var length: u32 = attempt card.cbor.validate(ref data);
+        response[0..4] = encode_be(length);
+        return Ok(4);
+    } else if operation == 2 {
+        var length: u32 = attempt card.cbor.skip(ref data);
+        response[0..4] = encode_be(length);
+        return Ok(4);
+    } else if operation == 3 {
+        var head: CborHead = attempt card.cbor.head(ref data);
+        response[0..4] = encode_be(head.argument);
+        response[4..8] = encode_be(head.size);
+        match head.major {
+            CborMajor.Unsigned => { response[8] = 0; }
+            CborMajor.Negative => { response[8] = 1; }
+            CborMajor.Bytes => { response[8] = 2; }
+            CborMajor.Text => { response[8] = 3; }
+            CborMajor.Array => { response[8] = 4; }
+            CborMajor.Map => { response[8] = 5; }
+            CborMajor.Tag => { response[8] = 6; }
+            CborMajor.Simple => { response[8] = 7; }
+        }
+        return Ok(9);
+    } else if operation == 4 {
+        return card.cbor.write_string(CborMajor.Text, ref data, inout response);
+    } else if operation == 5 {
+        return card.cbor.write_string(CborMajor.Bytes, ref data, inout response);
+    } else if operation == 6 {
+        return card.cbor.write_string(CborMajor.Array, ref data, inout response);
+    }
+    return Err(CheckError.UnknownOperation);
+}
+
+function value_of(data: ref u8[]) -> u32 {
+    var value: u32 = 0;
+    for i: u32 in 0..4 {
+        value = (value << 8) | convert<u32>(data[i]);
+    }
+    return Ok(value);
+}
+
+function major_of(number: u8) -> CborMajor {
+    if number == 0 { return Ok(CborMajor.Unsigned); }
+    if number == 1 { return Ok(CborMajor.Negative); }
+    if number == 2 { return Ok(CborMajor.Bytes); }
+    if number == 3 { return Ok(CborMajor.Text); }
+    if number == 4 { return Ok(CborMajor.Array); }
+    if number == 5 { return Ok(CborMajor.Map); }
+    if number == 6 { return Ok(CborMajor.Tag); }
+    return Ok(CborMajor.Simple);
+}
+
+command process(request: ref u8[], response: inout u8[]) -> u32 {
+    var operation: u8 = request[0];
+    var length: u32 = request.length - 1;
+    if operation == 10 {
+        var value: u32 = attempt value_of(ref request[2..6]);
+        var major: CborMajor = attempt major_of(request[1]);
+        return card.cbor.write_head(major, value, inout response);
+    } else if operation == 11 {
+        var value: u32 = attempt value_of(ref request[1..5]);
+        var signed: i32 = truncate<i32>(value);
+        return card.cbor.write_int(signed, inout response);
+    } else if operation == 12 {
+        var value: bool = request[1] == 1;
+        return card.cbor.write_bool(value, inout response);
+    } else if operation >= STORED {
+        store[0..length] = request[1..request.length];
+        return read(operation - STORED, ref store[0..length], inout response);
+    }
+    return read(operation, ref request[1..request.length], inout response);
+}

@@ -57,6 +57,7 @@ It prints one line per run, with the number of tests that passed and the time it
 |---|---|
 | `poscheck.py` | Diagnostics: valid programs are clean, and every error has its code at a position |
 | `c_style.py` | The C code against [`vm/c-style.md`](../vm/c-style.md), with clang-format, clang-tidy and checks of its own, and those checks against two samples in `testdata/c-style/`. Files that aren't converted yet are in its list `NOT_YET`, which can only get shorter. `--show FILE` prints every finding in a file, and `--fix-layout FILE` lays it out |
+| `cbor_check.py` | The C VM's CBOR against the reference in `src/cardlang/platform/testcbor.py`: every `card.cbor` call on random items, whole and damaged, from the request and from persistent storage |
 | `restart_check.py` | The storage fingerprint changes with the shape of the stored data and nothing else, and an installed application resumes after a restart |
 | `clc_check.py` | `clc`: check, build, disassemble and run, and that the compiler refuses an invalid program |
 | `lsp_check.py` | The language server, through a scripted editor session |
