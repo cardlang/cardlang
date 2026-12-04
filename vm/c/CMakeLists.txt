@@ -52,7 +52,7 @@ set(CARDLANG_HOST_OP_CTX_SIZE 416)
 
 # The VM: loader, interpreter and native library. No dynamic allocation, no global state (vm/c/README.md).
 # This build includes the test-only catalog (V-33).
-add_library(cardlang_vm STATIC src/vm.c src/natives.c src/header_check.c)
+add_library(cardlang_vm STATIC src/vm.c src/natives.c src/byte_source.c src/cbor.c src/utf8.c src/header_check.c)
 target_include_directories(cardlang_vm PUBLIC include)
 target_compile_definitions(cardlang_vm PUBLIC CL_HAL_OP_CTX_SIZE=${CARDLANG_HOST_OP_CTX_SIZE}u PRIVATE CL_TEST_CATALOG=1)
 cardlang_warnings(cardlang_vm)

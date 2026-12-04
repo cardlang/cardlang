@@ -25,6 +25,9 @@ target_sources(tfm_app_rot_partition_cardlang
         ../hal/hal_tfm.c
         ${CARDLANG_VM}/src/vm.c
         ${CARDLANG_VM}/src/natives.c
+        ${CARDLANG_VM}/src/byte_source.c
+        ${CARDLANG_VM}/src/cbor.c
+        ${CARDLANG_VM}/src/utf8.c
         ${CARDLANG_VM}/src/header_check.c
         ${CARDLANG_VM}/journal/cl_journal.c
         $<$<BOOL:${CARDLANG_TFM_TEST}>:${CARDLANG_VM}/test/hal_check.c>

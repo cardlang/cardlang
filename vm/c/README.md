@@ -2,6 +2,21 @@
 
 The product VM in portable C11, a host HAL, and a shared library through which the test harness drives it. The specification is in `vm/` (execution model, HAL, bytecode version 1, image format 1). The Python VM in `src/cardlang/pyvm/` is its working model, and runs the same images.
 
+## The VM's sources
+
+`src/` holds the VM, which is the same code on every target:
+
+| File | What it has |
+|---|---|
+| `vm.c` | The loader, memory access, the interpreter and the entry points of `cl_vm.h` |
+| `natives.c` | The native library: the calls of `card.*`, their arguments, the identifiers and the operations |
+| `cbor.c` | Canonical CBOR: heads, `skip` and `validate` |
+| `utf8.c` | Whether bytes are UTF-8 text |
+| `byte_source.c` | The bytes of a view one at a time, from memory or from persistent storage |
+| `header_check.c` | That the public headers compile, and have the values the interface documents |
+
+The code follows [`vm/c-style.md`](../c-style.md), or is on its way there.
+
 ## Building
 
 With CMake 3.25 or later and any C11 compiler, from the repository root:

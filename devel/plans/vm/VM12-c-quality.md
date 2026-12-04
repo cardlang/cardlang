@@ -1,6 +1,6 @@
 # VM12 — C code quality: converting the C code to the coding rules
 
-Planned 2026-12-04. The rules are in `vm/c-style.md`, agreed with the user the same day. The user agreed to the plan the same day. Steps 1 and 2 are done (§8).
+Planned 2026-12-04. The rules are in `vm/c-style.md`, agreed with the user the same day. The user agreed to the plan the same day. Steps 1 and 2 are done (§8). Step 3, the pilot, waits for the user's review.
 
 ## 1. The goal
 
@@ -92,3 +92,12 @@ Each step ends with its checks passing, and is committed when the user asks.
 - **`cvm_measure.py`** has the journal and finds new source files by itself, and `--compare` shows two results side by side. The speed is now the best of 400 runs. Before, two identical runs differed by up to 38%, and now by less than 2%.
 
 **Step 2, 2026-12-04: done.** Every C file of `vm/` has its layout, in one commit. The machine code is the same as before, according to `same_code.py`: for `vm/c` on Cortex-M4, Cortex-M0+ and the host, and for all of our object files in both TF-M firmwares, built with Arm's toolchain. The check's list now only excuses files from the rules, and the layout is checked everywhere. The code looks worse in some places, such as the opcode names that now stand after their `break`. The later steps clean those up.
+
+**Step 3, 2026-12-04: written, for the user to judge.**
+- **A safety net first.** `tests/cbor_check.py` compares every `card.cbor` call of the C VM with the Python reference, on about 64,000 random calls in 2 seconds. The old code passed it unchanged. 14 mistakes put into the new code, one at a time, were all caught.
+- **The text-only part** gave the CBOR code in `natives.c` its names and constants, with the same machine code.
+- **The structure:** `cbor.c`, `utf8.c` and `byte_source.c`, each with a header, and `native_result.h` for what the native library's functions return. `natives.c` went from 1,266 to 980 lines. None of the new files needs an exception from the rules.
+- **The three hard functions.** `cbor_validate` became a struct with the state of the check and nine short functions. `utf8_ok` became a table of the well-formed characters, as the Unicode Standard lists them, and four short functions. `cbor_read_head` became five.
+- **What it costs:** nothing so far. The VM's code is 3.4% smaller on Cortex-M4 (16,402 bytes) and 2.4% on Cortex-M0+, with 40 bytes more read-only data for the table. The deepest stack is the same on Cortex-M4 and 24 bytes more on Cortex-M0+ (2.7%). The interpreter's machine code hasn't changed.
+- **The speed must be measured back to back.** The laptop's own speed differs far more from hour to hour than the code does.
+- **The calls of `card.cbor` in `natives.c`** only changed where they use the new files. They're converted with the rest of that file in step 5.
