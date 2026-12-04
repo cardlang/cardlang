@@ -1,6 +1,6 @@
 # C coding rules
 
-**Status: agreed on 2026-12-04.** `tests/c_style.py` checks them. It has a list of the files that don't follow them yet, and new files have to.
+**Status: agreed on 2026-12-04.** `tests/c_style.py` checks them. All files have their layout. Those that don't follow the other rules yet are in a list there, and new files have to follow them.
 
 They apply to all C code of this repository: the VM, the HALs, the storage journal, the TF-M partitions and the C tests. Code from other projects isn't covered.
 
@@ -146,7 +146,7 @@ Both tools come with `uv sync`, at fixed versions, because each version of clang
 
 ## 10. An example
 
-A function of the storage journal as it is today:
+A function of the storage journal as it was first written:
 
 ```c
 /* Whether n bytes at two places of the flash are equal. */

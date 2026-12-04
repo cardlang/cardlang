@@ -5,8 +5,8 @@
    names and commas in structs, typedefs of pointers, comments, and exceptions without a reason.
 3. The checks themselves: tests/testdata/c-style/good.c has no finding, and bad.c has those its functions are named after.
 
-A file that doesn't follow the rules yet is in NOT_YET. It's checked all the same: a file that has nothing left to fix must
-be taken off, so the list only gets shorter.
+A file that doesn't follow the rules yet is in NOT_YET, which excuses it from 2, not from 1. It's checked all the same: a
+file that has nothing left to fix must be taken off, so the list only gets shorter.
 
 Usage: uv run python -I tests/c_style.py . [--show FILE ...] [--fix-layout FILE ...]
 
@@ -24,33 +24,30 @@ from concurrent.futures import ThreadPoolExecutor
 from cardlang import layout
 from cardlang.harness import cvm_backend
 
-LAYOUT, RULES = "layout", "rules"
-BOTH = {LAYOUT, RULES}
-
-# What each file still has to be converted to (the key is its path from vm/).
+# The files that still have to be converted, by their paths from vm/.
 NOT_YET = {
-    "c/hal-host/hal_host.c": BOTH,
-    "c/hal-host/hal_host.h": BOTH,
-    "c/include/cl_hal.h": BOTH,
-    "c/include/cl_hal_test.h": BOTH,
-    "c/include/cl_vm.h": BOTH,
-    "c/journal/cl_journal.c": BOTH,
-    "c/journal/cl_journal.h": BOTH,
-    "c/src/header_check.c": BOTH,
-    "c/src/natives.c": BOTH,
-    "c/src/vm.c": BOTH,
-    "c/src/vm_internal.h": BOTH,
-    "c/test/cvm.c": BOTH,
-    "c/test/hal_check.c": BOTH,
-    "c/test/hal_check.h": BOTH,
-    "c/test/hal_check_host.c": BOTH,
-    "tfm/hal/hal_tfm.c": BOTH,
-    "tfm/hal/hal_tfm.h": BOTH,
-    "tfm/include/cardlang_tfm.h": BOTH,
-    "tfm/ns/bridge.c": BOTH,
-    "tfm/partition/applets.h": BOTH,
-    "tfm/partition/cardlang_partition.c": BOTH,
-    "tfm/partition/flash/cardlang_flash.c": BOTH,
+    "c/hal-host/hal_host.c",
+    "c/hal-host/hal_host.h",
+    "c/include/cl_hal.h",
+    "c/include/cl_hal_test.h",
+    "c/include/cl_vm.h",
+    "c/journal/cl_journal.c",
+    "c/journal/cl_journal.h",
+    "c/src/header_check.c",
+    "c/src/natives.c",
+    "c/src/vm.c",
+    "c/src/vm_internal.h",
+    "c/test/cvm.c",
+    "c/test/hal_check.c",
+    "c/test/hal_check.h",
+    "c/test/hal_check_host.c",
+    "tfm/hal/hal_tfm.c",
+    "tfm/hal/hal_tfm.h",
+    "tfm/include/cardlang_tfm.h",
+    "tfm/ns/bridge.c",
+    "tfm/partition/applets.h",
+    "tfm/partition/cardlang_partition.c",
+    "tfm/partition/flash/cardlang_flash.c",
 }
 
 # The rule behind each check of clang-tidy.
@@ -287,14 +284,11 @@ def check_samples(check, pool):
 
 def check_files(check, pool):
     files = c_files()
-    unknown = set(NOT_YET) - set(files)
+    unknown = NOT_YET - set(files)
     check("NOT_YET names files that exist", not unknown, ", ".join(sorted(unknown)))
     all_laid_out = pool.map(lambda path: laid_out(path, text_of(path)) == text_of(path), files.values())
     for name, is_laid_out in zip(files, all_laid_out):
-        if LAYOUT in NOT_YET.get(name, ()):
-            check(f"{name} isn't laid out yet", not is_laid_out, "it is: take it off NOT_YET")
-        else:
-            check(f"{name} is laid out", is_laid_out, f"run tests/c_style.py . --fix-layout vm/{name}")
+        check(f"{name} is laid out", is_laid_out, f"run tests/c_style.py . --fix-layout vm/{name}")
 
     have_mbedtls = mbedtls().exists()
     checked = {n: p for n, p in files.items() if n.startswith("c/") and (have_mbedtls or not needs_mbedtls(n))}
@@ -304,10 +298,10 @@ def check_files(check, pool):
             if name.startswith("c/"):
                 print(f"SKIP {name} | it needs the headers of Mbed TLS: {cvm_backend.BUILD_HINT}")
             else:
-                check(f"{name} isn't converted yet", RULES in NOT_YET.get(name, ()), "clang-tidy has no headers of TF-M here")
+                check(f"{name} isn't converted yet", name in NOT_YET, "clang-tidy has no headers of TF-M here")
             continue
         here = found[path.resolve()]
-        if RULES in NOT_YET.get(name, ()):
+        if name in NOT_YET:
             check(f"{name} isn't converted yet", here, "it has no finding: take it off NOT_YET")
         else:
             check(f"{name} follows the rules", not here, describe(here, 5))

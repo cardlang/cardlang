@@ -1,6 +1,6 @@
 # VM12 — C code quality: converting the C code to the coding rules
 
-Planned 2026-12-04. The rules are in `vm/c-style.md`, agreed with the user the same day. The user agreed to the plan the same day. Step 1 is done (§8).
+Planned 2026-12-04. The rules are in `vm/c-style.md`, agreed with the user the same day. The user agreed to the plan the same day. Steps 1 and 2 are done (§8).
 
 ## 1. The goal
 
@@ -90,3 +90,5 @@ Each step ends with its checks passing, and is committed when the user asks.
 - **What turned out differently:** clang-tidy counts the blocks inside `TRY` as nesting, so we count it ourselves. Its check of conditions doesn't work for C, so CS-28 is left to the reader. It can't see TF-M's headers, so TF-M's files get only our own checks until steps 7 and 8.
 - **`devel/measure/same_code.py`** compares a commit with the working tree, for Cortex-M4, Cortex-M0+ and the host. Laying out every file of `vm/c` left the code the same. It accepts renames and lists them, and it finds a changed constant and a changed table. For TF-M's files it compares two folders of object files.
 - **`cvm_measure.py`** has the journal and finds new source files by itself, and `--compare` shows two results side by side. The speed is now the best of 400 runs. Before, two identical runs differed by up to 38%, and now by less than 2%.
+
+**Step 2, 2026-12-04: done.** Every C file of `vm/` has its layout, in one commit. The machine code is the same as before, according to `same_code.py`: for `vm/c` on Cortex-M4, Cortex-M0+ and the host, and for all of our object files in both TF-M firmwares, built with Arm's toolchain. The check's list now only excuses files from the rules, and the layout is checked everywhere. The code looks worse in some places, such as the opcode names that now stand after their `break`. The later steps clean those up.

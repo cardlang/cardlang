@@ -8,10 +8,10 @@
 #include <stdint.h>
 
 typedef struct {
-    const char *name;                /* the image's file name, without its extension */
-    const uint8_t *image;
-    uint32_t size;
-    uint8_t sha256[32];              /* of the image: the host checks that it runs the image it means */
+	const char *name; /* the image's file name, without its extension */
+	const uint8_t *image;
+	uint32_t size;
+	uint8_t sha256[32]; /* of the image: the host checks that it runs the image it means */
 } cardlang_applet;
 
 extern const cardlang_applet cardlang_applets[];

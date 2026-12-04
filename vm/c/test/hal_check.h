@@ -17,9 +17,9 @@ extern "C" {
 #endif
 
 typedef struct {
-    cl_hal *hal;                     /* bound to an application with a new, empty partition of at least 4096 bytes */
-    void (*restart)(void *ctx);      /* the device starts again: what was in RAM is lost, and storage recovers */
-    void *ctx;
+	cl_hal *hal;                /* bound to an application with a new, empty partition of at least 4096 bytes */
+	void (*restart)(void *ctx); /* the device starts again: what was in RAM is lost, and storage recovers */
+	void *ctx;
 } cl_hal_check_target;
 
 /* Runs the check. The report is text: one line per section, "name calls hash", the hash in 16 hex digits, followed by
