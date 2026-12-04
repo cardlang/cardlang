@@ -1,6 +1,6 @@
 # C coding rules
 
-**Status: agreed on 2026-12-04.** The code doesn't follow these rules yet, and no tool checks them.
+**Status: agreed on 2026-12-04.** `tests/c_style.py` checks them. It has a list of the files that don't follow them yet, and new files have to.
 
 They apply to all C code of this repository: the VM, the HALs, the storage journal, the TF-M partitions and the C tests. Code from other projects isn't covered.
 
@@ -112,7 +112,7 @@ They apply to all C code of this repository: the VM, the HALs, the storage journ
 
 **CS-39 C89 comments,** `/* */`, as full sentences. They stand on their own lines, above what they describe. No banners made of dashes: a file that needs them is two files.
 
-**CS-40 Exceptions** are rare and visible. The code says in a comment which rule it breaks and why, next to the tool's marker, such as `NOLINTNEXTLINE(readability-function-size)`.
+**CS-40 Exceptions** are rare and visible. The code says in a comment which rule it breaks and why, in the marker for the tools. It stands on the line above: `/* NOLINTNEXTLINE(readability-function-size): the steps only make sense together. */`. The name in brackets is clang-tidy's check, or the rule's number for a check of our own, such as `CS-3`.
 
 ## 8. Where we differ from Zephyr and the kernel
 
@@ -130,15 +130,19 @@ The kernel's script `checkpatch` isn't used. It doesn't run on Windows, and it c
 
 ## 9. How the rules are checked
 
+`tests/c_style.py`, part of the quick run of `tests/run_checks.py`, checks these:
+
 | By | Rules |
 |---|---|
-| clang-format, with Zephyr's configuration and 120 columns | CS-11, CS-13, and the layout in general |
-| clang-tidy | CS-2, CS-3, CS-5, CS-6, the length of names in CS-15, CS-19, one declaration per line in CS-9, and parts of CS-4, CS-7, CS-10, CS-28 and CS-31 |
-| The compilers, with warnings as errors | CS-35, and parts of CS-25 and CS-26 |
-| A small script of our own | CS-23, CS-39, and pointers in CS-24 |
-| A reader | The rest: one job, good names, useful comments |
+| clang-format, with `vm/.clang-format` | The layout: CS-11, CS-13, and statements in CS-9 |
+| clang-tidy, with `vm/.clang-tidy` | CS-2, CS-4, CS-5, CS-14 for upper and lower case, CS-15, CS-19, CS-29, CS-31, recursion and variable-length arrays in CS-32, the number of locals in CS-6, nested choices in CS-7, declarations in CS-9, and assignments in conditions in CS-10 |
+| Checks of our own | CS-3, CS-23, CS-39, CS-40, comments and long words over the width in CS-13, struct members in CS-9 and CS-15, and pointers in CS-24 |
+| The compilers, with warnings as errors | CS-35 |
+| A reader | The rest: one job, good names, useful comments, and conditions as truth values |
 
-The tools are part of the checks of `tests/`, with their versions fixed, because each version of clang-format lays code out a little differently. A file that doesn't follow the rules yet is in a list, and the list only gets shorter.
+clang-tidy reports a function from 9 parameters on, not from 6, because a cryptographic call needs up to 8.
+
+Both tools come with `uv sync`, at fixed versions, because each version of clang-format lays code out a little differently. To lay a file out, run `uv run python -I tests/c_style.py . --fix-layout <file>`. An editor that uses clang-format finds the configuration by itself, but may have another version.
 
 ## 10. An example
 

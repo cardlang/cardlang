@@ -25,6 +25,8 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "clang-format==23.1.4",
+    "clang-tidy==23.1.4",
     "fido2>=2.2.1",
     "mkdocs-material>=9.8.2",
 ]

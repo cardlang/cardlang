@@ -1,0 +1,92 @@
+# VM12 — C code quality: converting the C code to the coding rules
+
+Planned 2026-12-04. The rules are in `vm/c-style.md`, agreed with the user the same day. The user agreed to the plan the same day. Step 1 is done (§8).
+
+## 1. The goal
+
+All C code follows `vm/c-style.md`, and tools keep it that way. **It does exactly what it did before.** No behaviour, no stored or transmitted format and no limit changes. A fault found on the way gets a commit of its own.
+
+## 2. Where we are
+
+Measured on 2026-12-04:
+
+| | |
+|---|---|
+| C files, headers and tests included | 22, with 6,067 lines. In the new layout, at 100 columns, 9,445 |
+| Lines over 120 columns | 81 |
+| Names of one or two letters, loop counters aside | about 1,600 places, TF-M's files not counted |
+| Functions over 50 lines, once laid out | 15 of about 375 |
+| Functions with blocks nested more than two deep | 21 |
+| Functions over the complexity guideline of 25, TF-M's files not counted | 6: `recover` 263, `run` 250, `cbor_validate` 45, `checkpoint` 36, `utf8_ok` 33, `cl_vm_load` 28 |
+
+**What the code must not lose,** on Cortex-M4 with clang at `-Os`:
+
+| | Bytes |
+|---|---|
+| The VM: `vm.c` and `natives.c`, code | 16,984 |
+| The journal, code | 10,992 |
+| The VM's deepest stack, from `cl_vm_command` | 856 |
+| The journal's deepest stack, from `cl_journal_open` | 4,256 |
+
+`devel/measure/cvm_measure.py` measures them, and the speed. **The journal's stack is too large:** opening it takes about half of the TF-M partition's 8 KiB, because `recover` keeps 3,384 bytes of tables in local variables. CS-32 asks for less, so step 4 should bring it down.
+
+## 3. Decisions
+
+| # | Question | Decision |
+|---|---|---|
+| Q1 | The tools | **`clang-format` and `clang-tidy` from PyPI,** as development dependencies at fixed versions. They're small wheels with the LLVM programs, under the Apache 2.0 licence, for Windows and Linux: about 2 MB, and 28 to 45 MB. Nobody needs an LLVM installation |
+| Q2 | How a change is proven harmless | **By comparing the machine code** wherever it can be (§4) |
+| Q3 | The layout | **All files at once, in one commit** that does nothing else. The commit goes into `.git-blame-ignore-revs`, so `git blame` skips it |
+| Q4 | What comes after | **One module at a time,** each reviewed by the user. The first is a small pilot |
+| Q5 | What the conversion may cost | **Code size: at most 3% more. Stack: at most 5% more. Speed: at most 5% less.** Each over the whole VM. Whatever goes over is shown to the user with the reason |
+| Q6 | The interpreter loop | **Measured before it's decided** (step 6). It's the one place where splitting can cost speed and stack |
+
+## 4. How a change is proven
+
+Each module is converted in two kinds of commits:
+
+1. **Nothing but text:** layout, names, named constants, comments, the order of declarations. The compiled code must be **byte for byte the same**, apart from the names of symbols. A trial showed that this works: after clang-format, `vm.c`, `natives.c` and `cl_journal.c` compile to the same Cortex-M4 code as before, and so does the journal with a function and all fields of one group renamed.
+2. **Structure:** functions split, nesting removed, files divided. Here the machine code may change, so the tests decide. The size, the stack and the speed are measured.
+
+A commit is never both. A reviewer can then skim the first kind, and read the second.
+
+**The tests** are the full run before each commit, with the journal's power cuts for the journal, and the TF-M checks for everything the partition uses.
+
+## 5. The work
+
+1. **The tools.**
+   - `.clang-format` (Zephyr's, with 120 columns) and `.clang-tidy`.
+   - `tests/c_style.py`, a quick row of `run_checks`: the format, the guidelines, names, constants, and our own rules for macros, comments and typedefs. Files that aren't converted yet are in a list, and a file that's in the list without need is an error, so the list can only get shorter.
+   - `devel/measure/same_code.py`: compares the machine code of two versions of a file, for Cortex-M4 and Cortex-M0+.
+   - `cvm_measure.py` learns the journal, and can compare two results.
+2. **The layout of every file** (Q3), proven by the machine code. TF-M's files are compared with Arm's toolchain.
+3. **The pilot: CBOR.** It moves from `natives.c` into a file of its own. It's only about 100 lines, but they have everything that's wrong: single letters, magic numbers, and two functions over the complexity guideline. The corpus, FIDO2 and the device vault test it. **The user judges the result before anything else is converted,** and the rules are corrected if they turn out wrong.
+4. **The journal.** The best-tested code there is, and `recover` is the worst function but one. It becomes about four files: the flash and the record formats, the log, checkpoints and recovery, and the public calls. The struct's fields get names; the Python side declares the public structs again for cffi and changes with them.
+5. **The rest of the native library,** divided by topic: the table of natives, keys, cryptography, and BER-TLV with DER.
+6. **The VM.** First the memory access, the loader and the entry points. Then the interpreter, where the opcodes become an enum. Three versions of the loop are measured: every instruction in the `switch`, the longer ones in functions, and all of them in functions. The clearest one within Q5 wins. A check compares the enum with the Python side's table, so the two can't drift apart.
+7. **The host HAL and the HAL on TF-M.** They follow each other on purpose, so they're converted side by side, and the HAL check compares them.
+8. **The TF-M partitions and the bridge,** then the C tests.
+9. **The end:** the list of unconverted files is gone, `vm/c-style.md` says that the rules hold, the READMEs describe the new files, and the figures in `vm/tfm/README.md` are measured again.
+
+Each step ends with its checks passing, and is committed when the user asks.
+
+## 6. Risks
+
+- **A changed behaviour that no test sees.** Text-only commits rule it out for most of the change. The structural ones are small and separate, and the differential checks help: the same corpus runs on the interpreter, the Python VM and the C VM.
+- **`recover` and the interpreter are hard to split well.** They come after the pilot and the easier parts, when the rules have been tried.
+- **A great deal of changed lines at once.** No other work on the C code should be open at the same time.
+- **Different versions of the tools** would lay code out differently. They're pinned, and CI uses the same ones.
+
+## 7. Not in this plan
+
+- **Sharing code between the two HALs.** They have much in common, but that's a change of design.
+- **The Python code's quality,** and faults that aren't about style.
+
+## 8. Progress
+
+**Step 1, 2026-12-04: done.**
+- **The tools:** clang-format and clang-tidy 23.1.4, from PyPI, as development dependencies.
+- **`tests/c_style.py`** is a quick row of `run_checks`. All 22 files are in its list, for the layout and for the rules. A listed file is checked too, and fails the check once it has nothing left to fix. Two samples test the checks themselves, one with no finding and one with a function for each rule.
+- **What turned out differently:** clang-tidy counts the blocks inside `TRY` as nesting, so we count it ourselves. Its check of conditions doesn't work for C, so CS-28 is left to the reader. It can't see TF-M's headers, so TF-M's files get only our own checks until steps 7 and 8.
+- **`devel/measure/same_code.py`** compares a commit with the working tree, for Cortex-M4, Cortex-M0+ and the host. Laying out every file of `vm/c` left the code the same. It accepts renames and lists them, and it finds a changed constant and a changed table. For TF-M's files it compares two folders of object files.
+- **`cvm_measure.py`** has the journal and finds new source files by itself, and `--compare` shows two results side by side. The speed is now the best of 400 runs. Before, two identical runs differed by up to 38%, and now by less than 2%.
