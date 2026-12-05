@@ -149,6 +149,43 @@ static void resume(uint32_t index)
 	}
 }
 
+/* Load an applet into its slot, with its areas from the arena, and resume it if it's installed. */
+static void load_slot(uint32_t index)
+{
+	const cardlang_applet *entry = &table[index];
+	applet_slot *slot = &slots[index];
+	if (entry->size < CL_IMAGE_HEADER || cl_tfm_hal_init(&slot->hal, &store, index) != CL_OK) {
+		return;
+	}
+	uint32_t session_size = get_le32(entry->image + IMAGE_SESSION_SIZE);
+	uint32_t stack_size = get_le32(entry->image + IMAGE_STACK_NEED);
+	uint8_t *session = take(session_size);
+	uint8_t *stack = take(stack_size);
+	uint8_t *operations = take(CL_OP_SLOTS * CL_HAL_OP_CTX_SIZE);
+	if (session == NULL || stack == NULL || operations == NULL) {
+		return;
+	}
+	slot->binding = entry->image[IMAGE_BINDING];
+	cl_config config = {session,
+			    session_size,
+			    stack,
+			    stack_size,
+			    CARDLANG_TFM_INSTRUCTIONS,
+			    slot->binding,
+#ifdef CL_TFM_TEST_HOOKS
+			    true,
+#else
+			    false,
+#endif
+			    operations,
+			    CL_OP_SLOTS * CL_HAL_OP_CTX_SIZE};
+	slot->status = (uint8_t)cl_vm_load(&slot->vm, &config, entry->image, entry->size, &slot->hal);
+	slot->loaded = slot->status == CL_LOAD_OK;
+	if (slot->loaded) {
+		resume(index);
+	}
+}
+
 /* Open the storage and load every applet. The journal formats a region that holds no journal yet (JNL-6). Storage it
  * can't use, such as another layout's, stays as it is, and no applet starts (JNL-24). */
 static void start_applets(bool erase)
@@ -176,38 +213,7 @@ static void start_applets(bool erase)
 		return;
 	}
 	for (uint32_t index = 0; index < slot_count; index++) {
-		const cardlang_applet *entry = &table[index];
-		applet_slot *slot = &slots[index];
-		if (entry->size < CL_IMAGE_HEADER || cl_tfm_hal_init(&slot->hal, &store, index) != CL_OK) {
-			continue;
-		}
-		uint32_t session_size = get_le32(entry->image + IMAGE_SESSION_SIZE);
-		uint32_t stack_size = get_le32(entry->image + IMAGE_STACK_NEED);
-		uint8_t *session = take(session_size);
-		uint8_t *stack = take(stack_size);
-		uint8_t *operations = take(CL_OP_SLOTS * CL_HAL_OP_CTX_SIZE);
-		if (session == NULL || stack == NULL || operations == NULL) {
-			continue;
-		}
-		slot->binding = entry->image[IMAGE_BINDING];
-		cl_config config = {session,
-				    session_size,
-				    stack,
-				    stack_size,
-				    CARDLANG_TFM_INSTRUCTIONS,
-				    slot->binding,
-#ifdef CL_TFM_TEST_HOOKS
-				    true,
-#else
-				    false,
-#endif
-				    operations,
-				    CL_OP_SLOTS * CL_HAL_OP_CTX_SIZE};
-		slot->status = (uint8_t)cl_vm_load(&slot->vm, &config, entry->image, entry->size, &slot->hal);
-		slot->loaded = slot->status == CL_LOAD_OK;
-		if (slot->loaded) {
-			resume(index);
-		}
+		load_slot(index);
 	}
 }
 
@@ -375,10 +381,11 @@ static void __attribute__((noinline)) stack_fill(void)
 static psa_status_t stack_used(const psa_msg_t *msg)
 {
 	/* The size, then the most used. The target is little-endian. */
-	uint32_t answer[2] = {STACK_SIZE, STACK_SIZE};
+	uint32_t answer[] = {STACK_SIZE, STACK_SIZE};
+	uint32_t *used = &answer[1];
 
-	while (answer[1] > 0 && tfm_sp_cardlang_stack[STACK_SIZE - answer[1]] == STACK_FILL) {
-		answer[1]--;
+	while (*used > 0 && tfm_sp_cardlang_stack[STACK_SIZE - *used] == STACK_FILL) {
+		(*used)--;
 	}
 	psa_write(msg->handle, 0, answer, sizeof answer);
 	return PSA_SUCCESS;
@@ -392,7 +399,7 @@ static psa_status_t applet_list(const psa_msg_t *msg)
 		const applet_slot *slot = &slots[index];
 		uint8_t name_length = (uint8_t)strlen(entry->name);
 		/* Its binding and its state. */
-		uint8_t head[2] = {slot->loaded ? slot->binding : 0, CARDLANG_TFM_NOT_LOADED};
+		uint8_t head[] = {slot->loaded ? slot->binding : 0, CARDLANG_TFM_NOT_LOADED};
 		if (slot->loaded) {
 			head[1] = slot->vm.state == CL_STATE_NOT_INSTALLED ? CARDLANG_TFM_NOT_INSTALLED
 									   : CARDLANG_TFM_INSTALLED;
@@ -492,9 +499,70 @@ static psa_status_t reset_all(void)
 #define APPLET_INDEX 1u
 #define COMMAND_HEAD (APPLET_INDEX + 2u)
 
+/* On SELECT: the first after a deselection starts a session (BP-56), then on_select. */
+static psa_status_t select_applet(const psa_msg_t *msg, applet_slot *slot, uint8_t *data)
+{
+	if (slot->deselected) {
+		slot->deselected = false;
+		cl_result result = cl_vm_session_start(&slot->vm);
+		if (result.kind != CL_RESULT_OK) {
+			return respond(msg, slot, result, data);
+		}
+	}
+	return respond(msg, slot, cl_vm_select(&slot->vm, data, SELECT_CAPACITY), data);
+}
+
+static psa_status_t command_applet(const psa_msg_t *msg, applet_slot *slot, uint32_t length, uint8_t *data)
+{
+	if (length < COMMAND_HEAD) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+	uint32_t capacity = (uint32_t)request[APPLET_INDEX] | ((uint32_t)request[APPLET_INDEX + 1u] << CHAR_BIT);
+	if (capacity > CARDLANG_TFM_MAX_MSG) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+	return respond(msg, slot,
+		       cl_vm_command(&slot->vm, request + COMMAND_HEAD, length - COMMAND_HEAD, data, capacity), data);
+}
+
+#ifdef CL_TFM_TEST_HOOKS
+/* The instructions the applet's last entry used. */
+static psa_status_t budget_used(const psa_msg_t *msg, const applet_slot *slot)
+{
+	uint8_t bytes[NUMBER_SIZE];
+	uint32_t used = slot->vm.budget_cfg - slot->vm.budget;
+	bytes[0] = (uint8_t)used;
+	bytes[SECOND] = (uint8_t)(used >> (SECOND * CHAR_BIT));
+	bytes[THIRD] = (uint8_t)(used >> (THIRD * CHAR_BIT));
+	bytes[FOURTH] = (uint8_t)(used >> (FOURTH * CHAR_BIT));
+	psa_write(msg->handle, 0, bytes, NUMBER_SIZE);
+	return PSA_SUCCESS;
+}
+
+/* The calls of a test build to an applet. */
+static psa_status_t call_test_hook(const psa_msg_t *msg, applet_slot *slot, uint32_t length)
+{
+	switch (msg->type) {
+	case CARDLANG_TFM_SEED:
+		return cl_hal_test_seed(&slot->hal, request + APPLET_INDEX, length - APPLET_INDEX) == CL_OK
+			       ? PSA_SUCCESS
+			       : PSA_ERROR_INVALID_ARGUMENT;
+	case CARDLANG_TFM_INTERRUPT:
+		if (length < APPLET_INDEX + NUMBER_SIZE) {
+			return PSA_ERROR_INVALID_ARGUMENT;
+		}
+		(void)cl_hal_test_interrupt_commit(&slot->hal, get_le32(request + APPLET_INDEX));
+		return PSA_SUCCESS;
+	case CARDLANG_TFM_BUDGET:
+		return budget_used(msg, slot);
+	default:
+		return PSA_ERROR_NOT_SUPPORTED;
+	}
+}
+#endif
+
 static psa_status_t call_applet(const psa_msg_t *msg, applet_slot *slot, uint32_t length)
 {
-	cl_result result = {0};
 	uint8_t *data = response + ENVELOPE_HEAD;
 
 	switch (msg->type) {
@@ -512,52 +580,15 @@ static psa_status_t call_applet(const psa_msg_t *msg, applet_slot *slot, uint32_
 		slot->deselected = true;
 		return PSA_SUCCESS;
 	case CARDLANG_TFM_SELECT:
-		/* The first SELECT after a deselection starts a session (BP-56). */
-		if (slot->deselected) {
-			slot->deselected = false;
-			result = cl_vm_session_start(&slot->vm);
-			if (result.kind != CL_RESULT_OK) {
-				return respond(msg, slot, result, data);
-			}
-		}
-		return respond(msg, slot, cl_vm_select(&slot->vm, data, SELECT_CAPACITY), data);
-	case CARDLANG_TFM_COMMAND: {
-		if (length < COMMAND_HEAD) {
-			return PSA_ERROR_INVALID_ARGUMENT;
-		}
-		uint32_t capacity =
-			(uint32_t)request[APPLET_INDEX] | ((uint32_t)request[APPLET_INDEX + 1u] << CHAR_BIT);
-		if (capacity > CARDLANG_TFM_MAX_MSG) {
-			return PSA_ERROR_INVALID_ARGUMENT;
-		}
-		return respond(msg, slot,
-			       cl_vm_command(&slot->vm, request + COMMAND_HEAD, length - COMMAND_HEAD, data, capacity),
-			       data);
-	}
-#ifdef CL_TFM_TEST_HOOKS
-	case CARDLANG_TFM_SEED:
-		return cl_hal_test_seed(&slot->hal, request + APPLET_INDEX, length - APPLET_INDEX) == CL_OK
-			       ? PSA_SUCCESS
-			       : PSA_ERROR_INVALID_ARGUMENT;
-	case CARDLANG_TFM_INTERRUPT:
-		if (length < APPLET_INDEX + NUMBER_SIZE) {
-			return PSA_ERROR_INVALID_ARGUMENT;
-		}
-		(void)cl_hal_test_interrupt_commit(&slot->hal, get_le32(request + APPLET_INDEX));
-		return PSA_SUCCESS;
-	case CARDLANG_TFM_BUDGET: {
-		uint8_t bytes[NUMBER_SIZE];
-		uint32_t used = slot->vm.budget_cfg - slot->vm.budget;
-		bytes[0] = (uint8_t)used;
-		bytes[SECOND] = (uint8_t)(used >> (SECOND * CHAR_BIT));
-		bytes[THIRD] = (uint8_t)(used >> (THIRD * CHAR_BIT));
-		bytes[FOURTH] = (uint8_t)(used >> (FOURTH * CHAR_BIT));
-		psa_write(msg->handle, 0, bytes, NUMBER_SIZE);
-		return PSA_SUCCESS;
-	}
-#endif
+		return select_applet(msg, slot, data);
+	case CARDLANG_TFM_COMMAND:
+		return command_applet(msg, slot, length, data);
 	default:
+#ifdef CL_TFM_TEST_HOOKS
+		return call_test_hook(msg, slot, length);
+#else
 		return PSA_ERROR_NOT_SUPPORTED;
+#endif
 	}
 }
 
@@ -627,10 +658,8 @@ void cardlang_partition_main(void)
 	start_applets(false);
 	for (;;) {
 		psa_signal_t signals = psa_wait(PSA_WAIT_ANY, PSA_BLOCK);
-		if (signals & CARDLANG_SERVICE_SIGNAL) {
-			if (psa_get(CARDLANG_SERVICE_SIGNAL, &msg) == PSA_SUCCESS) {
-				psa_reply(msg.handle, serve(&msg));
-			}
+		if ((signals & CARDLANG_SERVICE_SIGNAL) != 0 && psa_get(CARDLANG_SERVICE_SIGNAL, &msg) == PSA_SUCCESS) {
+			psa_reply(msg.handle, serve(&msg));
 		}
 	}
 }

@@ -33,6 +33,19 @@ _Static_assert(CARDLANG_FLASH_OFFSET + CARDLANG_FLASH_SECTORS * SECTOR <= FLASH_
 /* A number in a request or an answer: 4 bytes, little-endian. */
 #define NUMBER_SIZE 4u
 
+/* The numbers of INFO's answer, and of READ's request. */
+enum {
+	INFO_SECTOR_SIZE,
+	INFO_SECTOR_COUNT,
+	INFO_PROGRAM_UNIT,
+	INFO_NUMBERS
+};
+enum {
+	READ_OFFSET,
+	READ_LENGTH,
+	READ_NUMBERS
+};
+
 /* The places of a 32-bit number's bytes, from the lowest. The byte at place i is shifted by i bytes. */
 enum {
 	SECOND = 1,
@@ -67,29 +80,27 @@ static int in_region(uint32_t offset, uint32_t length)
 
 static psa_status_t info(const psa_msg_t *msg)
 {
-	/* The sector size, the sector count, the program unit. */
-	uint8_t answer[3 * NUMBER_SIZE];
+	uint8_t answer[INFO_NUMBERS * NUMBER_SIZE];
 	if (msg->out_size[0] < sizeof answer) {
 		return PSA_ERROR_BUFFER_TOO_SMALL;
 	}
-	put_le32(answer, SECTOR);
-	put_le32(answer + NUMBER_SIZE, CARDLANG_FLASH_SECTORS);
-	put_le32(answer + 2 * NUMBER_SIZE, TFM_HAL_FLASH_PROGRAM_UNIT);
+	put_le32(answer + INFO_SECTOR_SIZE * NUMBER_SIZE, SECTOR);
+	put_le32(answer + INFO_SECTOR_COUNT * NUMBER_SIZE, CARDLANG_FLASH_SECTORS);
+	put_le32(answer + INFO_PROGRAM_UNIT * NUMBER_SIZE, TFM_HAL_FLASH_PROGRAM_UNIT);
 	psa_write(msg->handle, 0, answer, sizeof answer);
 	return PSA_SUCCESS;
 }
 
 static psa_status_t read(const psa_msg_t *msg)
 {
-	/* The offset and the length. */
-	uint8_t request[2 * NUMBER_SIZE];
+	uint8_t request[READ_NUMBERS * NUMBER_SIZE];
 	uint32_t offset;
 	uint32_t length;
 	if (msg->in_size[0] != sizeof request || psa_read(msg->handle, 0, request, sizeof request) != sizeof request) {
 		return PSA_ERROR_PROGRAMMER_ERROR;
 	}
-	offset = get_le32(request);
-	length = get_le32(request + NUMBER_SIZE);
+	offset = get_le32(request + READ_OFFSET * NUMBER_SIZE);
+	length = get_le32(request + READ_LENGTH * NUMBER_SIZE);
 	if (!in_region(offset, length) || msg->out_size[0] < length) {
 		return PSA_ERROR_INVALID_ARGUMENT;
 	}
@@ -169,10 +180,9 @@ void cardlang_flash_main(void)
 	(void)FLASH_DEV_NAME.Initialize(NULL);
 	for (;;) {
 		psa_signal_t signals = psa_wait(PSA_WAIT_ANY, PSA_BLOCK);
-		if (signals & CARDLANG_FLASH_SERVICE_SIGNAL) {
-			if (psa_get(CARDLANG_FLASH_SERVICE_SIGNAL, &msg) == PSA_SUCCESS) {
-				psa_reply(msg.handle, serve(&msg));
-			}
+		if ((signals & CARDLANG_FLASH_SERVICE_SIGNAL) != 0 &&
+		    psa_get(CARDLANG_FLASH_SERVICE_SIGNAL, &msg) == PSA_SUCCESS) {
+			psa_reply(msg.handle, serve(&msg));
 		}
 	}
 }

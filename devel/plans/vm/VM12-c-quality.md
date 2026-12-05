@@ -158,3 +158,11 @@ The figures are against the code before this step, and the speed against it too,
 - **What it costs:** nothing. The HAL on TF-M is 6,268 bytes in the smallest firmware, 48 less than before, and 12,849 in the test build, 2,196 less. The VM's code hasn't changed.
 - **The checks:** the full run, and on TF-M both firmwares with all of their checks. The partition used at most 1,416 of its 8,192 bytes of stack.
 - **The public structs' fields** in `cl_hal.h` (`ptr`, `len`, `cap`, `ctx`) keep their names until step 8, with the bridge and the tests that use them.
+
+**Step 8, first half, 2026-12-05: done.** The TF-M partitions, the bridge and their headers follow the rules with no exception. The C tests, `cl_vm.h` and the public structs' fields are the second half.
+
+- **The text-only part:** names, named constants and comments above their code, in `cardlang_partition.c`, `cardlang_flash.c`, `bridge.c`, `cardlang_tfm.h` and `applets.h`. The generated table of applets is `CARDLANG_APPLETS` now. The smallest firmware has the same machine code. In the test build, `start_applets` has `r8` and `fp` swapped, and the same code otherwise: GCC chose its registers by the order of the globals' names. `identity_of` first read its applet through a pointer, which changed the code, so it indexes the table as before.
+- **The structure:** `start_applets` loads each applet with `load_slot`. `call_applet` hands SELECT, COMMAND and the test calls to functions of their own. The bridge's loop calls `drain` and `call_partition`, and both services' loops test their signal and get their message in one condition.
+- **clang-tidy checks all of TF-M's code now,** with stand-ins for the headers of TF-M, CMSIS's drivers and the platform.
+- **What it costs:** nothing. The three files are the same size in the smallest firmware, and 12 bytes smaller in the test build.
+- **The checks:** the quick run, and on TF-M both firmwares with all of their checks. The partition used at most 1,424 of its 8,192 bytes of stack.

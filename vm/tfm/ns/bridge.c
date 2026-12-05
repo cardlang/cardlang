@@ -27,6 +27,13 @@ extern ARM_DRIVER_USART NS_DRIVER_STDIO;
 #define IN_VECTORS    1u
 #define OUT_VECTORS   2u
 
+/* The bytes of a request frame's head after the magic. */
+enum {
+	REQUEST_TYPE,
+	REQUEST_LENGTH_HIGH,
+	REQUEST_LENGTH_LOW
+};
+
 /* The places of a 32-bit number's bytes, from the lowest. The byte at place i is shifted by i bytes. */
 enum {
 	SECOND = 1,
@@ -89,8 +96,30 @@ static void receive_header(uint8_t *type, uint32_t *length)
 		}
 	}
 	receive(head, sizeof head);
-	*type = head[0];
-	*length = ((uint32_t)head[1] << CHAR_BIT) | head[2];
+	*type = head[REQUEST_TYPE];
+	*length = ((uint32_t)head[REQUEST_LENGTH_HIGH] << CHAR_BIT) | head[REQUEST_LENGTH_LOW];
+}
+
+/* Reads and drops a request that is too long, so that the next frame is read from its start. */
+static void drain(uint32_t length)
+{
+	for (uint32_t index = 0; index < length; index++) {
+		receive(request, 1);
+	}
+}
+
+/* The request's call to the partition, and its response frame. */
+static void call_partition(uint8_t type, uint32_t length)
+{
+	psa_invec inputs[IN_VECTORS] = {{request, length}};
+	psa_outvec outputs[OUT_VECTORS] = {{response, sizeof response}, {result, sizeof result}};
+	psa_status_t status =
+		psa_call(CARDLANG_SERVICE_HANDLE, (int32_t)type, inputs, IN_VECTORS, outputs, OUT_VECTORS);
+	if (status == PSA_SUCCESS) {
+		send_response(status, response, (uint32_t)outputs[0].len, result, (uint32_t)outputs[1].len);
+	} else {
+		send_response(status, NULL, 0, NULL, 0);
+	}
 }
 
 __attribute__((noreturn)) void test_app(void *argument)
@@ -102,29 +131,14 @@ __attribute__((noreturn)) void test_app(void *argument)
 	for (;;) {
 		uint8_t type;
 		uint32_t length;
-		psa_status_t status;
 
 		receive_header(&type, &length);
 		if (length > sizeof request) {
-			/* Drain what the host sends, so the next frame is read from its start. */
-			for (uint32_t index = 0; index < length; index++) {
-				receive(request, 1);
-			}
+			drain(length);
 			send_response(PSA_ERROR_INVALID_ARGUMENT, NULL, 0, NULL, 0);
-			continue;
-		}
-		receive(request, length);
-		{
-			psa_invec inputs[IN_VECTORS] = {{request, length}};
-			psa_outvec outputs[OUT_VECTORS] = {{response, sizeof response}, {result, sizeof result}};
-			status = psa_call(CARDLANG_SERVICE_HANDLE, (int32_t)type, inputs, IN_VECTORS, outputs,
-					  OUT_VECTORS);
-			if (status == PSA_SUCCESS) {
-				send_response(status, response, (uint32_t)outputs[0].len, result,
-					      (uint32_t)outputs[1].len);
-			} else {
-				send_response(status, NULL, 0, NULL, 0);
-			}
+		} else {
+			receive(request, length);
+			call_partition(type, length);
 		}
 	}
 }

@@ -33,11 +33,6 @@ NOT_YET = {
     "c/test/hal_check.c",
     "c/test/hal_check.h",
     "c/test/hal_check_host.c",
-    "tfm/include/cardlang_tfm.h",
-    "tfm/ns/bridge.c",
-    "tfm/partition/applets.h",
-    "tfm/partition/cardlang_partition.c",
-    "tfm/partition/flash/cardlang_flash.c",
 }
 
 # The rule behind each check of clang-tidy.
@@ -85,11 +80,11 @@ def mbedtls():
 
 
 def needs_mbedtls(name):
-    return name.startswith(("c/hal-host/", "c/test/", "tfm/hal/"))
+    return name.startswith(("c/hal-host/", "c/test/", "tfm/"))
 
 
 # The TF-M files that clang-tidy can check here, with stand-ins for the headers that only TF-M has.
-TFM_CHECKED = ("tfm/hal/",)
+TFM_CHECKED = ("tfm/",)
 
 
 def compile_flags(path=None):
@@ -98,7 +93,8 @@ def compile_flags(path=None):
     include = [VM / "c" / d for d in ("include", "src", "journal", "hal-host", "test")]
     flags = ["-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Wvla", "-DCL_HAL_OP_CTX_SIZE=416u"]
     if path is not None and (VM / "tfm") in pathlib.Path(path).resolve().parents:
-        include = [VM / "c" / "include", VM / "c" / "journal", VM / "tfm" / "include", VM / "tfm" / "hal", SAMPLES / "tfm"]
+        include = [VM / "c" / d for d in ("include", "journal", "test")]
+        include += [VM / "tfm" / d for d in ("include", "hal", "partition")] + [SAMPLES / "tfm"]
         flags.append("-DCL_TFM_TEST_HOOKS=1")
     else:
         flags.append("-DCL_TEST_CATALOG=1")
