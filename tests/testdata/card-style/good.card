@@ -1,0 +1,44 @@
+// A sample that follows language/style.md, for tests/card_style.py: it must have no finding.
+// It isn't an applet of its own, and nothing compiles it.
+
+const MESSAGE_SIZE: u32 = 32;
+const COUNTERS: u32 = 4;
+const TAG_COUNTER: u8 = 0x9F;
+
+errors SampleError {
+    Malformed = 1;
+    BadCounter = 2;
+}
+
+struct Span {
+    start: u32;
+    length: u32;
+}
+
+session counters: u32[COUNTERS];
+
+// The counter whose number is the request's first byte.
+function read_counter(request: ref u8[]) -> u32 {
+    require request.length > 0 else SampleError.Malformed;
+    var number: u32 = request[0];
+    require number < COUNTERS else SampleError.BadCounter;
+    return Ok(counters[number]);
+}
+
+// Whether every byte of the message is a counter's tag.
+function only_tags(message: ref u8[]) -> bool {
+    for i: u32 in 0..message.length {
+        if message[i] != TAG_COUNTER {
+            return Ok(false);
+        }
+    }
+    return Ok(true);
+}
+
+// AS-6: the four checks are the specification's, and read best together.
+// Whether a span lies inside a message of MESSAGE_SIZE bytes and isn't empty.
+function check_span(span: Span) {
+    require (span.length > 0) and (span.start < MESSAGE_SIZE) and (span.length <= MESSAGE_SIZE)
+        and (span.start + span.length <= MESSAGE_SIZE) else SampleError.Malformed;
+    return Ok();
+}

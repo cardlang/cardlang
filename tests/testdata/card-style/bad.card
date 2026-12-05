@@ -1,0 +1,101 @@
+const LIMIT: u32 = 8;
+
+// ------------------------------------------------------------ AS-29: a banner
+// Each function breaks the rule its name gives. The file breaks AS-7: it doesn't start with a comment.
+
+// Breaks AS-2: a body of more than 40 lines.
+// AS-30
+function as_2_long() -> u32 {
+    var total: u32 = 0;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    total += 1;
+    total += 0;
+    return Ok(total);
+}
+
+// Breaks AS-3: blocks three deep.
+function as_3_deep(data: ref u8[]) {
+    for i: u32 in 0..data.length {
+        if data[i] == 0 {
+            while LIMIT > 0 {
+                return Ok();
+            }
+        }
+    }
+    return Ok();
+}
+
+// Breaks AS-5: six parameters.
+function as_5_parameters(first: u32, second: u32, third: u32, fourth: u32, fifth: u32, sixth: u32) {
+    return Ok();
+}
+
+// Breaks AS-6: a condition of four parts.
+function as_6_condition(first: bool, second: bool, third: bool, fourth: bool) {
+    if first and second and third and fourth {
+        return Ok();
+    }
+    return Ok();
+}
+
+// Breaks AS-8: an indentation of three, AS-9: a line of more than 100 columns, AS-12: spaces at its end.
+function as_8_9_12_layout() {
+   return Ok();
+}
+// This comment is long enough to go past the hundredth column of the line, which the rules don't allow.
+// Its end has spaces.   
+
+
+// Breaks AS-11: two blank lines above. AS-14: a name in camelCase. AS-15: a name too short.
+function as_14_15_names() {
+    var camelCase: u32 = 0;
+    var n: u32 = 0;
+    return Ok();
+}
+
+// Breaks AS-18: a number without a name. AS-28: a comment beside code.
+function as_18_28_number() -> u32 {
+    return Ok(LIMIT * 7); // seven
+}
+
+function as_26_no_comment() {
+    return Ok();
+}

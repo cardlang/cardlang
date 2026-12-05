@@ -1,0 +1,57 @@
+# WP16: the applets by the CardLang coding rules
+
+**Status: planned on 2026-12-05.** The rules, `language/style.md`, were agreed on the same day.
+
+## 1. The goal
+
+The three example applets (`examples/device-vault`, `fido2`, `piv`) follow `language/style.md`, and a check keeps them there. This is a clean-up: names, constants, comments, layout, and functions split where they are too long. Nothing an applet answers changes, and no format, command or error is redesigned. Where a redesign looks worth it, it is listed and the user is asked.
+
+## 2. Where we are
+
+2,153 lines in 20 files. Against the rules:
+
+| | Count |
+|---|---|
+| Number literals outside constants, other than 0 and 1 | 589 |
+| Lines over 100 columns | 191 |
+| Locals of one or two letters, such as `n` and `at` | 72 |
+| Results stored only to be dropped (`var n: u32 = attempt ...`) | 23 |
+| Functions over 40 lines | 6, the longest 83 (`fido2/pin.card`) |
+
+## 3. Decisions
+
+| | Question | Decision |
+|---|---|---|
+| Q1 | Where the rules live | `language/style.md`, for this repository's applets (user) |
+| Q2 | The line length | 100 columns (user) |
+| Q3 | A formatter | None for now: a check reports the layout, and it's fixed by hand (user) |
+| Q4 | Dropping a payload | A question for the language, a task of its own. Until then such a result is stored under a name that says what it is (user) |
+
+## 4. How a change is proven
+
+- **A change of names, constants, comments or layout** gives the same image, byte for byte, when built with `--no-debug`. Tried on FIDO2 on 2026-12-05: renaming a local, naming a constant and adding comments left the 7,478 bytes the same. A renamed persistent global may change the storage fingerprint (IMG-14), which the comparison then shows.
+- **A change of structure** (a function split, functions in another order, a different expression) changes the image. It is proven by the applet's own check on all four backends, its scenarios, the full run, and, at the end, the TF-M checks, which run the three applets in the partition.
+
+## 5. The steps
+
+1. **The check.** `tests/card_style.py`, a row of the quick run, reads every applet with the compiler's front end and reports what section 9 of the rules lists. Files not converted yet are in a list, which can only get shorter. Two samples test the check itself. A small script compares two versions of an applet's `--no-debug` image.
+2. **The pilot: the device vault.** The smallest of the three, and the newest. **The user judges the result** before the others are converted, and the rules are corrected if they turn out wrong.
+3. **PIV.**
+4. **FIDO2,** with the longest functions.
+5. **The end:** the list is gone, `language/style.md` says the rules hold, the README figures of each applet (sizes, stack) are measured again, and the TF-M checks run.
+
+Each applet is two commits: names, constants, comments and layout, proven by the same image; then the structure, proven by the tests. Each is committed when the user asks.
+
+## 6. Not in this plan
+
+- A formatter for CardLang.
+- A short form for dropping a payload (Q4).
+- The conformance corpus and `tests/testdata/`, which the rules don't cover.
+
+## 7. Progress
+
+**Step 1, 2026-12-05: done.**
+- **`tests/card_style.py`** is a quick row of `run_checks`. It reads each file with the compiler's lexer, and its text for the comments and the layout, and checks AS-2, 3, 5 to 9, 11, 12, 14, 15, 18, 26 and 28 to 30. A comment `// AS-n: why` above a function excuses AS-n in it, and above a line, on that line. All 20 files are in its list. Against them it finds 534 numbers, 191 long lines, 88 short names, 10 functions with too many parameters or locals, 6 long functions and 3 nested too deep.
+- **The samples:** `good.card` has no finding, with one exception excused; `bad.card` breaks each of the 16 rules the check knows. The comments of `bad.card` at first read as exceptions, `// AS-2: a body of…`, and excused what they described: they now say "Breaks AS-2".
+- **`devel/measure/same_image.py`** compares each applet's `--no-debug` image at a commit and in the working tree. Writing `0x9A + 0` for a constant leaves the image the same, and `0x9A + 1` is found.
+- **Left to the reader:** AS-1, 4, 10, 13, 16, 17 and 19 to 25, and most of AS-12, the spaces inside a line.
