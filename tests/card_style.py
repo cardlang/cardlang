@@ -30,9 +30,6 @@ NOT_YET = {
     "fido2/ctap.card",
     "fido2/iso7816-entry.card",
     "fido2/pin.card",
-    "piv/admin.card",
-    "piv/keys.card",
-    "piv/pin.card",
 }
 
 # The guidelines of language/style.md.

@@ -22,6 +22,7 @@ const FIRST_VALUE_END: u32 = APDU_DATA + PIN_LENGTH;
 const SECOND_VALUE_END: u32 = FIRST_VALUE_END + PIN_LENGTH;
 
 // 63CX: the retries left, as a status word.
+// AS-18: the numbers are the retries themselves.
 function retries_left(retries: u8) -> u32 {
     if retries == 0 {
         return Err(StatusWord.Retries0);
@@ -57,10 +58,10 @@ function pin_format(value: ref u8[]) -> bool {
     for i: u32 in 0..PIN_LENGTH {
         var character: u8 = value[i];
         var digit: bool = (character >= DIGIT_ZERO) and (character <= DIGIT_NINE);
+        if (character == PIN_PAD) and (i < MIN_PIN_DIGITS) {
+            return Ok(false);
+        }
         if character == PIN_PAD {
-            if i < MIN_PIN_DIGITS {
-                return Ok(false);
-            }
             padding = true;
         } else if padding or (not digit) {
             return Ok(false);

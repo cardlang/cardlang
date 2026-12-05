@@ -12,11 +12,7 @@ const INS_GENERATE_KEY_PAIR: u8 = 0x47;
 
 // Test defaults, set once at installation.
 function on_install() {
-    attempt card.key.import(
-        KEY_ADMIN,
-        KeySpec { type: KeyType.Aes128, storage: KeyStorage.Persistent },
-        ref DEFAULT_ADMIN_KEY,
-    );
+    attempt card.key.import(KEY_ADMIN, ADMIN_KEY_SPEC, ref DEFAULT_ADMIN_KEY);
     pin = DEFAULT_PIN;
     puk = DEFAULT_PUK;
     pin_retries = PIN_TRIES;

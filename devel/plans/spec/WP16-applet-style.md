@@ -67,3 +67,10 @@ Each applet is two commits: names, constants, comments and layout, proven by the
   - The language has no reference locals, so `unseal` passes the blob's slice to each step.
 - **What it costs:** code from 6,173 to 6,310 bytes (+2.2%), the image without debug information from 6,958 to 7,287 (+4.7%, 16 more functions in its table), and the stack from 588 to 685 bytes (+16%): the request is signed one frame deeper. The source went from 718 lines to 1,345: wrapped calls, named constants and a comment above each function.
 - **The checks:** the vault's 139 checks on all four backends, its scenario, and the full run.
+
+**Step 3, PIV, 2026-12-05: done.** Every file follows the rules, with one exception: `retries_left` maps 0 to 10 retries to their status words, and its numbers are the retries themselves (AS-18).
+- **The rename pass** gives the same image: the parts of an APDU, the instructions, the BER-TLV tags of Parts 1 and 2, the objects' capacities, the PIN's layout and references, and the dynamic authentication template's bytes have names. The error set `Sw` is `StatusWord`. A `KeySpec` named as a constant made the image 2 bytes smaller, so it waited for the structure pass.
+- **The structure pass:** `admin_authenticate` is a dispatch to the four steps of A.1 and A.2, with `admin_succeed` for what both protocols do at their end. `asymmetric_authenticate` hands ECDH and the signature to `agree` and `sign`. `pin_format` tests padding that comes too early first, so it nests two deep. The key specs are constants.
+- **What it costs:** code from 4,104 to 4,176 bytes (+1.8%), the image without debug information from 4,655 to 4,815 (+3.4%), and the stack from 344 to 388 bytes (+13%). Persistent state is the same, 10,002 bytes.
+- **The checks:** PIV's 69 checks on all four backends, and the full run.
+- **For step 4:** chapter 10 of the guide walks through the FIDO2 applet, and may quote code that changes.

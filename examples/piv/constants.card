@@ -42,6 +42,13 @@ const KEY_SIGNATURE: u32 = 0x9C;
 const KEY_MANAGEMENT: u32 = 0x9D;
 const KEY_CARD_AUTH: u32 = 0x9E;
 
+// The kinds of keys: the administration key, and the asymmetric keys.
+const ADMIN_KEY_SPEC: KeySpec = KeySpec { type: KeyType.Aes128, storage: KeyStorage.Persistent };
+const ASYMMETRIC_KEY_SPEC: KeySpec = KeySpec {
+    type: KeyType.EcP256Private,
+    storage: KeyStorage.Persistent,
+};
+
 // Algorithm identifiers (SP 800-78-5, Table 9).
 const ALG_AES128: u8 = 0x08;
 const ALG_P256: u8 = 0x11;

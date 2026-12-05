@@ -65,10 +65,7 @@ function generate_key_pair(request: ref u8[], response: inout u8[]) -> u32 {
     require request[start + mechanism.start] == ALG_P256 else StatusWord.WrongData;
     transaction {
         ignore card.key.delete(key);
-        attempt card.key.generate(
-            key,
-            KeySpec { type: KeyType.EcP256Private, storage: KeyStorage.Persistent },
-        ) else StatusWord.NoMemory;
+        attempt card.key.generate(key, ASYMMETRIC_KEY_SPEC) else StatusWord.NoMemory;
     }
     var written: u32 = attempt card.der.write_head(
         TAG_PUBLIC_KEY,
@@ -100,9 +97,9 @@ function der_signature(raw: ref u8[], out: inout u8[]) -> u32 {
     return Ok(written);
 }
 
-// GENERAL AUTHENTICATE with an asymmetric key: `template` is the value of 7C. Signing is 82 (empty)
-// and 81 (the digest); ECDH is 82 (empty) and 85 (the other party's point). The response is 7C L
-// {82 L result}.
+// GENERAL AUTHENTICATE with an asymmetric key: `template` is the value of 7C. Signing is 82
+// (empty) and 81 (the digest); ECDH is 82 (empty) and 85 (the other party's point). The response is
+// 7C L {82 L result}.
 function asymmetric_authenticate(
     algorithm: u8,
     key: u32,
@@ -118,33 +115,50 @@ function asymmetric_authenticate(
     require reply.present and (reply.length == 0) else StatusWord.WrongData;
     if key == KEY_MANAGEMENT {
         require exponent.present and (exponent.length == POINT_LENGTH) else StatusWord.WrongData;
-        var z: u8[SECRET_LENGTH];
-        var start: u32 = exponent.start;
-        match card.crypto.agree(key, ref template[start..start + POINT_LENGTH], inout z) {
-            Ok(secret_length) => {
-                response[0] = TEMPLATE_TAG;
-                response[TEMPLATE_CONTENT_AT] = ECDH_CONTENT;
-                response[TEMPLATE_INNER_TAG_AT] = TEMPLATE_RESPONSE;
-                response[TEMPLATE_VALUE_LENGTH_AT] = SECRET_LENGTH_BYTE;
-                response[TEMPLATE_VALUE_AT..ECDH_ANSWER_LENGTH] = z;
-                wipe z;
-                return Ok(ECDH_ANSWER_LENGTH);
-            }
-            Err(CardError.NotFound) => {
-                return Err(StatusWord.RefNotFound);
-            }
-            Err(error) => {
-                return Err(StatusWord.WrongData);
-            }
-        }
+        return agree(
+            key,
+            ref template[exponent.start..exponent.start + POINT_LENGTH],
+            inout response,
+        );
     }
     require challenge.present and (challenge.length == DIGEST_LENGTH) else StatusWord.WrongData;
+    return sign(
+        key,
+        ref template[challenge.start..challenge.start + DIGEST_LENGTH],
+        inout response,
+    );
+}
+
+// ECDH with the key management key and the other party's point (A.5.2): 7C 22 82 20 <secret>.
+function agree(key: u32, point: ref u8[], response: inout u8[]) -> u32 {
+    var z: u8[SECRET_LENGTH];
+    match card.crypto.agree(key, ref point, inout z) {
+        Ok(secret_length) => {
+            response[0] = TEMPLATE_TAG;
+            response[TEMPLATE_CONTENT_AT] = ECDH_CONTENT;
+            response[TEMPLATE_INNER_TAG_AT] = TEMPLATE_RESPONSE;
+            response[TEMPLATE_VALUE_LENGTH_AT] = SECRET_LENGTH_BYTE;
+            response[TEMPLATE_VALUE_AT..ECDH_ANSWER_LENGTH] = z;
+            wipe z;
+            return Ok(ECDH_ANSWER_LENGTH);
+        }
+        Err(CardError.NotFound) => {
+            return Err(StatusWord.RefNotFound);
+        }
+        Err(error) => {
+            return Err(StatusWord.WrongData);
+        }
+    }
+}
+
+// A signature of a digest (A.4.2): 7C L 82 L <the DER signature>. A signature with 9C spends the
+// VERIFY before it.
+function sign(key: u32, digest: ref u8[], response: inout u8[]) -> u32 {
     var raw: u8[RAW_SIGNATURE_LENGTH];
-    var start: u32 = challenge.start;
     var raw_length: u32 = attempt card.crypto.sign_digest(
         key,
         SignatureAlgorithm.EcdsaP256Sha256,
-        ref template[start..start + DIGEST_LENGTH],
+        ref digest,
         inout raw,
     ) else StatusWord.RefNotFound;
     if key == KEY_SIGNATURE {
