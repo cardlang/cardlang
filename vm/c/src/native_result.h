@@ -10,6 +10,9 @@
 /* Marks a platform error, so that it can't be taken for a trap code. */
 #define CL_PLATFORM_ERROR 0x10000
 
+/* HAL statuses below this are platform errors, and those from it on are traps (HAL-7). */
+#define CL_FIRST_TRAP_STATUS 0x0100U
+
 /** The result for a platform error, such as CL_ERR_MALFORMED. */
 static inline int cl_error(cl_status error)
 {

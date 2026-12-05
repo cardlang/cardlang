@@ -1,8 +1,9 @@
 """The C code follows vm/c-style.md, run by tests/run_checks.py.
 
 1. **Layout:** every C file is as clang-format leaves it, with vm/.clang-format.
-2. **Rules:** clang-tidy, with vm/.clang-tidy, and checks of our own for what it can't see: macros that leave a function,
-   names and commas in structs, typedefs of pointers, comments, and exceptions without a reason.
+2. **Rules:** clang-tidy, with vm/.clang-tidy, less the locals it counts in TRY, and checks of our own for what it can't
+   see: macros that leave a function, names and commas in structs, typedefs of pointers, comments, and exceptions
+   without a reason.
 3. The checks themselves: tests/testdata/c-style/good.c has no finding, and bad.c has those its functions are named after.
 
 A file that doesn't follow the rules yet is in NOT_YET, which excuses it from 2, not from 1. It's checked all the same: a
@@ -32,7 +33,6 @@ NOT_YET = {
     "c/include/cl_hal_test.h",
     "c/include/cl_vm.h",
     "c/src/header_check.c",
-    "c/src/natives.c",
     "c/src/vm.c",
     "c/src/vm_internal.h",
     "c/test/cvm.c",
@@ -128,15 +128,36 @@ def tidy(path):
     r = subprocess.run([program("clang-tidy"), "--quiet", f"--config-file={VM / '.clang-tidy'}", str(path), "--",
                         *compile_flags()], capture_output=True, text=True, encoding="utf-8", errors="replace")
     found = set()
-    for line in r.stdout.splitlines():
+    lines = r.stdout.splitlines()
+    for index, line in enumerate(lines):
         m = re.match(r"(.+?):(\d+):\d+: (warning|error): (.*) \[([\w.,-]+)\]$", line)
         if m is None:
             continue
         check = m[5].split(",")[0]
+        if check == "readability-function-size" and only_try_locals(pathlib.Path(m[1]), int(m[2]), lines[index + 1:]):
+            continue
         found.add((pathlib.Path(m[1]).resolve(), int(m[2]), TIDY_RULES.get(check, "CS-35"), f"{m[4]} [{check}]"))
     if r.returncode != 0 and not found:
         found.add((path.resolve(), 1, "CS-35", "clang-tidy failed: " + (r.stderr.strip().splitlines() or ["no message"])[-1]))
     return found
+
+
+def only_try_locals(path, line, notes):
+    """Whether a function is over the guideline for locals only because of TRY, whose hidden local clang-tidy counts."""
+    exceeded = []
+    for note in notes:
+        if re.search(r":\d+:\d+: (warning|error): ", note):
+            break
+        m = re.search(r":\d+:\d+: note: (\d+) (\w+).*\(threshold (\d+)\)", note)
+        if m is not None:
+            exceeded.append((int(m[1]), m[2], int(m[3])))
+    if len(exceeded) != 1 or exceeded[0][1] != "variables":
+        return False
+    count, _, threshold = exceeded[0]
+    code = TOKEN.sub(blank, path.read_text(encoding="utf-8"))
+    start = sum(len(text) + 1 for text in code.split("\n")[:line - 1])
+    body = re.compile(r"^\{\n(.*?)^\}$", re.M | re.S).search(code, start)
+    return body is not None and count - len(re.findall(r"\bTRY\(", body[1])) <= threshold
 
 
 # ------------------------------------------------------------------ checks of our own

@@ -9,8 +9,15 @@ The product VM in portable C11, a host HAL, and a shared library through which t
 | File | What it has |
 |---|---|
 | `vm.c` | The loader, memory access, the interpreter and the entry points of `cl_vm.h` |
-| `natives.c` | The native library: the calls of `card.*`, their arguments, the identifiers and the operations |
+| `natives.c` | The native library's entry: `NATIVE` itself, the signatures of the calls of `card.*`, and the test-only catalog |
+| `natives_keys.c` | `card.key` |
+| `natives_one_shot.c` | One-shot cryptography: digests, MACs, signatures, key agreement, derivation and ciphers |
+| `natives_multi_part.c` | Multi-part cryptography, and random bytes |
+| `natives_codecs.c` | `card.cbor`, `card.tlv` and `card.der` |
+| `native_views.c` | The views that the natives hand to the HAL, and the output that the native library writes itself |
+| `identifiers.c` | The one identifier space of keys, operations and resources, and the table of operations |
 | `cbor.c` | Canonical CBOR: heads, `skip` and `validate` |
+| `tlv.c` | BER-TLV and DER: heads, `validate`, and the heads that DER writes |
 | `utf8.c` | Whether bytes are UTF-8 text |
 | `byte_source.c` | The bytes of a view one at a time, from memory or from persistent storage |
 | `header_check.c` | That the public headers compile, and have the values the interface documents |

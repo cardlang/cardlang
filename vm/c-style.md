@@ -140,7 +140,7 @@ The kernel's script `checkpatch` isn't used. It doesn't run on Windows, and it c
 | The compilers, with warnings as errors | CS-35 |
 | A reader | The rest: one job, good names, useful comments, and conditions as truth values |
 
-clang-tidy reports a function from 9 parameters on, not from 6, because a cryptographic call needs up to 8.
+clang-tidy reports a function from 9 parameters on, not from 6, because a cryptographic call needs up to 8. It also counts a local in each `TRY`, which a reader doesn't see. `tests/c_style.py` subtracts them, and reports a function only if it has too many locals without them.
 
 Both tools come with `uv sync`, at fixed versions, because each version of clang-format lays code out a little differently. To lay a file out, run `uv run python -I tests/c_style.py . --fix-layout <file>`. An editor that uses clang-format finds the configuration by itself, but may have another version.
 

@@ -25,8 +25,15 @@ target_sources(tfm_app_rot_partition_cardlang
         ../hal/hal_tfm.c
         ${CARDLANG_VM}/src/vm.c
         ${CARDLANG_VM}/src/natives.c
+        ${CARDLANG_VM}/src/natives_keys.c
+        ${CARDLANG_VM}/src/natives_one_shot.c
+        ${CARDLANG_VM}/src/natives_multi_part.c
+        ${CARDLANG_VM}/src/natives_codecs.c
+        ${CARDLANG_VM}/src/native_views.c
+        ${CARDLANG_VM}/src/identifiers.c
         ${CARDLANG_VM}/src/byte_source.c
         ${CARDLANG_VM}/src/cbor.c
+        ${CARDLANG_VM}/src/tlv.c
         ${CARDLANG_VM}/src/utf8.c
         ${CARDLANG_VM}/src/header_check.c
         ${CARDLANG_VM}/journal/cl_journal.c

@@ -64,6 +64,26 @@ cl_status sample_is_erased(const sample_flash *flash, uint32_t address, size_t l
 	return CL_OK;
 }
 
+/* Adds three bytes of the flash. clang-tidy counts a local in each TRY too, which the guideline for locals doesn't. */
+cl_status sample_sum(const sample_flash *flash, uint32_t address, uint32_t *sum)
+{
+	uint32_t first_address = address;
+	uint32_t second_address = first_address + 1;
+	uint32_t third_address = second_address + 1;
+	uint8_t first = 0;
+	uint8_t second = 0;
+	uint8_t third = 0;
+
+	TRY(flash->read(flash->ctx, first_address, &first, 1));
+	TRY(flash->read(flash->ctx, second_address, &second, 1));
+	TRY(flash->read(flash->ctx, third_address, &third, 1));
+
+	uint32_t partial = (uint32_t)first + second;
+	uint32_t total = partial + third;
+	*sum = total;
+	return CL_OK;
+}
+
 /* NOLINTNEXTLINE(readability-identifier-length): the standard calls it q. */
 bool sample_is_valid(const sample_flash *flash, uint32_t q)
 {

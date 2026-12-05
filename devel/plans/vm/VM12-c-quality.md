@@ -1,6 +1,6 @@
 # VM12 — C code quality: converting the C code to the coding rules
 
-Planned 2026-12-04. The rules are in `vm/c-style.md`, agreed with the user the same day. The user agreed to the plan the same day. Steps 1 to 4 are done (§8).
+Planned 2026-12-04. The rules are in `vm/c-style.md`, agreed with the user the same day. The user agreed to the plan the same day. Steps 1 to 5 are done (§8).
 
 ## 1. The goal
 
@@ -113,3 +113,17 @@ Each step ends with its checks passing, and is committed when the user asks.
 - **The code** is 5.5% smaller on Cortex-M4 (10,392 bytes) and 11.2% on Cortex-M0+. The journal's state needs 576 bytes less, because it has no buffer for reading back any more. An update of 256 bytes is read back in 9 reads instead of 1. All the other counts of reads are the same.
 - **The public layout's fields** have whole names now (`partition_count`, `partition_sizes`, `staging_size`), and the HALs and the Python side changed with them.
 - **Dead code:** `exclude` and `has_exclude` in the journal's state were never set.
+
+**Step 5, 2026-12-05: done.** The native library is in eight files of 103 to 292 lines, with four new headers. All of them follow the rules with no exception.
+
+- **A safety net first.** `tests/natives_check.py`, a row of the full run, compares every `card.*` call of the C VM with the Python VM's, in 40 random sessions of 150 calls, about 15 seconds. A small program, `tests/testdata/natives/program.card`, makes any call from the bytes of a request. The calls use keys of the right types, and signatures and ciphertexts from earlier answers, so that every call succeeds sometimes, and whole multi-part operations run, with a new operation of the same identifier after them. On the old code, mistakes put in one at a time were caught, except three that the HAL checks a second time.
+- **The text-only part** gave `natives.c` its names and constants: the native numbers became an enum, and the signatures a table by name. The machine code is the same on Cortex-M4 and Cortex-M0+.
+- **The structure:**
+  - `natives.c` keeps `NATIVE` itself, the signatures and the test-only catalog. The families are `natives_keys.c`, `natives_one_shot.c`, `natives_multi_part.c` and `natives_codecs.c`.
+  - `native_views.c` has the views that go to the HAL, and `cl_emit`. `identifiers.c` has the identifier space and the table of operations. `tlv.c` has BER-TLV and DER, like `cbor.c`.
+  - Each native is a function of its own. It reads its arguments in the order of its signature, and an input or output view carries its cells with its descriptor.
+  - The macro `HAL_OUT`, with its hidden locals, became two functions, `cl_open_output` and `cl_close_output`.
+- **What it costs:** the VM's code is 1.3% larger on Cortex-M4 (16,616 bytes) and the same on Cortex-M0+. The deepest stack is 8 bytes less on Cortex-M4 and the same on Cortex-M0+. The first version cost 8% of code and 9% of stack: a native called from two places in its family isn't put into the family's frame, and an argument cursor passed between files can't be folded into fixed places. Now each native is called from one place, and each family keeps its own cursor.
+- **The checks:** the full run, and on TF-M both firmwares with all of their checks: the partition is called, the applets' scenarios and the suite of 41 tests pass, and both builds restart. The partition used at most 1,640 of its 8,192 bytes of stack.
+- **On the new code,** 13 mistakes were put in, one at a time. The natives check caught 12. The last one only changes the test-only catalog, which the conformance tests run.
+- **The check of the rules** no longer counts the local that each `TRY` hides. clang-tidy did, so a native with four views was over the guideline for locals, although a reader sees ten. `good.c` has a sample.
