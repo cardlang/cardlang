@@ -20,71 +20,207 @@
 #include "cl_hal_test.h"
 #endif
 
-#define TRY(e)                                                                                                         \
+#define TRY(call)                                                                                                      \
 	do {                                                                                                           \
-		int t_ = (e);                                                                                          \
-		if (t_)                                                                                                \
-			return t_;                                                                                     \
+		int result_ = (call);                                                                                  \
+		if (result_ != 0) {                                                                                    \
+			return result_;                                                                                \
+		}                                                                                                      \
 	} while (0)
+
+/* Keeps a function's locals in a frame of their own, off the stack of its caller. */
 #if defined(_MSC_VER)
 #define NOINLINE __declspec(noinline)
 #else
 #define NOINLINE __attribute__((noinline))
 #endif
 
-#define CAT_PLATFORM 2u
-#define MAX_DEPTH    16u /* the nesting validate must support (BP-36, BP-45) */
-#define M_ALL        0x1Fu
-#define M_AES        ((1u << CL_KEY_AES128) | (1u << CL_KEY_AES256))
-#define M_PRIV       (1u << CL_KEY_EC_P256_PRIVATE)
-#define M_EC         ((1u << CL_KEY_EC_P256_PRIVATE) | (1u << CL_KEY_EC_P256_PUBLIC))
-#define M_HMAC       (1u << CL_KEY_HMAC256)
+/* The natives of the Base Profile, by number (vm/bytecode.md section 5, isa.py). */
+enum {
+	NATIVE_KEY_GENERATE = 1,
+	NATIVE_KEY_IMPORT = 2,
+	NATIVE_KEY_EXPORT_PUBLIC = 3,
+	NATIVE_KEY_DELETE = 4,
+	NATIVE_DIGEST = 5,
+	NATIVE_MAC = 6,
+	NATIVE_SIGN = 7,
+	NATIVE_VERIFY = 8,
+	NATIVE_AGREE = 9,
+	NATIVE_DERIVE = 10,
+	NATIVE_ENCRYPT = 11,
+	NATIVE_DECRYPT = 12,
+	NATIVE_BEGIN_DIGEST = 13,
+	NATIVE_BEGIN_MAC = 14,
+	NATIVE_BEGIN_SIGN = 15,
+	NATIVE_BEGIN_VERIFY = 16,
+	NATIVE_UPDATE = 17,
+	NATIVE_FINISH = 18,
+	NATIVE_FINISH_VERIFY = 19,
+	NATIVE_CANCEL = 20,
+	NATIVE_RANDOM_FILL = 21,
+	NATIVE_CBOR_VALIDATE = 22,
+	NATIVE_CBOR_HEAD = 23,
+	NATIVE_CBOR_SKIP = 24,
+	NATIVE_CBOR_WRITE_HEAD = 25,
+	NATIVE_CBOR_WRITE_INT = 26,
+	NATIVE_TLV_HEAD = 27,
+	NATIVE_TLV_SKIP = 28,
+	NATIVE_TLV_VALIDATE = 29,
+	NATIVE_DER_WRITE_HEAD = 30,
+	NATIVE_DER_WRITE_INTEGER = 31,
+	NATIVE_DER_INTEGER_SIZE = 32,
+	NATIVE_CBOR_WRITE_STRING = 33,
+	NATIVE_CBOR_WRITE_BOOL = 34,
+	NATIVE_SIGN_DIGEST = 35,
+	NATIVE_VERIFY_DIGEST = 36,
+	NATIVE_ENCRYPT_AEAD = 37,
+	NATIVE_DECRYPT_AEAD = 38,
+	BASE_NATIVES = NATIVE_DECRYPT_AEAD
+};
+
+/* The natives of the test-only catalog (language/conformance/platform/test-catalog.txt, V-33). */
+enum {
+	NATIVE_TEST_RESOURCE_CREATE = 0xF000,
+	NATIVE_TEST_RESOURCE_DELETE = 0xF001,
+	NATIVE_TEST_RESOURCE_READ = 0xF002,
+	NATIVE_TEST_RESOURCE_WRITE = 0xF003,
+	NATIVE_TEST_SIGN = 0xF004,
+	TEST_NATIVES = NATIVE_TEST_SIGN - NATIVE_TEST_RESOURCE_CREATE + 1
+};
+
+/* The kinds of the test catalog's resources, and the byte that its "signature" XORs each message byte with. */
+enum {
+	TEST_RESOURCE_COUNTER = 1,
+	TEST_RESOURCE_KEY = 2
+};
+#define TEST_SIGN_MASK 0x5AU
+
+/* A native's signature: a character per parameter, then one for the result (BC-34). */
+#define PARAMETER_VIEW 'v' /* a view, in two cells: the address and the length */
+#define RESULT_CELL    'c' /* a cell pushed back, u32 or bool */
+#define RESULT_STRUCT  'h' /* a struct written through an extra cell with the address of its slot */
+
+/* The most cells that a native takes, the struct's address included. */
+#define MAX_ARGUMENT_CELLS 12U
+/* What NATIVE charges to the budget besides 1 for the instruction and its views' bytes (BC-21). */
+#define NATIVE_CHARGE      8U
+/* The category of an outcome that is a platform error (BC-37). */
+#define CATEGORY_PLATFORM  2U
+/* HAL statuses below this are platform errors, and those from it on are traps (HAL-7). */
+#define FIRST_TRAP_STATUS  0x0100U
+/* The OperationLifetime that ends with the command (BP-14). */
 enum {
 	LIFETIME_COMMAND = 0
 };
 
+/* Sets of key types, as masks of bits by cl_key_type. */
+#define KEY_TYPES_ANY        0x1FU
+#define KEY_TYPES_AES        ((1U << CL_KEY_AES128) | (1U << CL_KEY_AES256))
+#define KEY_TYPES_EC_PRIVATE (1U << CL_KEY_EC_P256_PRIVATE)
+#define KEY_TYPES_EC         ((1U << CL_KEY_EC_P256_PRIVATE) | (1U << CL_KEY_EC_P256_PUBLIC))
+#define KEY_TYPES_HMAC       (1U << CL_KEY_HMAC256)
+
+/* The sizes of the algorithms' keys, results and parameters, in bytes (BP-18, BP-29). */
+#define AES128_KEY_SIZE      16U
+#define AES256_KEY_SIZE      32U
+#define P256_PRIVATE_SIZE    32U
+#define P256_PUBLIC_SIZE     65U /* uncompressed: 0x04, then x and y */
+#define HMAC256_KEY_SIZE     32U
+#define SHA256_SIZE          32U
+#define ECDSA_SIGNATURE_SIZE 64U /* r and s */
+#define ECDH_SECRET_SIZE     32U
+#define HKDF_MAX_LENGTH      8160U /* 255 blocks of SHA-256 (RFC 5869) */
+#define AES_BLOCK_SIZE       16U
+#define GCM_NONCE_SIZE       12U
+#define GCM_TAG_SIZE         16U
+
+/* BER-TLV (BP-41): the first byte of a tag, and of a length. */
+#define TLV_MAX_DEPTH        16U /* the nesting that validate must support (BP-36, BP-45) */
+#define TLV_CLASS_SHIFT      6U
+#define TLV_CONSTRUCTED      0x20U
+#define TLV_TAG_NUMBER_MASK  0x1FU /* all ones: more bytes of the tag follow */
+#define TLV_MORE_TAG_BYTES   0x80U /* set in each subsequent byte of the tag but the last */
+#define TLV_MAX_TAG_BYTES    4U
+#define TLV_LONG_LENGTH      0x80U /* set: the number of length bytes that follow; alone: indefinite */
+#define TLV_RESERVED_LENGTH  0xFFU
+#define TLV_MAX_LENGTH_BYTES 4U
+#define DER_INTEGER_TAG      0x02U
+#define DER_INTEGER_SIGN     0x80U
+#define CBOR_FALSE           0xF4U
+#define CBOR_TRUE            0xF5U
+#define INT32_SIGN           0x80000000U
+
+/* How many bytes emit copies through the stack at a time. */
+#define EMIT_CHUNK_SIZE 64U
+
 /* A HAL status as a result: 0, a platform error, or a trap (BC-37). */
-int cl_status_result(cl_status s)
+int cl_status_result(cl_status status)
 {
-	if (s == CL_OK) {
+	if (status == CL_OK) {
 		return 0;
 	}
-	if (s < 0x0100) {
-		return cl_error(s);
+	if (status < FIRST_TRAP_STATUS) {
+		return cl_error(status);
 	}
-	return cl_hal_trap(s);
+	return cl_hal_trap(status);
 }
 
-/* ------------------------------------------------------------------ signatures (BC-34)
- * One string per native: a character per parameter ('s' a scalar cell, 'v' a view of two cells), then the result:
- * 'n' none, 'c' a cell pushed back (u32 or bool), 'h' a struct written through an extra slot-address cell. */
-#define BASE_NATIVES 38 /* the Base Profile's natives, 1 to BASE_NATIVES (isa.py BASE_NATIVES) */
-static const char *const SIG[BASE_NATIVES + 1] = {
-	NULL,      "ssn",     "ssvn",  "svc",   "sn",              /* 1-4    card.key */
-	"svvc",    "ssvvc",   "ssvvc", "ssvvc", "svvc", "svvvsvc", /* 5-10   digest, mac, sign, verify, agree, derive */
-	"ssvvvc",  "ssvvvc",                                       /* 11-12  encrypt, decrypt */
-	"sssn",    "ssssn",   "ssssn", "ssssn",                    /* 13-16  begin_* */
-	"svn",     "svc",     "svc",   "sn",                       /* 17-20  update, finish, finish_verify, cancel */
-	"vc",                                                      /* 21     card.random.fill */
-	"vc",      "vh",      "vc",    "ssvc",  "svc",             /* 22-26  card.cbor */
-	"vh",      "vc",      "vc",                                /* 27-29  card.tlv */
-	"ssvc",    "vvc",     "vc",                                /* 30-32  card.der */
-	"svvc",    "svc",                                          /* 33-34  cbor.write_string, write_bool */
-	"ssvvc",   "ssvvc",                                        /* 35-36  sign_digest, verify_digest */
-	"ssvvvvc", "ssvvvvc",                                      /* 37-38  encrypt_aead, decrypt_aead */
+/*
+ * The signatures, by native number. A parameter is 's' a scalar cell or 'v' a view, and the result is 'n' none,
+ * RESULT_CELL or RESULT_STRUCT.
+ */
+static const char *const SIGNATURES[BASE_NATIVES + 1] = {
+	[NATIVE_KEY_GENERATE] = "ssn",
+	[NATIVE_KEY_IMPORT] = "ssvn",
+	[NATIVE_KEY_EXPORT_PUBLIC] = "svc",
+	[NATIVE_KEY_DELETE] = "sn",
+	[NATIVE_DIGEST] = "svvc",
+	[NATIVE_MAC] = "ssvvc",
+	[NATIVE_SIGN] = "ssvvc",
+	[NATIVE_VERIFY] = "ssvvc",
+	[NATIVE_AGREE] = "svvc",
+	[NATIVE_DERIVE] = "svvvsvc",
+	[NATIVE_ENCRYPT] = "ssvvvc",
+	[NATIVE_DECRYPT] = "ssvvvc",
+	[NATIVE_BEGIN_DIGEST] = "sssn",
+	[NATIVE_BEGIN_MAC] = "ssssn",
+	[NATIVE_BEGIN_SIGN] = "ssssn",
+	[NATIVE_BEGIN_VERIFY] = "ssssn",
+	[NATIVE_UPDATE] = "svn",
+	[NATIVE_FINISH] = "svc",
+	[NATIVE_FINISH_VERIFY] = "svc",
+	[NATIVE_CANCEL] = "sn",
+	[NATIVE_RANDOM_FILL] = "vc",
+	[NATIVE_CBOR_VALIDATE] = "vc",
+	[NATIVE_CBOR_HEAD] = "vh",
+	[NATIVE_CBOR_SKIP] = "vc",
+	[NATIVE_CBOR_WRITE_HEAD] = "ssvc",
+	[NATIVE_CBOR_WRITE_INT] = "svc",
+	[NATIVE_TLV_HEAD] = "vh",
+	[NATIVE_TLV_SKIP] = "vc",
+	[NATIVE_TLV_VALIDATE] = "vc",
+	[NATIVE_DER_WRITE_HEAD] = "ssvc",
+	[NATIVE_DER_WRITE_INTEGER] = "vvc",
+	[NATIVE_DER_INTEGER_SIZE] = "vc",
+	[NATIVE_CBOR_WRITE_STRING] = "svvc",
+	[NATIVE_CBOR_WRITE_BOOL] = "svc",
+	[NATIVE_SIGN_DIGEST] = "ssvvc",
+	[NATIVE_VERIFY_DIGEST] = "ssvvc",
+	[NATIVE_ENCRYPT_AEAD] = "ssvvvvc",
+	[NATIVE_DECRYPT_AEAD] = "ssvvvvc",
 };
 #ifdef CL_TEST_CATALOG
-static const char *const TEST_SIG[5] = {"ssn", "sn", "sc", "ssn", "svvc"}; /* 0xF000-0xF004 (V-33) */
+static const char *const TEST_SIGNATURES[TEST_NATIVES] = {"ssn", "sn", "sc", "ssn", "svvc"};
 #endif
 
 static const char *signature(uint16_t number)
 {
 	if (number >= 1 && number <= BASE_NATIVES) {
-		return SIG[number];
+		return SIGNATURES[number];
 	}
 #ifdef CL_TEST_CATALOG
-	if (number >= 0xF000 && number <= 0xF004) {
-		return TEST_SIG[number - 0xF000];
+	if (number >= NATIVE_TEST_RESOURCE_CREATE && number <= NATIVE_TEST_SIGN) {
+		return TEST_SIGNATURES[number - NATIVE_TEST_RESOURCE_CREATE];
 	}
 #endif
 	return NULL;
@@ -95,305 +231,336 @@ bool cl_native_known(uint16_t number, bool test_natives)
 	if (number >= 1 && number <= BASE_NATIVES) {
 		return true;
 	}
-	return test_natives && number >= 0xF000 && signature(number) != NULL;
+	return test_natives && number >= NATIVE_TEST_RESOURCE_CREATE && signature(number) != NULL;
 }
 
-/* ------------------------------------------------------------------ descriptors (HAL-11, HAL-12) */
+/* The state of an input view's reader in persistent storage (HAL-11). */
 typedef struct {
 	cl_vm *vm;
-	uint32_t off;
-} rd_ctx;
+	uint32_t offset;
+} reader_state;
 
-static cl_status reader(const cl_in *in, uint32_t off, uint8_t *dst, uint32_t n)
+static cl_status read_persistent(const cl_in *input, uint32_t offset, uint8_t *destination, uint32_t length)
 {
-	const rd_ctx *r = (const rd_ctx *)in->ctx;
-	return cl_hal_read(r->vm->hal, r->off + off, dst, n);
+	const reader_state *reader = (const reader_state *)input->ctx;
+	return cl_hal_read(reader->vm->hal, reader->offset + offset, destination, length);
 }
 
 /* An input: a pointer for RAM and CONST, a reader for PERSISTENT. */
-static int in_view(cl_vm *vm, uint32_t a, uint32_t n, cl_in *in, rd_ctx *r)
+static int open_input(cl_vm *vm, uint32_t address, uint32_t length, cl_in *input, reader_state *reader)
 {
-	memset(in, 0, sizeof *in);
-	in->len = n;
-	if (CL_TAG(a) == CL_R_PERSISTENT) {
-		r->vm = vm;
-		r->off = CL_OFF(a);
-		in->read = reader;
-		in->ctx = r;
+	memset(input, 0, sizeof *input);
+	input->len = length;
+	if (CL_TAG(address) == CL_R_PERSISTENT) {
+		reader->vm = vm;
+		reader->offset = CL_OFF(address);
+		input->read = read_persistent;
+		input->ctx = reader;
 		return 0;
 	}
-	in->ptr = cl_region(vm, a, n, false);
-	return in->ptr ? 0 : CL_TRAP_VM;
+	input->ptr = cl_region(vm, address, length, false);
+	return input->ptr != NULL ? 0 : CL_TRAP_VM;
 }
 
-/* A writer opens its atomic update at the HAL's first write, which comes only once the call can no longer fail
- * (HAL-8): so an error is never turned into a trap by the update. It covers the expected result length. */
+/*
+ * The state of an output view's writer in persistent storage (HAL-12). The writer opens its atomic update at the
+ * HAL's first write, which comes only once the call can no longer fail (HAL-8): so an error is never turned into a
+ * trap by the update. The update covers the expected length of the result.
+ */
 typedef struct {
 	cl_vm *vm;
-	uint32_t off, len;
-	bool open;
-} wr_ctx;
+	uint32_t offset;
+	uint32_t length;
+	bool is_open;
+} writer_state;
 
-static cl_status writer(const cl_out *out, uint32_t off, const uint8_t *src, uint32_t n)
+static cl_status write_persistent(const cl_out *output, uint32_t offset, const uint8_t *source, uint32_t length)
 {
-	wr_ctx *w = (wr_ctx *)out->ctx;
-	if (!w->open) {
-		cl_status s = cl_hal_update_begin(w->vm->hal, w->off, w->len);
-		if (s != CL_OK) {
-			return s;
+	writer_state *writer = (writer_state *)output->ctx;
+	if (!writer->is_open) {
+		cl_status status = cl_hal_update_begin(writer->vm->hal, writer->offset, writer->length);
+		if (status != CL_OK) {
+			return status;
 		}
-		w->open = true;
-		w->vm->atomic = 1;
+		writer->is_open = true;
+		writer->vm->atomic = 1;
 	}
-	return cl_hal_update_write(w->vm->hal, w->off + off, src, n);
+	return cl_hal_update_write(writer->vm->hal, writer->offset + offset, source, length);
 }
 
-static int out_view(cl_vm *vm, uint32_t a, uint32_t cap, uint32_t expect, cl_out *out, wr_ctx *w)
+static int open_output(cl_vm *vm, uint32_t address, uint32_t capacity, uint32_t expected_length, cl_out *output,
+		       writer_state *writer)
 {
-	memset(out, 0, sizeof *out);
-	memset(w, 0, sizeof *w);
-	out->cap = cap;
-	if (CL_TAG(a) == CL_R_PERSISTENT) {
-		w->vm = vm;
-		w->off = CL_OFF(a);
-		w->len = expect < cap ? expect : cap;
-		out->write = writer;
-		out->ctx = w;
+	memset(output, 0, sizeof *output);
+	memset(writer, 0, sizeof *writer);
+	output->cap = capacity;
+	if (CL_TAG(address) == CL_R_PERSISTENT) {
+		writer->vm = vm;
+		writer->offset = CL_OFF(address);
+		writer->length = expected_length < capacity ? expected_length : capacity;
+		output->write = write_persistent;
+		output->ctx = writer;
 		return 0;
 	}
-	out->ptr = cl_region(vm, a, cap, true);
-	return out->ptr ? 0 : CL_TRAP_VM;
+	output->ptr = cl_region(vm, address, capacity, true);
+	return output->ptr != NULL ? 0 : CL_TRAP_VM;
 }
 
-/* After the HAL call: close the writer's update on success, abort it on an error (VEX-28). A trap leaves it to the
- * VM's cleanup. */
-static int out_done(cl_vm *vm, wr_ctx *w, cl_status s)
+/*
+ * After the HAL call: closes the writer's update on success, and aborts it on an error (VEX-28). A trap leaves it to
+ * the VM's cleanup.
+ */
+static int close_output(cl_vm *vm, writer_state *writer, cl_status status)
 {
-	if (w->vm != NULL && w->open) {
-		if (s == CL_OK) {
-			s = cl_hal_update_end(vm->hal);
+	if (writer->vm != NULL && writer->is_open) {
+		if (status == CL_OK) {
+			status = cl_hal_update_end(vm->hal);
 			vm->atomic = 0;
-		} else if (s < 0x0100) {
+		} else if (status < FIRST_TRAP_STATUS) {
+			/* The error is the outcome, whatever the abort says. */
 			(void)cl_hal_update_abort(vm->hal);
 			vm->atomic = 0;
 		}
 	}
-	return cl_status_result(s);
+	return cl_status_result(status);
 }
 
-/* Writes head (hl bytes, in C memory) then n bytes of the view at a, each XORed with x, into the output view (o, cap):
- * one atomic update into PERSISTENT. As if the source were read whole first (HAL-13). */
-static int emit(cl_vm *vm, uint32_t o, uint32_t cap, const uint8_t *head, uint32_t hl, uint32_t a, uint32_t n,
-		uint8_t x)
+/*
+ * Writes a head, in C memory, then the bytes of a view, each XORed with mask, into an output view: one atomic update
+ * into PERSISTENT. As if the view were read whole first (HAL-13).
+ */
+static int emit(cl_vm *vm, uint32_t output, uint32_t capacity, const uint8_t *head, uint32_t head_length,
+		uint32_t content, uint32_t content_length, uint8_t mask)
 {
-	if ((uint64_t)hl + n > cap) {
-		return cl_error(CL_ERR_CAPACITY); /* nothing written (BP-6, BP-7) */
+	if ((uint64_t)head_length + content_length > capacity) {
+		/* Nothing is written (BP-6, BP-7). */
+		return cl_error(CL_ERR_CAPACITY);
 	}
-	uint32_t total = hl + n;
-	if (CL_TAG(o) == CL_R_PERSISTENT) {
+	uint32_t total = head_length + content_length;
+	if (CL_TAG(output) == CL_R_PERSISTENT) {
 		cl_hal *hal = vm->hal;
-		TRY(cl_status_result(cl_hal_update_begin(hal, CL_OFF(o), total)));
+		TRY(cl_status_result(cl_hal_update_begin(hal, CL_OFF(output), total)));
 		vm->atomic = 1;
-		if (hl) {
-			TRY(cl_status_result(cl_hal_update_write(hal, CL_OFF(o), head, hl)));
+		if (head_length != 0) {
+			TRY(cl_status_result(cl_hal_update_write(hal, CL_OFF(output), head, head_length)));
 		}
-		uint8_t chunk[64];
-		for (uint32_t done = 0; done < n;) {
-			uint32_t k = n - done < sizeof chunk ? n - done : (uint32_t)sizeof chunk;
-			TRY(cl_read(vm, a + done, chunk, k)); /* reads do not see the open update (HAL-20) */
-			for (uint32_t i = 0; i < k; i++) {
-				chunk[i] ^= x;
+		uint8_t chunk[EMIT_CHUNK_SIZE];
+		for (uint32_t done = 0; done < content_length;) {
+			uint32_t chunk_length =
+				content_length - done < sizeof chunk ? content_length - done : (uint32_t)sizeof chunk;
+			/* Reads don't see the open update (HAL-20). */
+			TRY(cl_read(vm, content + done, chunk, chunk_length));
+			for (uint32_t i = 0; i < chunk_length; i++) {
+				chunk[i] ^= mask;
 			}
-			TRY(cl_status_result(cl_hal_update_write(hal, CL_OFF(o) + hl + done, chunk, k)));
-			done += k;
+			TRY(cl_status_result(
+				cl_hal_update_write(hal, CL_OFF(output) + head_length + done, chunk, chunk_length)));
+			done += chunk_length;
 		}
 		memset(chunk, 0, sizeof chunk);
 		TRY(cl_status_result(cl_hal_update_end(hal)));
 		vm->atomic = 0;
 		return 0;
 	}
-	uint8_t *d = cl_region(vm, o, total, true);
-	if (d == NULL) {
+	uint8_t *destination = cl_region(vm, output, total, true);
+	if (destination == NULL) {
 		return CL_TRAP_VM;
 	}
-	if (n) {
-		TRY(cl_read(vm, a, d + hl, n)); /* memmove from RAM, chunks from PERSISTENT */
+	if (content_length != 0) {
+		/* A memmove from RAM, and chunks from PERSISTENT. */
+		TRY(cl_read(vm, content, destination + head_length, content_length));
 	}
-	if (x) {
-		for (uint32_t i = 0; i < n; i++) {
-			d[hl + i] ^= x;
+	if (mask != 0) {
+		for (uint32_t i = 0; i < content_length; i++) {
+			destination[head_length + i] ^= mask;
 		}
 	}
-	if (hl) {
-		memcpy(d, head, hl); /* after the content, which may overlap the head's bytes */
+	if (head_length != 0) {
+		/* After the content, which may overlap the head's bytes. */
+		memcpy(destination, head, head_length);
 	}
 	return 0;
 }
 
-/* ------------------------------------------------------------------ BER-TLV and DER (BP-41 to BP-46; testtlv.py) */
+/* The head of a BER-TLV object (BP-41 to BP-46, testtlv.py). */
 typedef struct {
-	uint32_t tag, length, size;
-	uint8_t cls;
+	uint32_t tag;
+	uint32_t length;
+	uint32_t size;
+	uint8_t tag_class;
 	bool constructed;
-} tlv;
+} tlv_head;
 
-/* The head of the object at [i, end). */
-static int tlv_head(cl_byte_source *s, uint32_t i, uint32_t end, tlv *t)
+/* Reads the head of the object at [start, end). */
+static int read_tlv_head(cl_byte_source *source, uint32_t start, uint32_t end, tlv_head *head)
 {
-	uint32_t w = end - i, k = 1;
-	if (w == 0) {
+	uint32_t available = end - start;
+	uint32_t size = 1;
+	if (available == 0) {
 		return cl_error(CL_ERR_MALFORMED);
 	}
-	uint8_t b0 = cl_source_byte(s, i);
-	if ((b0 & 0x1F) == 0x1F) { /* subsequent tag bytes, bit 8 set on all but the last */
+	uint8_t first = cl_source_byte(source, start);
+	if ((first & TLV_TAG_NUMBER_MASK) == TLV_TAG_NUMBER_MASK) {
 		for (;;) {
-			if (k >= w) {
+			if (size >= available) {
 				return cl_error(CL_ERR_MALFORMED);
 			}
-			k++;
-			if (!(cl_source_byte(s, i + k - 1) & 0x80)) {
+			size++;
+			if ((cl_source_byte(source, start + size - 1) & TLV_MORE_TAG_BYTES) == 0) {
 				break;
 			}
 		}
 	}
-	if (k > 4) {
+	if (size > TLV_MAX_TAG_BYTES) {
 		return cl_error(CL_ERR_UNSUPPORTED);
 	}
 	uint32_t tag = 0;
-	for (uint32_t j = 0; j < k; j++) {
-		tag = (tag << 8) | cl_source_byte(s, i + j);
+	for (uint32_t i = 0; i < size; i++) {
+		tag = (tag << 8) | cl_source_byte(source, start + i);
 	}
-	if (k >= w) {
+	if (size >= available) {
 		return cl_error(CL_ERR_MALFORMED);
 	}
-	uint8_t l0 = cl_source_byte(s, i + k++);
+	size++;
+	uint8_t length_byte = cl_source_byte(source, start + size - 1);
 	uint32_t length;
-	if (l0 < 0x80) {
-		length = l0;
-	} else if (l0 == 0x80 || l0 == 0xFF) {
-		return cl_error(CL_ERR_MALFORMED); /* indefinite, reserved */
-	} else if (l0 > 0x84) {
-		return cl_error(CL_ERR_UNSUPPORTED); /* more than 4 length bytes */
+	if (length_byte < TLV_LONG_LENGTH) {
+		length = length_byte;
+	} else if (length_byte == TLV_LONG_LENGTH || length_byte == TLV_RESERVED_LENGTH) {
+		/* Indefinite, or reserved. */
+		return cl_error(CL_ERR_MALFORMED);
+	} else if (length_byte > TLV_LONG_LENGTH + TLV_MAX_LENGTH_BYTES) {
+		return cl_error(CL_ERR_UNSUPPORTED);
 	} else {
-		uint32_t n = l0 - 0x80u;
-		if (n > w - k) {
+		uint32_t length_bytes = length_byte - TLV_LONG_LENGTH;
+		if (length_bytes > available - size) {
 			return cl_error(CL_ERR_MALFORMED);
 		}
 		length = 0;
-		for (uint32_t j = 0; j < n; j++) {
-			length = (length << 8) | cl_source_byte(s, i + k + j);
+		for (uint32_t i = 0; i < length_bytes; i++) {
+			length = (length << 8) | cl_source_byte(source, start + size + i);
 		}
-		k += n;
+		size += length_bytes;
 	}
-	if (length > w - k) {
+	if (length > available - size) {
 		return cl_error(CL_ERR_MALFORMED);
 	}
-	t->tag = tag;
-	t->cls = (uint8_t)(b0 >> 6);
-	t->constructed = (b0 & 0x20) != 0;
-	t->length = length;
-	t->size = k;
+	head->tag = tag;
+	head->tag_class = (uint8_t)(first >> TLV_CLASS_SHIFT);
+	head->constructed = (first & TLV_CONSTRUCTED) != 0;
+	head->length = length;
+	head->size = size;
 	return 0;
 }
 
-/* testtlv._validate, with the enclosing objects' ends as a stack. */
-static NOINLINE int tlv_validate(cl_byte_source *s, uint32_t *end)
+/* testtlv._validate, with the ends of the enclosing objects on a stack. */
+static NOINLINE int validate_tlv(cl_byte_source *source, uint32_t *end)
 {
-	uint32_t ends[MAX_DEPTH];
-	uint32_t depth = 0, pos = 0, first = 0;
+	uint32_t ends[TLV_MAX_DEPTH];
+	uint32_t depth = 0;
+	uint32_t position = 0;
+	uint32_t first_end = 0;
 	for (;;) {
-		if (depth + 1 > MAX_DEPTH) {
+		if (depth + 1 > TLV_MAX_DEPTH) {
 			return cl_error(CL_ERR_UNSUPPORTED);
 		}
-		tlv t;
-		TRY(tlv_head(s, pos, depth ? ends[depth - 1] : s->length, &t));
+		tlv_head head;
+		TRY(read_tlv_head(source, position, depth != 0 ? ends[depth - 1] : source->length, &head));
 		if (depth == 0) {
-			first = t.size + t.length;
+			first_end = head.size + head.length;
 		}
-		if (t.constructed && t.length > 0) {
-			ends[depth++] = pos + t.size + t.length;
-			pos += t.size;
+		if (head.constructed && head.length > 0) {
+			ends[depth] = position + head.size + head.length;
+			depth++;
+			position += head.size;
 			continue;
 		}
-		pos += t.size + t.length;
-		while (depth && pos == ends[depth - 1]) {
+		position += head.size + head.length;
+		while (depth != 0 && position == ends[depth - 1]) {
 			depth--;
 		}
 		if (depth == 0) {
-			*end = first;
+			*end = first_end;
 			return 0;
 		}
 	}
 }
 
-static uint32_t der_length(uint32_t n, uint8_t *o)
+/* Writes a DER length, and returns its size. */
+static uint32_t write_der_length(uint32_t length, uint8_t *output)
 {
-	if (n < 0x80) {
-		o[0] = (uint8_t)n;
+	if (length < TLV_LONG_LENGTH) {
+		output[0] = (uint8_t)length;
 		return 1;
 	}
-	uint32_t k = n > 0xFFFFFF ? 4 : n > 0xFFFF ? 3 : n > 0xFF ? 2 : 1;
-	o[0] = (uint8_t)(0x80 | k);
-	for (uint32_t j = 0; j < k; j++) {
-		o[1 + j] = (uint8_t)(n >> (8 * (k - 1 - j)));
+	uint32_t length_bytes = length > 0xFFFFFF ? 4 : length > 0xFFFF ? 3 : length > 0xFF ? 2 : 1;
+	output[0] = (uint8_t)(TLV_LONG_LENGTH | length_bytes);
+	for (uint32_t i = 0; i < length_bytes; i++) {
+		output[1 + i] = (uint8_t)(length >> (8 * (length_bytes - 1 - i)));
 	}
-	return 1 + k;
+	return 1 + length_bytes;
 }
 
-static int der_head(uint32_t tag, uint32_t length, uint8_t *o, uint32_t *n)
+/* Writes the DER head of tag and length, after checking that the tag is a well-formed BER-TLV tag (BP-46). */
+static int write_der_head(uint32_t tag, uint32_t length, uint8_t *output, uint32_t *size)
 {
 	if (tag == 0) {
 		return cl_error(CL_ERR_MALFORMED);
 	}
-	uint8_t tb[4] = {(uint8_t)(tag >> 24), (uint8_t)(tag >> 16), (uint8_t)(tag >> 8), (uint8_t)tag};
-	uint32_t z = 0;
-	while (tb[z] == 0) {
-		z++;
+	uint8_t tag_bytes[TLV_MAX_TAG_BYTES] = {(uint8_t)(tag >> 24), (uint8_t)(tag >> 16), (uint8_t)(tag >> 8),
+						(uint8_t)tag};
+	uint32_t leading_zeros = 0;
+	while (tag_bytes[leading_zeros] == 0) {
+		leading_zeros++;
 	}
-	uint32_t k = 4 - z;
-	const uint8_t *t = tb + z;
-	if (((t[0] & 0x1F) == 0x1F) != (k > 1)) {
+	uint32_t tag_size = TLV_MAX_TAG_BYTES - leading_zeros;
+	const uint8_t *tag_start = tag_bytes + leading_zeros;
+	if (((tag_start[0] & TLV_TAG_NUMBER_MASK) == TLV_TAG_NUMBER_MASK) != (tag_size > 1)) {
 		return cl_error(CL_ERR_MALFORMED);
 	}
-	for (uint32_t j = 1; j + 1 < k; j++) {
-		if (!(t[j] & 0x80)) {
+	for (uint32_t i = 1; i + 1 < tag_size; i++) {
+		if ((tag_start[i] & TLV_MORE_TAG_BYTES) == 0) {
 			return cl_error(CL_ERR_MALFORMED);
 		}
 	}
-	if (k > 1 && (t[k - 1] & 0x80)) {
+	if (tag_size > 1 && (tag_start[tag_size - 1] & TLV_MORE_TAG_BYTES) != 0) {
 		return cl_error(CL_ERR_MALFORMED);
 	}
-	memcpy(o, t, k);
-	*n = k + der_length(length, o + k);
+	memcpy(output, tag_start, tag_size);
+	*size = tag_size + write_der_length(length, output + tag_size);
 	return 0;
 }
 
-/* The DER INTEGER of an unsigned big-endian magnitude: its head (with any 0x00 byte) in head, and the content's
- * offset z into the magnitude. */
-static int der_integer(cl_byte_source *s, uint8_t *head, uint32_t *hl, uint32_t *z)
+/*
+ * The DER INTEGER of an unsigned big-endian magnitude: writes its head, with a 0x00 byte if one is needed, and finds
+ * where the content starts in the magnitude, after its leading zeros.
+ */
+static int write_der_integer_head(cl_byte_source *magnitude, uint8_t *head, uint32_t *head_length,
+				  uint32_t *content_start)
 {
-	uint32_t i = 0;
-	while (i < s->length && cl_source_byte(s, i) == 0) {
-		i++;
+	uint32_t start = 0;
+	while (start < magnitude->length && cl_source_byte(magnitude, start) == 0) {
+		start++;
 	}
-	uint32_t m = s->length - i;
-	bool pad = m == 0 || (cl_source_byte(s, i) & 0x80);
-	head[0] = 0x02;
-	uint32_t n = 1 + der_length(m + (pad ? 1u : 0u), head + 1);
-	if (pad) {
-		head[n++] = 0x00;
+	uint32_t content_length = magnitude->length - start;
+	bool needs_pad = content_length == 0 || (cl_source_byte(magnitude, start) & DER_INTEGER_SIGN) != 0;
+	head[0] = DER_INTEGER_TAG;
+	uint32_t size = 1 + write_der_length(content_length + (needs_pad ? 1U : 0U), head + 1);
+	if (needs_pad) {
+		head[size] = 0x00;
+		size++;
 	}
-	*hl = n;
-	*z = i;
+	*head_length = size;
+	*content_start = start;
 	return 0;
 }
 
-/* ------------------------------------------------------------------ the identifier space (PLT-20, PLT-22) */
-static int op_slot(const cl_vm *vm, uint32_t id)
+/* The slot of the operation with this identifier, or -1 (PLT-20, PLT-22). */
+static int find_operation(const cl_vm *vm, uint32_t id)
 {
-	for (int i = 0; i < (int)CL_OP_SLOTS; i++) {
-		if (vm->op[i].used && vm->op[i].id == id) {
-			return i;
+	for (int slot = 0; slot < (int)CL_OP_SLOTS; slot++) {
+		if (vm->op[slot].used && vm->op[slot].id == id) {
+			return slot;
 		}
 	}
 	return -1;
@@ -402,7 +569,8 @@ static int op_slot(const cl_vm *vm, uint32_t id)
 static bool resource_exists(cl_vm *vm, uint32_t id)
 {
 #ifdef CL_TEST_CATALOG
-	uint32_t kind, value;
+	uint32_t kind;
+	uint32_t value;
 	return cl_hal_test_resource_get(vm->hal, id, &kind, &value) == CL_OK;
 #else
 	(void)vm;
@@ -413,120 +581,137 @@ static bool resource_exists(cl_vm *vm, uint32_t id)
 
 static bool key_exists(cl_vm *vm, uint32_t id)
 {
-	cl_key_type t;
-	cl_key_storage s;
-	return cl_hal_key_info(vm->hal, id, &t, &s) == CL_OK;
+	cl_key_type type;
+	cl_key_storage storage;
+	return cl_hal_key_info(vm->hal, id, &type, &storage) == CL_OK;
 }
 
-static bool in_use(cl_vm *vm, uint32_t id)
+static bool is_id_in_use(cl_vm *vm, uint32_t id)
 {
-	return key_exists(vm, id) || op_slot(vm, id) >= 0 || resource_exists(vm, id);
+	return key_exists(vm, id) || find_operation(vm, id) >= 0 || resource_exists(vm, id);
 }
 
-/* A key of one of the types in mask. */
-static int need_key(cl_vm *vm, uint32_t id, uint32_t mask, cl_key_type *type)
+/* Checks that id is a key of one of the types in allowed, and gives its type if type isn't NULL. */
+static int require_key(cl_vm *vm, uint32_t id, uint32_t allowed, cl_key_type *type)
 {
-	cl_key_type t;
-	cl_key_storage s;
-	if (cl_hal_key_info(vm->hal, id, &t, &s) != CL_OK) {
-		return cl_error(op_slot(vm, id) >= 0 || resource_exists(vm, id) ? CL_ERR_WRONG_RESOURCE
-										: CL_ERR_NOT_FOUND);
+	cl_key_type found;
+	cl_key_storage storage;
+	if (cl_hal_key_info(vm->hal, id, &found, &storage) != CL_OK) {
+		return cl_error(find_operation(vm, id) >= 0 || resource_exists(vm, id) ? CL_ERR_WRONG_RESOURCE
+										       : CL_ERR_NOT_FOUND);
 	}
-	if (!(mask & (1u << t))) {
+	if ((allowed & (1U << found)) == 0) {
 		return cl_error(CL_ERR_WRONG_RESOURCE);
 	}
-	if (type) {
-		*type = t;
+	if (type != NULL) {
+		*type = found;
 	}
 	return 0;
 }
 
-static int operation(cl_vm *vm, uint32_t id, int *slot)
+/* Finds the slot of the operation id. */
+static int require_operation(cl_vm *vm, uint32_t id, int *slot)
 {
-	*slot = op_slot(vm, id);
+	*slot = find_operation(vm, id);
 	if (*slot >= 0) {
 		return 0;
 	}
 	return cl_error(resource_exists(vm, id) || key_exists(vm, id) ? CL_ERR_WRONG_RESOURCE : CL_ERR_NOT_FOUND);
 }
 
-static void *op_ctx(cl_vm *vm, int slot)
+/* The HAL's context of the operation in slot (HAL-27). */
+static void *operation_context(cl_vm *vm, int slot)
 {
 	return vm->ops + (uint32_t)slot * CL_HAL_OP_CTX_SIZE;
 }
 
-static void op_drop(cl_vm *vm, int slot)
+static void drop_operation(cl_vm *vm, int slot)
 {
-	(void)cl_hal_op_abort(vm->hal, op_ctx(vm, slot));
+	/* The operation is gone either way. */
+	(void)cl_hal_op_abort(vm->hal, operation_context(vm, slot));
 	memset(&vm->op[slot], 0, sizeof vm->op[slot]);
 }
 
+/* Drops the operations whose lifetime is the command (VEX-48). */
 void cl_natives_end_command(cl_vm *vm)
-{ /* VEX-48 */
-	for (int i = 0; i < (int)CL_OP_SLOTS; i++) {
-		if (vm->op[i].used && vm->op[i].lifetime == LIFETIME_COMMAND) {
-			op_drop(vm, i);
+{
+	for (int slot = 0; slot < (int)CL_OP_SLOTS; slot++) {
+		if (vm->op[slot].used && vm->op[slot].lifetime == LIFETIME_COMMAND) {
+			drop_operation(vm, slot);
 		}
 	}
 }
 
 void cl_natives_drop_session(cl_vm *vm)
 {
-	for (int i = 0; i < (int)CL_OP_SLOTS; i++) {
-		if (vm->op[i].used) {
-			op_drop(vm, i);
+	for (int slot = 0; slot < (int)CL_OP_SLOTS; slot++) {
+		if (vm->op[slot].used) {
+			drop_operation(vm, slot);
 		}
 	}
 }
 
-/* ------------------------------------------------------------------ card.key (BP-18 to BP-25) */
-static int create_key(cl_vm *vm, uint32_t id, uint32_t spec, bool generate, uint32_t ma, uint32_t ml)
+/* card.key.generate and card.key.import (BP-18 to BP-25). The KeySpec is two bytes: the type and the storage. */
+static int create_key(cl_vm *vm, uint32_t id, uint32_t spec_address, bool generate, uint32_t material,
+		      uint32_t material_length)
 {
-	static const uint8_t want[5] = {16, 32, 32, 65, 32}; /* by KeyType ordinal */
-	uint8_t ks[2];
-	TRY(cl_read(vm, spec, ks, 2));
-	if (ks[0] > CL_KEY_HMAC256 || ks[1] > CL_STORAGE_COMMAND) {
+	static const uint8_t key_sizes[] = {
+		[CL_KEY_AES128] = AES128_KEY_SIZE,
+		[CL_KEY_AES256] = AES256_KEY_SIZE,
+		[CL_KEY_EC_P256_PRIVATE] = P256_PRIVATE_SIZE,
+		[CL_KEY_EC_P256_PUBLIC] = P256_PUBLIC_SIZE,
+		[CL_KEY_HMAC256] = HMAC256_KEY_SIZE,
+	};
+	uint8_t spec[2];
+	TRY(cl_read(vm, spec_address, spec, 2));
+	if (spec[0] > CL_KEY_HMAC256 || spec[1] > CL_STORAGE_COMMAND) {
 		return CL_TRAP_VM;
 	}
-	if (in_use(vm, id)) {
+	if (is_id_in_use(vm, id)) {
 		return cl_error(CL_ERR_ALREADY_EXISTS);
 	}
-	if (generate && ks[0] == CL_KEY_EC_P256_PUBLIC) {
+	if (generate && spec[0] == CL_KEY_EC_P256_PUBLIC) {
 		return cl_error(CL_ERR_UNSUPPORTED);
 	}
 	if (id == 0) {
 		return cl_error(CL_ERR_MALFORMED);
 	}
 	if (generate) {
-		return cl_status_result(cl_hal_key_generate(vm->hal, id, (cl_key_type)ks[0], (cl_key_storage)ks[1]));
+		return cl_status_result(
+			cl_hal_key_generate(vm->hal, id, (cl_key_type)spec[0], (cl_key_storage)spec[1]));
 	}
-	if (ml != want[ks[0]]) {
+	if (material_length != key_sizes[spec[0]]) {
 		return cl_error(CL_ERR_MALFORMED);
 	}
-	cl_in in;
-	rd_ctx r;
-	TRY(in_view(vm, ma, ml, &in, &r));
-	return cl_status_result(cl_hal_key_import(vm->hal, id, (cl_key_type)ks[0], (cl_key_storage)ks[1], &in));
+	cl_in input;
+	reader_state reader;
+	TRY(open_input(vm, material, material_length, &input, &reader));
+	return cl_status_result(cl_hal_key_import(vm->hal, id, (cl_key_type)spec[0], (cl_key_storage)spec[1], &input));
 }
 
-/* ------------------------------------------------------------------ card.crypto (BP-26 to BP-33) */
-static int begin(cl_vm *vm, uint32_t op, cl_op_purpose purpose, uint32_t key, uint32_t alg, uint32_t lifetime)
+/* card.crypto.begin_* (BP-31): the checks in the order of BP-8, then a free slot. */
+static int begin(cl_vm *vm, uint32_t id, cl_op_purpose purpose, uint32_t key, uint32_t algorithm, uint32_t lifetime)
 {
-	static const uint32_t mask[4] = {0, M_HMAC, M_PRIV, M_EC};
-	int e = 0;
+	static const uint32_t key_types[] = {
+		[CL_OP_DIGEST] = 0,
+		[CL_OP_MAC] = KEY_TYPES_HMAC,
+		[CL_OP_SIGN] = KEY_TYPES_EC_PRIVATE,
+		[CL_OP_VERIFY] = KEY_TYPES_EC,
+	};
+	int key_error = 0;
 	if (purpose != CL_OP_DIGEST) {
-		e = need_key(vm, key, mask[purpose], NULL);
-		if (e == cl_error(CL_ERR_NOT_FOUND)) {
-			return e;
+		key_error = require_key(vm, key, key_types[purpose], NULL);
+		if (key_error == cl_error(CL_ERR_NOT_FOUND)) {
+			return key_error;
 		}
 	}
-	if (in_use(vm, op)) {
+	if (is_id_in_use(vm, id)) {
 		return cl_error(CL_ERR_ALREADY_EXISTS);
 	}
-	if (e) {
-		return e;
+	if (key_error != 0) {
+		return key_error;
 	}
-	if (op == 0) {
+	if (id == 0) {
 		return cl_error(CL_ERR_MALFORMED);
 	}
 	int slot = -1;
@@ -539,326 +724,346 @@ static int begin(cl_vm *vm, uint32_t op, cl_op_purpose purpose, uint32_t key, ui
 	if (slot < 0) {
 		return cl_error(CL_ERR_CAPACITY);
 	}
-	TRY(cl_status_result(cl_hal_op_begin(vm->hal, op_ctx(vm, slot), purpose, key, alg)));
+	TRY(cl_status_result(cl_hal_op_begin(vm->hal, operation_context(vm, slot), purpose, key, algorithm)));
 	vm->op[slot].used = 1;
-	vm->op[slot].id = op;
+	vm->op[slot].id = id;
 	vm->op[slot].purpose = (uint8_t)purpose;
 	vm->op[slot].lifetime = (uint8_t)lifetime;
 	return 0;
 }
 
-/* A one-shot HAL call writing into an output view; the call is made between out_view and out_done. */
+/* A one-shot HAL call writing into an output view; the call is made between open_output and close_output. */
 #define HAL_OUT(oa, ocap, expect, call)                                                                                \
 	do {                                                                                                           \
 		cl_out out;                                                                                            \
-		wr_ctx w;                                                                                              \
+		writer_state w;                                                                                        \
 		uint32_t n_ = 0;                                                                                       \
-		TRY(out_view(vm, (oa), (ocap), (expect), &out, &w));                                                   \
-		TRY(out_done(vm, &w, (call)));                                                                         \
-		*res = n_;                                                                                             \
+		TRY(open_output(vm, (oa), (ocap), (expect), &out, &w));                                                \
+		TRY(close_output(vm, &w, (call)));                                                                     \
+		*result = n_;                                                                                          \
 	} while (0)
 
-/* Each family of natives has its own function and frame, so only one family's locals are on the C stack at a
- * time. */
-/* card.key (BP-18 to BP-25) */
-static NOINLINE int keys(cl_vm *vm, uint16_t number, const uint32_t *c, uint32_t *res, uint32_t slot)
+/*
+ * Each family of natives has its own function and frame, so only one family's locals are on the C stack at a time.
+ * Each takes the native's argument cells, and returns its cell result through result, or writes its struct at
+ * struct_address.
+ */
+
+/* card.key (BP-18 to BP-25). */
+static NOINLINE int keys(cl_vm *vm, uint16_t number, const uint32_t *args, uint32_t *result, uint32_t struct_address)
 {
 	cl_hal *hal = vm->hal;
-	cl_key_type kt;
+	cl_key_type type;
 	(void)hal;
 	(void)number;
-	(void)res;
-	(void)slot;
+	(void)result;
+	(void)struct_address;
 	switch (number) {
-	/* card.key */
-	case 1:
-		return create_key(vm, c[0], c[1], true, 0, 0);
-	case 2:
-		return create_key(vm, c[0], c[1], false, c[2], c[3]);
-	case 3:
-		TRY(need_key(vm, c[0], M_ALL, &kt));
-		if (!(M_EC & (1u << kt))) {
+	case NATIVE_KEY_GENERATE:
+		return create_key(vm, args[0], args[1], true, 0, 0);
+	case NATIVE_KEY_IMPORT:
+		return create_key(vm, args[0], args[1], false, args[2], args[3]);
+	case NATIVE_KEY_EXPORT_PUBLIC:
+		TRY(require_key(vm, args[0], KEY_TYPES_ANY, &type));
+		if ((KEY_TYPES_EC & (1U << type)) == 0) {
 			return cl_error(CL_ERR_WRONG_RESOURCE);
 		}
-		if (c[2] < 65) {
+		if (args[2] < P256_PUBLIC_SIZE) {
 			return cl_error(CL_ERR_CAPACITY);
 		}
-		HAL_OUT(c[1], c[2], 65, cl_hal_key_export_public(hal, c[0], &out, &n_));
+		HAL_OUT(args[1], args[2], P256_PUBLIC_SIZE, cl_hal_key_export_public(hal, args[0], &out, &n_));
 		return 0;
-	case 4:
-		TRY(need_key(vm, c[0], M_ALL, NULL));
-		return cl_status_result(cl_hal_key_delete(hal, c[0]));
+	case NATIVE_KEY_DELETE:
+		TRY(require_key(vm, args[0], KEY_TYPES_ANY, NULL));
+		return cl_status_result(cl_hal_key_delete(hal, args[0]));
 	default:
 		return CL_TRAP_VM;
 	}
 }
 
-/* One-shot cryptography (BP-29) */
-static NOINLINE int one_shot(cl_vm *vm, uint16_t number, const uint32_t *c, uint32_t *res, uint32_t slot)
+/* One-shot cryptography (BP-29). */
+static NOINLINE int one_shot(cl_vm *vm, uint16_t number, const uint32_t *args, uint32_t *result,
+			     uint32_t struct_address)
 {
 	cl_hal *hal = vm->hal;
-	cl_in in, in2, in3;
-	rd_ctx r, r2, r3;
+	cl_in first;
+	cl_in second;
+	cl_in third;
+	reader_state first_reader;
+	reader_state second_reader;
+	reader_state third_reader;
 	bool valid = false;
 	(void)hal;
 	(void)number;
-	(void)res;
-	(void)slot;
+	(void)result;
+	(void)struct_address;
 	switch (number) {
-	/* one-shot cryptography */
-	case 5:
-		TRY(in_view(vm, c[1], c[2], &in, &r));
-		HAL_OUT(c[3], c[4], 32, cl_hal_digest(hal, (cl_digest_alg)c[0], &in, &out, &n_));
+	case NATIVE_DIGEST:
+		TRY(open_input(vm, args[1], args[2], &first, &first_reader));
+		HAL_OUT(args[3], args[4], SHA256_SIZE, cl_hal_digest(hal, (cl_digest_alg)args[0], &first, &out, &n_));
 		return 0;
-	case 6:
-		TRY(need_key(vm, c[0], M_HMAC, NULL));
-		TRY(in_view(vm, c[2], c[3], &in, &r));
-		HAL_OUT(c[4], c[5], 32, cl_hal_mac(hal, c[0], (cl_mac_alg)c[1], &in, &out, &n_));
+	case NATIVE_MAC:
+		TRY(require_key(vm, args[0], KEY_TYPES_HMAC, NULL));
+		TRY(open_input(vm, args[2], args[3], &first, &first_reader));
+		HAL_OUT(args[4], args[5], SHA256_SIZE,
+			cl_hal_mac(hal, args[0], (cl_mac_alg)args[1], &first, &out, &n_));
 		return 0;
-	case 7:
-		TRY(need_key(vm, c[0], M_PRIV, NULL));
-		TRY(in_view(vm, c[2], c[3], &in, &r));
-		HAL_OUT(c[4], c[5], 64, cl_hal_sign(hal, c[0], (cl_sig_alg)c[1], &in, &out, &n_));
+	case NATIVE_SIGN:
+		TRY(require_key(vm, args[0], KEY_TYPES_EC_PRIVATE, NULL));
+		TRY(open_input(vm, args[2], args[3], &first, &first_reader));
+		HAL_OUT(args[4], args[5], ECDSA_SIGNATURE_SIZE,
+			cl_hal_sign(hal, args[0], (cl_sig_alg)args[1], &first, &out, &n_));
 		return 0;
-	case 8:
-	case 36:
-		TRY(need_key(vm, c[0], M_EC, NULL));
-		if (number == 36 && c[3] != 32) {
+	case NATIVE_VERIFY:
+	case NATIVE_VERIFY_DIGEST:
+		TRY(require_key(vm, args[0], KEY_TYPES_EC, NULL));
+		if (number == NATIVE_VERIFY_DIGEST && args[3] != SHA256_SIZE) {
 			return cl_error(CL_ERR_MALFORMED);
 		}
-		TRY(in_view(vm, c[2], c[3], &in, &r));
-		TRY(in_view(vm, c[4], c[5], &in2, &r2));
-		TRY(cl_status_result(number == 8
-					     ? cl_hal_verify(hal, c[0], (cl_sig_alg)c[1], &in, &in2, &valid)
-					     : cl_hal_verify_digest(hal, c[0], (cl_sig_alg)c[1], &in, &in2, &valid)));
-		*res = valid;
+		TRY(open_input(vm, args[2], args[3], &first, &first_reader));
+		TRY(open_input(vm, args[4], args[5], &second, &second_reader));
+		TRY(cl_status_result(
+			number == NATIVE_VERIFY
+				? cl_hal_verify(hal, args[0], (cl_sig_alg)args[1], &first, &second, &valid)
+				: cl_hal_verify_digest(hal, args[0], (cl_sig_alg)args[1], &first, &second, &valid)));
+		*result = valid;
 		return 0;
-	case 35:
-		TRY(need_key(vm, c[0], M_PRIV, NULL));
-		if (c[3] != 32) {
+	case NATIVE_SIGN_DIGEST:
+		TRY(require_key(vm, args[0], KEY_TYPES_EC_PRIVATE, NULL));
+		if (args[3] != SHA256_SIZE) {
 			return cl_error(CL_ERR_MALFORMED);
 		}
-		TRY(in_view(vm, c[2], c[3], &in, &r));
-		HAL_OUT(c[4], c[5], 64, cl_hal_sign_digest(hal, c[0], (cl_sig_alg)c[1], &in, &out, &n_));
+		TRY(open_input(vm, args[2], args[3], &first, &first_reader));
+		HAL_OUT(args[4], args[5], ECDSA_SIGNATURE_SIZE,
+			cl_hal_sign_digest(hal, args[0], (cl_sig_alg)args[1], &first, &out, &n_));
 		return 0;
-	case 9:
-		TRY(need_key(vm, c[0], M_PRIV, NULL));
-		TRY(in_view(vm, c[1], c[2], &in, &r));
-		HAL_OUT(c[3], c[4], 32, cl_hal_agree(hal, c[0], &in, &out, &n_));
+	case NATIVE_AGREE:
+		TRY(require_key(vm, args[0], KEY_TYPES_EC_PRIVATE, NULL));
+		TRY(open_input(vm, args[1], args[2], &first, &first_reader));
+		HAL_OUT(args[3], args[4], ECDH_SECRET_SIZE, cl_hal_agree(hal, args[0], &first, &out, &n_));
 		return 0;
-	case 10:
-		if (c[7] < 1 || c[7] > 8160) {
+	case NATIVE_DERIVE:
+		if (args[7] < 1 || args[7] > HKDF_MAX_LENGTH) {
 			return cl_error(CL_ERR_MALFORMED);
 		}
-		TRY(in_view(vm, c[1], c[2], &in, &r));
-		TRY(in_view(vm, c[3], c[4], &in2, &r2));
-		TRY(in_view(vm, c[5], c[6], &in3, &r3));
-		HAL_OUT(c[8], c[9], c[7], cl_hal_derive(hal, (cl_kdf_alg)c[0], &in, &in2, &in3, c[7], &out, &n_));
+		TRY(open_input(vm, args[1], args[2], &first, &first_reader));
+		TRY(open_input(vm, args[3], args[4], &second, &second_reader));
+		TRY(open_input(vm, args[5], args[6], &third, &third_reader));
+		HAL_OUT(args[8], args[9], args[7],
+			cl_hal_derive(hal, (cl_kdf_alg)args[0], &first, &second, &third, args[7], &out, &n_));
 		return 0;
-	case 11:
-	case 12:
-		TRY(need_key(vm, c[0], M_AES, NULL));
-		if (c[3] != 16 || c[5] % 16) {
+	case NATIVE_ENCRYPT:
+	case NATIVE_DECRYPT:
+		TRY(require_key(vm, args[0], KEY_TYPES_AES, NULL));
+		if (args[3] != AES_BLOCK_SIZE || args[5] % AES_BLOCK_SIZE != 0) {
 			return cl_error(CL_ERR_MALFORMED);
 		}
-		TRY(in_view(vm, c[2], c[3], &in, &r));
-		TRY(in_view(vm, c[4], c[5], &in2, &r2));
-		HAL_OUT(c[6], c[7], c[5],
-			cl_hal_cipher(hal, c[0], (cl_cipher_alg)c[1], number == 11 ? CL_ENCRYPT : CL_DECRYPT, &in, &in2,
-				      &out, &n_));
+		TRY(open_input(vm, args[2], args[3], &first, &first_reader));
+		TRY(open_input(vm, args[4], args[5], &second, &second_reader));
+		HAL_OUT(args[6], args[7], args[5],
+			cl_hal_cipher(hal, args[0], (cl_cipher_alg)args[1],
+				      number == NATIVE_ENCRYPT ? CL_ENCRYPT : CL_DECRYPT, &first, &second, &out, &n_));
 		return 0;
-	case 37:
-	case 38: /* AES-GCM: the output's capacity comes before the tag (BP-8) */
-		TRY(need_key(vm, c[0], M_AES, NULL));
-		if (c[3] != 12 || (number == 38 && c[7] < 16)) {
+	case NATIVE_ENCRYPT_AEAD:
+	case NATIVE_DECRYPT_AEAD:
+		/* The output's capacity comes before the tag (BP-8). */
+		TRY(require_key(vm, args[0], KEY_TYPES_AES, NULL));
+		if (args[3] != GCM_NONCE_SIZE || (number == NATIVE_DECRYPT_AEAD && args[7] < GCM_TAG_SIZE)) {
 			return cl_error(CL_ERR_MALFORMED);
 		}
-		TRY(in_view(vm, c[2], c[3], &in, &r));
-		TRY(in_view(vm, c[4], c[5], &in2, &r2));
-		TRY(in_view(vm, c[6], c[7], &in3, &r3));
-		HAL_OUT(c[8], c[9], number == 37 ? c[7] + 16 : c[7] - 16,
-			cl_hal_aead(hal, c[0], (cl_aead_alg)c[1], number == 37 ? CL_ENCRYPT : CL_DECRYPT, &in, &in2,
-				    &in3, &out, &n_));
+		TRY(open_input(vm, args[2], args[3], &first, &first_reader));
+		TRY(open_input(vm, args[4], args[5], &second, &second_reader));
+		TRY(open_input(vm, args[6], args[7], &third, &third_reader));
+		HAL_OUT(args[8], args[9],
+			number == NATIVE_ENCRYPT_AEAD ? args[7] + GCM_TAG_SIZE : args[7] - GCM_TAG_SIZE,
+			cl_hal_aead(hal, args[0], (cl_aead_alg)args[1],
+				    number == NATIVE_ENCRYPT_AEAD ? CL_ENCRYPT : CL_DECRYPT, &first, &second, &third,
+				    &out, &n_));
 		return 0;
 	default:
 		return CL_TRAP_VM;
 	}
 }
 
-/* Multi-part cryptography and randomness (BP-31, BP-32) */
-static NOINLINE int multi_part(cl_vm *vm, uint16_t number, const uint32_t *c, uint32_t *res, uint32_t slot)
+/* Multi-part cryptography and randomness (BP-31, BP-32). */
+static NOINLINE int multi_part(cl_vm *vm, uint16_t number, const uint32_t *args, uint32_t *result,
+			       uint32_t struct_address)
 {
 	cl_hal *hal = vm->hal;
-	cl_in in;
-	rd_ctx r;
+	cl_in input;
+	reader_state reader;
 	bool valid = false;
-	int op;
+	int slot;
 	(void)hal;
 	(void)number;
-	(void)res;
-	(void)slot;
+	(void)result;
+	(void)struct_address;
 	switch (number) {
-	/* multi-part cryptography */
-	case 13:
-		return begin(vm, c[0], CL_OP_DIGEST, 0, c[1], c[2]);
-	case 14:
-		return begin(vm, c[0], CL_OP_MAC, c[1], c[2], c[3]);
-	case 15:
-		return begin(vm, c[0], CL_OP_SIGN, c[1], c[2], c[3]);
-	case 16:
-		return begin(vm, c[0], CL_OP_VERIFY, c[1], c[2], c[3]);
-	case 17:
-		TRY(operation(vm, c[0], &op));
-		TRY(in_view(vm, c[1], c[2], &in, &r));
-		return cl_status_result(cl_hal_op_update(hal, op_ctx(vm, op), &in));
-	case 18:
-		TRY(operation(vm, c[0], &op));
-		if (vm->op[op].purpose == CL_OP_VERIFY) {
+	case NATIVE_BEGIN_DIGEST:
+		return begin(vm, args[0], CL_OP_DIGEST, 0, args[1], args[2]);
+	case NATIVE_BEGIN_MAC:
+		return begin(vm, args[0], CL_OP_MAC, args[1], args[2], args[3]);
+	case NATIVE_BEGIN_SIGN:
+		return begin(vm, args[0], CL_OP_SIGN, args[1], args[2], args[3]);
+	case NATIVE_BEGIN_VERIFY:
+		return begin(vm, args[0], CL_OP_VERIFY, args[1], args[2], args[3]);
+	case NATIVE_UPDATE:
+		TRY(require_operation(vm, args[0], &slot));
+		TRY(open_input(vm, args[1], args[2], &input, &reader));
+		return cl_status_result(cl_hal_op_update(hal, operation_context(vm, slot), &input));
+	case NATIVE_FINISH:
+		TRY(require_operation(vm, args[0], &slot));
+		if (vm->op[slot].purpose == CL_OP_VERIFY) {
 			return cl_error(CL_ERR_INVALID_STATE);
 		}
-		HAL_OUT(c[1], c[2], vm->op[op].purpose == CL_OP_SIGN ? 64u : 32u,
-			cl_hal_op_finish(hal, op_ctx(vm, op), &out, &n_));
-		memset(&vm->op[op], 0, sizeof vm->op[op]); /* finish erased the context (HAL-26) */
+		HAL_OUT(args[1], args[2], vm->op[slot].purpose == CL_OP_SIGN ? ECDSA_SIGNATURE_SIZE : SHA256_SIZE,
+			cl_hal_op_finish(hal, operation_context(vm, slot), &out, &n_));
+		/* The finish erased the context (HAL-26). */
+		memset(&vm->op[slot], 0, sizeof vm->op[slot]);
 		return 0;
-	case 19:
-		TRY(operation(vm, c[0], &op));
-		if (vm->op[op].purpose != CL_OP_VERIFY) {
+	case NATIVE_FINISH_VERIFY:
+		TRY(require_operation(vm, args[0], &slot));
+		if (vm->op[slot].purpose != CL_OP_VERIFY) {
 			return cl_error(CL_ERR_INVALID_STATE);
 		}
-		TRY(in_view(vm, c[1], c[2], &in, &r));
-		TRY(cl_status_result(cl_hal_op_finish_verify(hal, op_ctx(vm, op), &in, &valid)));
-		memset(&vm->op[op], 0, sizeof vm->op[op]);
-		*res = valid;
+		TRY(open_input(vm, args[1], args[2], &input, &reader));
+		TRY(cl_status_result(cl_hal_op_finish_verify(hal, operation_context(vm, slot), &input, &valid)));
+		memset(&vm->op[slot], 0, sizeof vm->op[slot]);
+		*result = valid;
 		return 0;
-	case 20:
-		TRY(operation(vm, c[0], &op));
-		op_drop(vm, op);
+	case NATIVE_CANCEL:
+		TRY(require_operation(vm, args[0], &slot));
+		drop_operation(vm, slot);
 		return 0;
-	case 21:
-		HAL_OUT(c[0], c[1], c[1], cl_hal_random(hal, &out));
-		*res = c[1];
+	case NATIVE_RANDOM_FILL:
+		HAL_OUT(args[0], args[1], args[1], cl_hal_random(hal, &out));
+		*result = args[1];
 		return 0;
 	default:
 		return CL_TRAP_VM;
 	}
 }
 
-/* CBOR, BER-TLV and DER (BP-34 to BP-46) */
-static NOINLINE int codecs(cl_vm *vm, uint16_t number, const uint32_t *c, uint32_t *res, uint32_t slot)
+/* CBOR, BER-TLV and DER (BP-34 to BP-46). */
+static NOINLINE int codecs(cl_vm *vm, uint16_t number, const uint32_t *args, uint32_t *result, uint32_t struct_address)
 {
 	cl_hal *hal = vm->hal;
-	int e;
-	cl_byte_source s;
-	uint8_t buf[16];
-	uint32_t n = 0, z = 0, v = 0;
+	int outcome;
+	cl_byte_source source;
+	uint8_t head[16];
+	uint32_t size = 0;
+	uint32_t content_start = 0;
+	uint32_t value = 0;
 	(void)hal;
 	(void)number;
-	(void)res;
-	(void)slot;
+	(void)result;
+	(void)struct_address;
 	switch (number) {
-	/* card.cbor */
-	case 22:
-	case 24:
-		TRY(cl_source_open(&s, vm, c[0], c[1]));
-		e = cl_source_close(&s, number == 22 ? cl_cbor_validate(&s, &n) : cl_cbor_skip(&s, &n));
-		*res = n;
-		return e;
-	case 23: {
-		cl_cbor_head head;
-		TRY(cl_source_open(&s, vm, c[0], c[1]));
-		TRY(cl_source_close(&s, cl_cbor_read_head(&s, 0, &head)));
-		if (head.argument > UINT32_MAX) {
+	case NATIVE_CBOR_VALIDATE:
+	case NATIVE_CBOR_SKIP:
+		TRY(cl_source_open(&source, vm, args[0], args[1]));
+		outcome = cl_source_close(&source, number == NATIVE_CBOR_VALIDATE ? cl_cbor_validate(&source, &size)
+										  : cl_cbor_skip(&source, &size));
+		*result = size;
+		return outcome;
+	case NATIVE_CBOR_HEAD: {
+		cl_cbor_head cbor_head;
+		TRY(cl_source_open(&source, vm, args[0], args[1]));
+		TRY(cl_source_close(&source, cl_cbor_read_head(&source, 0, &cbor_head)));
+		if (cbor_head.argument > UINT32_MAX) {
 			return cl_error(CL_ERR_UNSUPPORTED);
 		}
-		v = (uint32_t)head.argument;
-		uint8_t h[9] = {(uint8_t)head.major,       (uint8_t)v,
-				(uint8_t)(v >> 8),         (uint8_t)(v >> 16),
-				(uint8_t)(v >> 24),        (uint8_t)head.size,
-				(uint8_t)(head.size >> 8), (uint8_t)(head.size >> 16),
-				(uint8_t)(head.size >> 24)};
-		return cl_write(vm, slot, h, sizeof h); /* CborHead {major, argument, size} */
+		value = (uint32_t)cbor_head.argument;
+		/* CborHead {major, argument, size}, as the VM lays structs out. */
+		uint8_t fields[9] = {(uint8_t)cbor_head.major,       (uint8_t)value,
+				     (uint8_t)(value >> 8),          (uint8_t)(value >> 16),
+				     (uint8_t)(value >> 24),         (uint8_t)cbor_head.size,
+				     (uint8_t)(cbor_head.size >> 8), (uint8_t)(cbor_head.size >> 16),
+				     (uint8_t)(cbor_head.size >> 24)};
+		return cl_write(vm, struct_address, fields, sizeof fields);
 	}
-	case 25:
-		if (c[0] == CL_CBOR_SIMPLE && !cl_cbor_is_simple_value(c[1])) {
+	case NATIVE_CBOR_WRITE_HEAD:
+		if (args[0] == CL_CBOR_SIMPLE && !cl_cbor_is_simple_value(args[1])) {
 			return cl_error(CL_ERR_MALFORMED);
 		}
-		n = cl_cbor_write_head((cl_cbor_major)c[0], c[1], buf);
-		TRY(emit(vm, c[2], c[3], buf, n, 0, 0, 0));
-		*res = n;
+		size = cl_cbor_write_head((cl_cbor_major)args[0], args[1], head);
+		TRY(emit(vm, args[2], args[3], head, size, 0, 0, 0));
+		*result = size;
 		return 0;
-	case 26:
-		n = (c[0] & 0x80000000u) ? cl_cbor_write_head(CL_CBOR_NEGATIVE, ~c[0], buf) /* -1 - v is ~v */
-					 : cl_cbor_write_head(CL_CBOR_UNSIGNED, c[0], buf);
-		TRY(emit(vm, c[1], c[2], buf, n, 0, 0, 0));
-		*res = n;
+	case NATIVE_CBOR_WRITE_INT:
+		/* The argument of a negative integer n is -1 - n, which is ~n. */
+		size = (args[0] & INT32_SIGN) != 0 ? cl_cbor_write_head(CL_CBOR_NEGATIVE, ~args[0], head)
+						   : cl_cbor_write_head(CL_CBOR_UNSIGNED, args[0], head);
+		TRY(emit(vm, args[1], args[2], head, size, 0, 0, 0));
+		*result = size;
 		return 0;
-	case 33:
-		if (c[0] != CL_CBOR_BYTES && c[0] != CL_CBOR_TEXT) {
+	case NATIVE_CBOR_WRITE_STRING:
+		if (args[0] != CL_CBOR_BYTES && args[0] != CL_CBOR_TEXT) {
 			return cl_error(CL_ERR_MALFORMED);
 		}
-		if (c[0] == CL_CBOR_TEXT) {
-			TRY(cl_source_open(&s, vm, c[1], c[2]));
-			TRY(cl_source_close(&s, cl_utf8_is_valid(&s, 0, c[2]) ? 0 : cl_error(CL_ERR_MALFORMED)));
+		if (args[0] == CL_CBOR_TEXT) {
+			TRY(cl_source_open(&source, vm, args[1], args[2]));
+			TRY(cl_source_close(&source,
+					    cl_utf8_is_valid(&source, 0, args[2]) ? 0 : cl_error(CL_ERR_MALFORMED)));
 		}
-		n = cl_cbor_write_head((cl_cbor_major)c[0], c[2], buf);
-		TRY(emit(vm, c[3], c[4], buf, n, c[1], c[2], 0));
-		*res = n + c[2];
+		size = cl_cbor_write_head((cl_cbor_major)args[0], args[2], head);
+		TRY(emit(vm, args[3], args[4], head, size, args[1], args[2], 0));
+		*result = size + args[2];
 		return 0;
-	case 34:
-		buf[0] = c[0] ? 0xF5 : 0xF4;
-		TRY(emit(vm, c[1], c[2], buf, 1, 0, 0, 0));
-		*res = 1;
+	case NATIVE_CBOR_WRITE_BOOL:
+		head[0] = args[0] != 0 ? CBOR_TRUE : CBOR_FALSE;
+		TRY(emit(vm, args[1], args[2], head, 1, 0, 0, 0));
+		*result = 1;
 		return 0;
-	/* card.tlv */
-	case 27: {
-		tlv t;
-		TRY(cl_source_open(&s, vm, c[0], c[1]));
-		TRY(cl_source_close(&s, tlv_head(&s, 0, s.length, &t)));
-		uint8_t h[14] = {(uint8_t)t.tag,
-				 (uint8_t)(t.tag >> 8),
-				 (uint8_t)(t.tag >> 16),
-				 (uint8_t)(t.tag >> 24),
-				 t.cls,
-				 t.constructed ? 1 : 0,
-				 (uint8_t)t.length,
-				 (uint8_t)(t.length >> 8),
-				 (uint8_t)(t.length >> 16),
-				 (uint8_t)(t.length >> 24),
-				 (uint8_t)t.size,
-				 (uint8_t)(t.size >> 8),
-				 (uint8_t)(t.size >> 16),
-				 (uint8_t)(t.size >> 24)};
-		return cl_write(vm, slot, h, sizeof h); /* TlvHead {tag, class, constructed, length, size} */
+	case NATIVE_TLV_HEAD: {
+		tlv_head tlv;
+		TRY(cl_source_open(&source, vm, args[0], args[1]));
+		TRY(cl_source_close(&source, read_tlv_head(&source, 0, source.length, &tlv)));
+		/* TlvHead {tag, class, constructed, length, size}, as the VM lays structs out. */
+		uint8_t fields[14] = {(uint8_t)tlv.tag,
+				      (uint8_t)(tlv.tag >> 8),
+				      (uint8_t)(tlv.tag >> 16),
+				      (uint8_t)(tlv.tag >> 24),
+				      tlv.tag_class,
+				      tlv.constructed ? 1 : 0,
+				      (uint8_t)tlv.length,
+				      (uint8_t)(tlv.length >> 8),
+				      (uint8_t)(tlv.length >> 16),
+				      (uint8_t)(tlv.length >> 24),
+				      (uint8_t)tlv.size,
+				      (uint8_t)(tlv.size >> 8),
+				      (uint8_t)(tlv.size >> 16),
+				      (uint8_t)(tlv.size >> 24)};
+		return cl_write(vm, struct_address, fields, sizeof fields);
 	}
-	case 28: {
-		tlv t;
-		TRY(cl_source_open(&s, vm, c[0], c[1]));
-		TRY(cl_source_close(&s, tlv_head(&s, 0, s.length, &t)));
-		*res = t.size + t.length;
+	case NATIVE_TLV_SKIP: {
+		tlv_head tlv;
+		TRY(cl_source_open(&source, vm, args[0], args[1]));
+		TRY(cl_source_close(&source, read_tlv_head(&source, 0, source.length, &tlv)));
+		*result = tlv.size + tlv.length;
 		return 0;
 	}
-	case 29:
-		TRY(cl_source_open(&s, vm, c[0], c[1]));
-		e = cl_source_close(&s, tlv_validate(&s, &n));
-		*res = n;
-		return e;
-	/* card.der */
-	case 30:
-		TRY(der_head(c[0], c[1], buf, &n));
-		TRY(emit(vm, c[2], c[3], buf, n, 0, 0, 0));
-		*res = n;
+	case NATIVE_TLV_VALIDATE:
+		TRY(cl_source_open(&source, vm, args[0], args[1]));
+		outcome = cl_source_close(&source, validate_tlv(&source, &size));
+		*result = size;
+		return outcome;
+	case NATIVE_DER_WRITE_HEAD:
+		TRY(write_der_head(args[0], args[1], head, &size));
+		TRY(emit(vm, args[2], args[3], head, size, 0, 0, 0));
+		*result = size;
 		return 0;
-	case 31:
-	case 32:
-		TRY(cl_source_open(&s, vm, c[0], c[1]));
-		TRY(cl_source_close(&s, der_integer(&s, buf, &n, &z)));
-		v = n + (c[1] - z);
-		if (number == 32) {
-			*res = v;
+	case NATIVE_DER_WRITE_INTEGER:
+	case NATIVE_DER_INTEGER_SIZE:
+		TRY(cl_source_open(&source, vm, args[0], args[1]));
+		TRY(cl_source_close(&source, write_der_integer_head(&source, head, &size, &content_start)));
+		value = size + (args[1] - content_start);
+		if (number == NATIVE_DER_INTEGER_SIZE) {
+			*result = value;
 			return 0;
 		}
-		TRY(emit(vm, c[2], c[3], buf, n, c[0] + z, c[1] - z, 0));
-		*res = v;
+		TRY(emit(vm, args[2], args[3], head, size, args[0] + content_start, args[1] - content_start, 0));
+		*result = value;
 		return 0;
 	default:
 		return CL_TRAP_VM;
@@ -866,42 +1071,43 @@ static NOINLINE int codecs(cl_vm *vm, uint16_t number, const uint32_t *c, uint32
 }
 
 #ifdef CL_TEST_CATALOG
-/* The test-only catalog (language/conformance/platform/test-catalog.txt, V-33) */
-static NOINLINE int test_catalog(cl_vm *vm, uint16_t number, const uint32_t *c, uint32_t *res, uint32_t slot)
+/* The test-only catalog (V-33). */
+static NOINLINE int test_catalog(cl_vm *vm, uint16_t number, const uint32_t *args, uint32_t *result,
+				 uint32_t struct_address)
 {
 	cl_hal *hal = vm->hal;
-	uint32_t n = 0, v = 0;
+	uint32_t kind = 0;
+	uint32_t value = 0;
 	(void)hal;
 	(void)number;
-	(void)res;
-	(void)slot;
+	(void)result;
+	(void)struct_address;
 	switch (number) {
-	/* the test-only catalog (language/conformance/platform/test-catalog.txt, V-33) */
-	case 0xF000:
-		return cl_status_result(cl_hal_test_resource_create(hal, c[0], c[1]));
-	case 0xF001:
-		TRY(cl_status_result(cl_hal_test_resource_get(hal, c[0], &n, &v)));
-		return cl_status_result(cl_hal_test_resource_delete(hal, c[0]));
-	case 0xF002:
-		TRY(cl_status_result(cl_hal_test_resource_get(hal, c[0], &n, &v)));
-		if (n != 1) {
+	case NATIVE_TEST_RESOURCE_CREATE:
+		return cl_status_result(cl_hal_test_resource_create(hal, args[0], args[1]));
+	case NATIVE_TEST_RESOURCE_DELETE:
+		TRY(cl_status_result(cl_hal_test_resource_get(hal, args[0], &kind, &value)));
+		return cl_status_result(cl_hal_test_resource_delete(hal, args[0]));
+	case NATIVE_TEST_RESOURCE_READ:
+		TRY(cl_status_result(cl_hal_test_resource_get(hal, args[0], &kind, &value)));
+		if (kind != TEST_RESOURCE_COUNTER) {
 			return cl_error(CL_ERR_WRONG_RESOURCE);
 		}
-		*res = v;
+		*result = value;
 		return 0;
-	case 0xF003:
-		TRY(cl_status_result(cl_hal_test_resource_get(hal, c[0], &n, &v)));
-		if (n != 1) {
+	case NATIVE_TEST_RESOURCE_WRITE:
+		TRY(cl_status_result(cl_hal_test_resource_get(hal, args[0], &kind, &value)));
+		if (kind != TEST_RESOURCE_COUNTER) {
 			return cl_error(CL_ERR_WRONG_RESOURCE);
 		}
-		return cl_status_result(cl_hal_test_resource_set(hal, c[0], c[1]));
-	case 0xF004:
-		TRY(cl_status_result(cl_hal_test_resource_get(hal, c[0], &n, &v)));
-		if (n != 2) {
+		return cl_status_result(cl_hal_test_resource_set(hal, args[0], args[1]));
+	case NATIVE_TEST_SIGN:
+		TRY(cl_status_result(cl_hal_test_resource_get(hal, args[0], &kind, &value)));
+		if (kind != TEST_RESOURCE_KEY) {
 			return cl_error(CL_ERR_WRONG_RESOURCE);
 		}
-		TRY(emit(vm, c[3], c[4], NULL, 0, c[1], c[2], 0x5A));
-		*res = c[2];
+		TRY(emit(vm, args[3], args[4], NULL, 0, args[1], args[2], TEST_SIGN_MASK));
+		*result = args[2];
 		return 0;
 	default:
 		return CL_TRAP_VM;
@@ -910,71 +1116,75 @@ static NOINLINE int test_catalog(cl_vm *vm, uint16_t number, const uint32_t *c, 
 
 #endif
 
-static int dispatch(cl_vm *vm, uint16_t number, const uint32_t *c, uint32_t *res, uint32_t slot)
+static int dispatch(cl_vm *vm, uint16_t number, const uint32_t *args, uint32_t *result, uint32_t struct_address)
 {
-	if (number <= 4) {
-		return keys(vm, number, c, res, slot);
+	if (number <= NATIVE_KEY_DELETE) {
+		return keys(vm, number, args, result, struct_address);
 	}
-	if (number <= 12 || (number >= 35 && number <= 38)) {
-		return one_shot(vm, number, c, res, slot);
+	if (number <= NATIVE_DECRYPT || (number >= NATIVE_SIGN_DIGEST && number <= NATIVE_DECRYPT_AEAD)) {
+		return one_shot(vm, number, args, result, struct_address);
 	}
-	if (number <= 21) {
-		return multi_part(vm, number, c, res, slot);
+	if (number <= NATIVE_RANDOM_FILL) {
+		return multi_part(vm, number, args, result, struct_address);
 	}
-	if (number <= 34) {
-		return codecs(vm, number, c, res, slot);
+	if (number <= NATIVE_CBOR_WRITE_BOOL) {
+		return codecs(vm, number, args, result, struct_address);
 	}
 #ifdef CL_TEST_CATALOG
-	if (number >= 0xF000) {
-		return test_catalog(vm, number, c, res, slot);
+	if (number >= NATIVE_TEST_RESOURCE_CREATE) {
+		return test_catalog(vm, number, args, result, struct_address);
 	}
 #endif
 	return CL_TRAP_VM;
 }
 
-/* NATIVE n (BC-21, BC-34): pop the arguments, charge the budget, run, and report the outcome through out_cat and
- * out_code, then push a cell result (0 after an error). */
+/*
+ * NATIVE n (BC-21, BC-34): pops the arguments, charges the budget, runs the native, and reports the outcome through
+ * out_cat and out_code, then pushes a cell result (0 after an error).
+ */
 int cl_native_call(cl_vm *vm, uint16_t number)
 {
-	const char *sig = signature(number);
-	if (sig == NULL) {
+	const char *parameters = signature(number);
+	if (parameters == NULL) {
 		return CL_TRAP_VM;
 	}
-	uint32_t np = (uint32_t)strlen(sig) - 1, cells = 0, view_bytes = 0;
-	char ret = sig[np];
-	for (uint32_t i = 0; i < np; i++) {
-		cells += sig[i] == 'v' ? 2u : 1u;
+	uint32_t parameter_count = (uint32_t)strlen(parameters) - 1;
+	uint32_t cells = 0;
+	uint32_t view_bytes = 0;
+	char result_kind = parameters[parameter_count];
+	for (uint32_t i = 0; i < parameter_count; i++) {
+		cells += parameters[i] == PARAMETER_VIEW ? 2U : 1U;
 	}
-	if (ret == 'h') {
+	if (result_kind == RESULT_STRUCT) {
 		cells++;
 	}
-	uint32_t c[12];
+	uint32_t args[MAX_ARGUMENT_CELLS];
 	for (uint32_t i = cells; i-- > 0;) {
-		TRY(cl_pop(vm, &c[i]));
+		TRY(cl_pop(vm, &args[i]));
 	}
-	for (uint32_t i = 0, k = 0; i < np; i++) {
-		if (sig[i] == 'v') {
-			view_bytes += c[k + 1];
-			k += 2;
+	for (uint32_t i = 0, cell = 0; i < parameter_count; i++) {
+		if (parameters[i] == PARAMETER_VIEW) {
+			view_bytes += args[cell + 1];
+			cell += 2;
 		} else {
-			k++;
+			cell++;
 		}
 	}
-	TRY(cl_charge(vm, 8 + cl_blocks(view_bytes)));
-	uint32_t res = 0;
-	int r = dispatch(vm, number, c, &res, ret == 'h' ? c[cells - 1] : 0);
-	if (cl_is_error(r)) {
-		vm->out_cat = CAT_PLATFORM;
-		vm->out_code = (uint16_t)(r & 0xFFFF);
-		res = 0;
-	} else if (r) {
-		return r;
+	TRY(cl_charge(vm, NATIVE_CHARGE + cl_blocks(view_bytes)));
+	uint32_t result = 0;
+	int outcome = dispatch(vm, number, args, &result, result_kind == RESULT_STRUCT ? args[cells - 1] : 0);
+	if (cl_is_error(outcome)) {
+		vm->out_cat = CATEGORY_PLATFORM;
+		vm->out_code = (uint16_t)(outcome & 0xFFFF);
+		result = 0;
+	} else if (outcome != 0) {
+		return outcome;
 	} else {
 		vm->out_cat = 0;
 		vm->out_code = 0;
 	}
-	if (ret == 'c') {
-		TRY(cl_push(vm, res));
+	if (result_kind == RESULT_CELL) {
+		TRY(cl_push(vm, result));
 	}
 	return 0;
 }
