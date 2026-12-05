@@ -1,5 +1,6 @@
 /*
- * vm_internal.h - helpers shared by the interpreter (vm.c) and the native library (natives.c). Not public.
+ * vm_internal.h - what the parts of the VM share: addresses, traps, the budget, and the native library's entry points.
+ * Not public.
  *
  * Convention: a helper that can fail returns an int "trap code": 0 for success, a cl_trap kind for a trap, or
  * CL_TRAP_POWER_LOSS when the HAL reports CL_FATAL (a power loss or an uncontained failure: no result, VEX-43).
@@ -8,40 +9,25 @@
 #define CL_VM_INTERNAL_H
 
 #include "cl_vm.h"
+#include "memory.h"
 
 #define CL_TRAP_POWER_LOSS 0x100
 
-/* Region tags (VEX-7) and addresses (VEX-11). */
-enum {
-	CL_R_CONST = 0,
-	CL_R_PERSISTENT = 1,
-	CL_R_SESSION = 2,
-	CL_R_STACK = 3,
-	CL_R_REQUEST = 4,
-	CL_R_RESPONSE = 5
-};
-#define CL_ADDR(tag, off) ((((uint32_t)(tag)) << 29) | ((uint32_t)(off) & 0x1FFFFFFFu))
-#define CL_TAG(a)         ((a) >> 29)
-#define CL_OFF(a)         ((a) & 0x1FFFFFFFu)
+/** A HAL status as a trap code, or 0 for CL_OK (BC-37). */
+int cl_hal_trap(cl_status status);
 
-/* Type codes (BC-3). */
-enum {
-	CL_T_U8 = 0,
-	CL_T_U16,
-	CL_T_U32,
-	CL_T_I8,
-	CL_T_I16,
-	CL_T_I32
-};
+/** Takes units from the budget, or traps if there aren't as many left (VEX-42). Every instruction does. */
+static inline int cl_charge(cl_vm *vm, uint32_t units)
+{
+	if (vm->budget < units) {
+		return CL_TRAP_EXHAUSTED;
+	}
+	vm->budget -= units;
+	return 0;
+}
 
-uint8_t *cl_region(cl_vm *vm, uint32_t a, uint32_t n, bool writing); /* RAM or CONST bytes, or NULL */
-int cl_hal_trap(cl_status s);                                        /* a HAL status as a trap code (BC-37) */
-int cl_read(cl_vm *vm, uint32_t a, uint8_t *dst, uint32_t n);
-int cl_write(cl_vm *vm, uint32_t a, const uint8_t *src, uint32_t n);
-int cl_push(cl_vm *vm, uint32_t cell);
-int cl_pop(cl_vm *vm, uint32_t *cell);
-int cl_charge(cl_vm *vm, uint32_t n); /* the budget (VEX-42) */
-uint32_t cl_blocks(uint32_t bytes);   /* ceil(bytes / 16), the per-byte charge (BC-35) */
+/** What bytes cost: one unit for every block of 16 that they start (BC-35). */
+uint32_t cl_blocks(uint32_t bytes);
 
 /* The native library (natives.c): BC-21 and VEX-48. */
 int cl_native_call(cl_vm *vm, uint16_t number);

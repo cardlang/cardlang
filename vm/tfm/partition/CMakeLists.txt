@@ -24,6 +24,9 @@ target_sources(tfm_app_rot_partition_cardlang
         ${CARDLANG_GENERATED}/cardlang_applets.c
         ../hal/hal_tfm.c
         ${CARDLANG_VM}/src/vm.c
+        ${CARDLANG_VM}/src/image.c
+        ${CARDLANG_VM}/src/interpreter.c
+        ${CARDLANG_VM}/src/memory.c
         ${CARDLANG_VM}/src/natives.c
         ${CARDLANG_VM}/src/natives_keys.c
         ${CARDLANG_VM}/src/natives_one_shot.c

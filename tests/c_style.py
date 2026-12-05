@@ -33,8 +33,6 @@ NOT_YET = {
     "c/include/cl_hal_test.h",
     "c/include/cl_vm.h",
     "c/src/header_check.c",
-    "c/src/vm.c",
-    "c/src/vm_internal.h",
     "c/test/cvm.c",
     "c/test/hal_check.c",
     "c/test/hal_check.h",

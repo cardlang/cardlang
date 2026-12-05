@@ -8,7 +8,11 @@ The product VM in portable C11, a host HAL, and a shared library through which t
 
 | File | What it has |
 |---|---|
-| `vm.c` | The loader, memory access, the interpreter and the entry points of `cl_vm.h` |
+| `vm.c` | The entry points of `cl_vm.h`, the budget, and the HAL's statuses as traps |
+| `image.c` | The loader's checks, and the function table |
+| `interpreter.c` | The interpreter: a function for each instruction, or each family of them, and the loop |
+| `memory.c` | Persistent storage, patterns and copies. The regions and the operand stack are in `memory.h`, inline, because every instruction uses them |
+| `cells.h`, `byte_order.h` | The types and their cells, and little-endian numbers |
 | `natives.c` | The native library's entry: `NATIVE` itself, the signatures of the calls of `card.*`, and the test-only catalog |
 | `natives_keys.c` | `card.key` |
 | `natives_one_shot.c` | One-shot cryptography: digests, MACs, signatures, key agreement, derivation and ciphers |

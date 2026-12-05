@@ -1,6 +1,6 @@
 # VM12 — C code quality: converting the C code to the coding rules
 
-Planned 2026-12-04. The rules are in `vm/c-style.md`, agreed with the user the same day. The user agreed to the plan the same day. Steps 1 to 5 are done (§8).
+Planned 2026-12-04. The rules are in `vm/c-style.md`, agreed with the user the same day. The user agreed to the plan the same day. Steps 1 to 6 are done (§8).
 
 ## 1. The goal
 
@@ -127,3 +127,21 @@ Each step ends with its checks passing, and is committed when the user asks.
 - **The checks:** the full run, and on TF-M both firmwares with all of their checks: the partition is called, the applets' scenarios and the suite of 41 tests pass, and both builds restart. The partition used at most 1,640 of its 8,192 bytes of stack.
 - **On the new code,** 13 mistakes were put in, one at a time. The natives check caught 12. The last one only changes the test-only catalog, which the conformance tests run.
 - **The check of the rules** no longer counts the local that each `TRY` hides. clang-tidy did, so a native with four views was over the guideline for locals, although a reader sees ten. `good.c` has a sample.
+
+**Step 6, 2026-12-05: done.** `vm.c` is now six files and three headers. All of them follow the rules, with one exception: the dispatch's `switch`, which has a case for each opcode, is longer than the guideline.
+
+- **A safety net first.** `tests/interpreter_check.py`, a row of the quick run, makes images directly, without the compiler: 2,000 random programs, in about 1.5 seconds, with every instruction, operands at the edges, and the traps that come from them. Each runs on the Python VM and the C VM, and every outcome, response and budget used must be the same. A command ends by copying its locals, the session and the persistent storage into the response, so those are compared too. It also gives the loader 960 broken images, one or two checks failing in each, and the first check that fails must be the status. And the C VM's opcodes must have the names and numbers of `isa.py`. Mistakes were put in one at a time: in the old code, an earlier version of the check caught 22 of 23. In the new code, the check caught 24 of 25. In both, the last one can't change anything that a compiler emits.
+- **The text-only part:** the opcodes are an enum, and the helpers, the loader and the constants have names. The machine code is the same.
+- **The structure:** `vm.c` keeps the entry points, the budget and the HAL's statuses as traps. `image.c` is the loader, its checks in their order, as functions. `memory.c` has persistent storage, patterns and copies. `interpreter.c` is the interpreter. `cells.h` has the types and their cells, and `byte_order.h` the little-endian numbers, written once. The native library uses `byte_order.h` too.
+- **What a split costs in C.** The compiler only puts a function in line from its own file. Moving the memory out of the interpreter's file made the VM 10% slower on the host, because a frame's load no longer went straight to the stack. So the operand stack, the budget's charge, and the loads and stores of the interpreter are inline in their headers. The rest of the VM calls `cl_read` and `cl_write` as functions, because their code in line in every native cost 5% of code. The table of type widths had to be `static` again: as an `extern`, the compiler didn't know that `LDFW` reads 4 bytes, and called `memmove`.
+- **The three versions of the loop** (Q6), on the same code otherwise:
+
+| | Code, Cortex-M4 | Cortex-M0+ | Stack, Cortex-M4 | Cortex-M0+ | Speed, clang on the host | Speed, MSVC |
+|---|---|---|---|---|---|---|
+| A: every instruction in the `switch` | +1.8% | +0.3% | +0.9% | +0.9% | +5.6% | −7.7% |
+| **C: a function for each instruction, which the compiler puts in line** | **+2.7%** | **+0.3%** | **−3.8%** | **+2.6%** | **+25%** | **−25%** |
+| C, with every function called | +8.8% | +4.8% | −7.5% | −10.3% | −5.2% | |
+
+The figures are against the code before this step, and the speed against it too, back to back. C is the clearest, and within Q5 on the compilers that build for devices. B, the longer instructions in functions, compiles to the same code as C, because the compiler puts each function that's called once in line.
+- **The checks:** the full run, and on TF-M both firmwares with all of their checks. The partition used at most 1,504 of its 8,192 bytes of stack.
+- **MSVC** builds the host library on Windows, and doesn't put C's functions in line as clang does: the benchmark is 25% slower with it. Only the tests on Windows run on that library.

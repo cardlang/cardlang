@@ -2,6 +2,7 @@
  * natives_codecs.c - card.cbor, card.tlv and card.der (BP-34 to BP-46). They read through a byte source and write
  * with cl_emit. The formats themselves are in cbor.c and tlv.c.
  */
+#include "byte_order.h"
 #include "cbor.h"
 #include "native_catalog.h"
 #include "tlv.h"
@@ -15,9 +16,7 @@
 		}                                                                                                      \
 	} while (0)
 
-#define BITS_PER_BYTE 8U
-#define U32_SIZE      4U
-#define INT32_SIGN    0x80000000U
+#define INT32_SIGN 0x80000000U
 
 /* The encodings of false and true (BP-39). */
 #define CBOR_FALSE 0xF4U
@@ -38,13 +37,6 @@ enum {
 	TLV_HEAD_SIZE = 10,
 	TLV_HEAD_STRUCT_SIZE = 14
 };
-
-static void put_le32(uint8_t *bytes, uint32_t value)
-{
-	for (uint32_t i = 0; i < U32_SIZE; i++) {
-		bytes[i] = (uint8_t)(value >> (BITS_PER_BYTE * i));
-	}
-}
 
 /* card.cbor.validate, or card.cbor.skip. */
 static int measure_cbor(cl_vm *vm, cl_arguments *arguments, uint32_t *result, bool validate)
@@ -72,8 +64,8 @@ static int read_cbor_head(cl_vm *vm, cl_arguments *arguments)
 	}
 	uint8_t fields[CBOR_HEAD_STRUCT_SIZE];
 	fields[CBOR_HEAD_MAJOR] = (uint8_t)head.major;
-	put_le32(fields + CBOR_HEAD_ARGUMENT, (uint32_t)head.argument);
-	put_le32(fields + CBOR_HEAD_SIZE, head.size);
+	cl_put_le32(fields + CBOR_HEAD_ARGUMENT, (uint32_t)head.argument);
+	cl_put_le32(fields + CBOR_HEAD_SIZE, head.size);
 	return cl_write(vm, struct_address, fields, sizeof fields);
 }
 
@@ -152,11 +144,11 @@ static int read_tlv_head(cl_vm *vm, cl_arguments *arguments)
 	TRY(cl_source_open(&source, vm, data.address, data.length));
 	TRY(cl_source_close(&source, cl_tlv_read_head(&source, 0, source.length, &head)));
 	uint8_t fields[TLV_HEAD_STRUCT_SIZE];
-	put_le32(fields + TLV_HEAD_TAG, head.tag);
+	cl_put_le32(fields + TLV_HEAD_TAG, head.tag);
 	fields[TLV_HEAD_CLASS] = head.tag_class;
 	fields[TLV_HEAD_CONSTRUCTED] = head.constructed ? 1 : 0;
-	put_le32(fields + TLV_HEAD_LENGTH, head.length);
-	put_le32(fields + TLV_HEAD_SIZE, head.size);
+	cl_put_le32(fields + TLV_HEAD_LENGTH, head.length);
+	cl_put_le32(fields + TLV_HEAD_SIZE, head.size);
 	return cl_write(vm, struct_address, fields, sizeof fields);
 }
 
