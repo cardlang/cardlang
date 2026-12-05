@@ -1,0 +1,72 @@
+// Four platform configuration registers, for measured boot. Each starts at zero when a session starts, and can only
+// be extended: its new value is the SHA-256 of its old value and a 32-byte measurement, so its value records every
+// measurement and their order. A PCR can be read with an attestation, and data can be sealed to the values of some
+// of them (seal.card).
+
+// The PCR number at `at`, which must name one of the PCRs.
+function pcr_number(request: ref u8[], at: u32) -> u32 {
+    var number: u32 = attempt read_unsigned(ref request, at);
+    require number < PCRS else VaultError.BadPcr;
+    return Ok(number);
+}
+
+// The PCR selection at `at`: a mask whose bit k selects PCR k.
+function pcr_mask(request: ref u8[], at: u32) -> u32 {
+    var mask: u32 = attempt read_unsigned(ref request, at);
+    require mask < PCR_SELECTIONS else VaultError.BadPcr;
+    return Ok(mask);
+}
+
+// The SHA-256 of the values of the PCRs that `mask` selects, in their order.
+function pcr_digest(mask: u32, out: inout u8[]) {
+    var selected: u8[128];
+    var length: u32 = 0;
+    for number: u32 in 0..PCRS {
+        if ((mask >> truncate<u8>(number)) & 1) == 1 {
+            var start: u32 = number * PCR_LENGTH;
+            selected[length..length + PCR_LENGTH] = pcrs[start..start + PCR_LENGTH];
+            length += PCR_LENGTH;
+        }
+    }
+    var n: u32 = attempt card.crypto.digest(DigestAlgorithm.Sha256, ref selected[0..length], inout out);
+    return Ok();
+}
+
+// readPcr {1: PCR, 2: nonce (optional)}: {1: its value}, and with a nonce, its attestation as well:
+// {1: its value, 2: the DER signature, 3: the signature count it signs}.
+function read_pcr(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
+    var number: u32 = attempt pcr_number(ref request, positions[1]);
+    var start: u32 = number * PCR_LENGTH;
+    var end: u32 = start + PCR_LENGTH;
+    if positions[2] == 0 {
+        require response.length >= 36 else VaultError.ResponseTooSmall;
+        var at: u32 = attempt write_map(1, inout response[0..response.length]);
+        at += attempt write_bytes(1, ref pcrs[start..end], inout response[at..response.length]);
+        return Ok(at);
+    }
+    var nonce: Span = attempt read_string(ref request, positions[2], CborMajor.Bytes, MIN_NONCE, MAX_NONCE);
+    require response.length >= 117 else VaultError.ResponseTooSmall;
+    var at: u32 = attempt write_map(3, inout response[0..response.length]);
+    at += attempt write_bytes(1, ref pcrs[start..end], inout response[at..response.length]);
+    at += attempt read_attestation(READ_PCR, number, ref pcrs[start..end], ref request[nonce.start..nonce.start + nonce.length],
+                                   inout response[at..response.length]);
+    return Ok(at);
+}
+
+// extendPcr {1: PCR, 2: a 32-byte measurement}: {1: its new value}.
+function extend_pcr(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
+    var number: u32 = attempt pcr_number(ref request, positions[1]);
+    var measurement: Span = attempt read_string(ref request, positions[2], CborMajor.Bytes, DIGEST_LENGTH, DIGEST_LENGTH);
+    require response.length >= 36 else VaultError.ResponseTooSmall;
+    var start: u32 = number * PCR_LENGTH;
+    var end: u32 = start + PCR_LENGTH;
+    var input: u8[64];
+    input[0..32] = pcrs[start..end];
+    input[32..64] = request[measurement.start..measurement.start + DIGEST_LENGTH];
+    var value: u8[32];
+    var n: u32 = attempt card.crypto.digest(DigestAlgorithm.Sha256, ref input, inout value);
+    pcrs[start..end] = value;
+    var at: u32 = attempt write_map(1, inout response[0..response.length]);
+    at += attempt write_bytes(1, ref value, inout response[at..response.length]);
+    return Ok(at);
+}

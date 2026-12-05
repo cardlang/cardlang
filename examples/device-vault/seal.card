@@ -1,30 +1,48 @@
-// Sealed storage. A blob is a 6-byte header (the format byte, the counter number, and the counter's value when the
-// data was sealed), a 12-byte random nonce, then the AES-256-GCM ciphertext of the data and its 16-byte tag. The
-// header is the associated data, so changing it fails the tag. A blob whose counter value is below the counter's
-// current one no longer opens: raising the counter retires every blob sealed before.
+// Sealed storage. A blob is a header (the format byte, the counter number, the counter's value when the data was
+// sealed, the PCR selection and, when it selects any PCR, the digest of their values then), a 12-byte random nonce,
+// then the AES-256-GCM ciphertext of the data and its 16-byte tag. The header is the associated data, so changing it
+// fails the tag. A blob whose counter value is below the counter's current one no longer opens: raising the counter
+// retires every blob sealed before. A blob sealed to PCRs opens only while they have the values they had.
 
-const BLOB_OVERHEAD: u32 = 34;
+const BLOB_OVERHEAD: u32 = 35;
 
-// seal {1: data, 2: counter}: {1: the blob}.
+// The length of a blob's header for a PCR selection.
+function header_length(mask: u32) -> u32 {
+    if mask == 0 {
+        return Ok(HEADER_LENGTH);
+    }
+    return Ok(HEADER_LENGTH + DIGEST_LENGTH);
+}
+
+// seal {1: data, 2: counter, 3: PCR selection (optional)}: {1: the blob}.
 function seal(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
     var data: Span = attempt read_string(ref request, positions[1], CborMajor.Bytes, 0, MAX_DATA);
     var number: u32 = attempt counter_number(ref request, positions[2]);
-    var blob_length: u32 = data.length + BLOB_OVERHEAD;
+    var mask: u32 = 0;
+    if positions[3] != 0 {
+        mask = attempt pcr_mask(ref request, positions[3]);
+    }
+    var header_end: u32 = attempt header_length(mask);
+    var blob_length: u32 = (data.length + BLOB_OVERHEAD) + (header_end - HEADER_LENGTH);
     var head: u32 = attempt bytes_head_size(blob_length);
     require response.length >= ((2 + head) + blob_length) else VaultError.ResponseTooSmall;
-    var header: u8[6];
+    var header: u8[39];
     header[0] = BLOB_FORMAT;
     header[1] = truncate<u8>(number);
     header[2..6] = encode_be(counters[number]);
+    header[6] = truncate<u8>(mask);
+    if mask != 0 {
+        attempt pcr_digest(mask, inout header[HEADER_LENGTH..header_end]);
+    }
     var nonce: u8[12];
     var filled: u32 = attempt card.random.fill(inout nonce);
     var at: u32 = attempt write_map(1, inout response[0..response.length]);
     at += attempt write_bytes_head(1, blob_length, inout response[at..response.length]);
-    response[at..at + HEADER_LENGTH] = header;
-    at += HEADER_LENGTH;
+    response[at..at + header_end] = header[0..header_end];
+    at += header_end;
     response[at..at + NONCE_LENGTH] = nonce;
     at += NONCE_LENGTH;
-    at += attempt card.crypto.encrypt_aead(SEAL_KEY, AeadAlgorithm.AesGcm, ref nonce, ref header,
+    at += attempt card.crypto.encrypt_aead(SEAL_KEY, AeadAlgorithm.AesGcm, ref nonce, ref header[0..header_end],
                                            ref request[data.start..data.start + data.length],
                                            inout response[at..response.length]);
     return Ok(at);
@@ -32,19 +50,32 @@ function seal(request: ref u8[], positions: ref u32[], response: inout u8[]) -> 
 
 // unseal {1: blob}: {1: the data}.
 function unseal(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
-    var blob: Span = attempt read_string(ref request, positions[1], CborMajor.Bytes, BLOB_OVERHEAD, MAX_DATA + BLOB_OVERHEAD);
+    var blob: Span = attempt read_string(ref request, positions[1], CborMajor.Bytes, BLOB_OVERHEAD,
+                                         (MAX_DATA + BLOB_OVERHEAD) + DIGEST_LENGTH);
     var b: u32 = blob.start;
     var end: u32 = b + blob.length;
     require request[b] == BLOB_FORMAT else VaultError.BadBlob;
     var number: u32 = convert<u32>(request[b + 1]);
     require number < COUNTERS else VaultError.BadBlob;
-    var length: u32 = blob.length - BLOB_OVERHEAD;
+    var mask: u32 = convert<u32>(request[b + 6]);
+    require mask < PCR_SELECTIONS else VaultError.BadBlob;
+    var header_end: u32 = attempt header_length(mask);
+    require blob.length >= (BLOB_OVERHEAD + (header_end - HEADER_LENGTH)) else VaultError.BadBlob;
+    // The PCRs are checked before anything is decrypted. A header changed to match them fails the tag.
+    if mask != 0 {
+        var digest: u8[32];
+        attempt pcr_digest(mask, inout digest);
+        require equal(ref request[b + HEADER_LENGTH..b + header_end], ref digest) else VaultError.PcrMismatch;
+    }
+    var nonce_end: u32 = header_end + NONCE_LENGTH;
+    var length: u32 = blob.length - (nonce_end + TAG_LENGTH);
     var head: u32 = attempt bytes_head_size(length);
     require response.length >= ((2 + head) + length) else VaultError.ResponseTooSmall;
     var at: u32 = attempt write_map(1, inout response[0..response.length]);
     at += attempt write_bytes_head(1, length, inout response[at..response.length]);
-    match card.crypto.decrypt_aead(SEAL_KEY, AeadAlgorithm.AesGcm, ref request[b + 6..b + 18], ref request[b..b + 6],
-                                   ref request[b + 18..end], inout response[at..response.length]) {
+    match card.crypto.decrypt_aead(SEAL_KEY, AeadAlgorithm.AesGcm, ref request[b + header_end..b + nonce_end],
+                                   ref request[b..b + header_end], ref request[b + nonce_end..end],
+                                   inout response[at..response.length]) {
         Ok(n) => {
             at += n;
         }

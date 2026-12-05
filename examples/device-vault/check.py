@@ -23,10 +23,11 @@ from cryptography.x509.oid import NameOID
 
 ATTEST_LABEL = b"CardLang device-vault attest v1"
 COMMAND_LABEL = b"CardLang device-vault command v1"
+READ_LABEL = b"CardLang device-vault read v1"
 
 # The applet's errors (VaultError), by code.
 MALFORMED, UNSUPPORTED, NOT_PROVISIONED, LOCKED, NO_BACKEND_KEY, BAD_COUNTER, EXHAUSTED, NOT_HIGHER, BAD_BLOB, \
-    ROLLED_BACK, BAD_SIGNATURE, REPLAYED, TOO_SMALL = range(1, 14)
+    ROLLED_BACK, BAD_SIGNATURE, REPLAYED, TOO_SMALL, BAD_PCR, PCR_MISMATCH = range(1, 16)
 
 # ------------------------------------------------------------------ a small, independent CBOR codec (RFC 8949)
 def head(major, n):
@@ -85,8 +86,8 @@ class Vault:
         if out[0] == "err": return ("err", out[2])
         return out
 
-    def ok(self, code, request=None):
-        out = self.call(code, request)
+    def ok(self, code, request=None, capacity=2048):
+        out = self.call(code, request, capacity)
         assert out[0] == "ok", f"command {code:02x}: {out}"
         return out[1]
 
@@ -117,6 +118,13 @@ def point_of(private):
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
     return private.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
 
+def read_message(kind, number, value, nonce, count):
+    """What an attested read signs: the label, the kind (1: counter, 2: PCR), the number, the value, nonce, count."""
+    return READ_LABEL + bytes([kind, number]) + value + nonce + count.to_bytes(4, "big")
+
+def extended(value, measurement):
+    return hashlib.sha256(value + measurement).digest()
+
 def signed_command(backend, device_point, sequence, payload):
     message = COMMAND_LABEL + device_point + sequence.to_bytes(4, "big") + payload
     return {1: payload, 2: sequence, 3: backend.sign(message, ec.ECDSA(hashes.SHA256()))}
@@ -124,8 +132,8 @@ def signed_command(backend, device_point, sequence, payload):
 # ------------------------------------------------------------------ provisioning
 def provisioning_checks(v, backend):
     info = v.ok(0x01)
-    check("getInfo before the lock: version, not locked, no signatures, 8 counters",
-          info == {1: "device-vault 1", 2: False, 3: 0, 4: 8}, info)
+    check("getInfo before the lock: version, not locked, no signatures, 8 counters, 4 PCRs",
+          info == {1: "device-vault 1", 2: False, 3: 0, 4: 8, 5: 4}, info)
     point = v.ok(0x02)[1]
     check("getPublicKey: a 65-byte point on P-256", len(point) == 65 and point[0] == 4 and public_key(point) is not None)
     device = public_key(point)
@@ -145,7 +153,8 @@ def provisioning_checks(v, backend):
     check("makeCsr: no name is Malformed", v.call(0x03) == err(MALFORMED))
 
     for code, name in ((0x04, "sign"), (0x05, "attest"), (0x10, "seal"), (0x11, "unseal"), (0x20, "readCounter"),
-                       (0x21, "incrementCounter"), (0x22, "raiseCounter"), (0x32, "verifyCommand")):
+                       (0x21, "incrementCounter"), (0x22, "raiseCounter"), (0x32, "verifyCommand"),
+                       (0x40, "readPcr"), (0x41, "extendPcr")):
         check(f"{name} before the lock is NotProvisioned", v.call(code, {1: 0}) == err(NOT_PROVISIONED))
     check("lock without a backend key is NoBackendKey", v.call(0x31) == err(NO_BACKEND_KEY))
     check("setBackendKey: a point not on the curve is Malformed",
@@ -193,7 +202,7 @@ def signing_checks(v, device):
     check("sign cut by a power loss: the count is unchanged", out == ("none",) and v.ok(0x01)[3] == 3, out)
 
 # ------------------------------------------------------------------ counters
-def counter_checks(v):
+def counter_checks(v, device):
     check("readCounter: every counter starts at 0", all(v.ok(0x20, {1: n}) == {1: 0} for n in range(8)))
     check("incrementCounter", v.ok(0x21, {1: 3}) == {1: 1} and v.ok(0x21, {1: 3}) == {1: 2})
     check("the other counters are unchanged", v.ok(0x20, {1: 2}) == {1: 0} and v.ok(0x20, {1: 4}) == {1: 0})
@@ -204,24 +213,101 @@ def counter_checks(v):
     check("a counter number that is text is Malformed", v.call(0x20, {1: "3"}) == err(MALFORMED))
     check("raiseCounter to the top", v.ok(0x22, {1: 7, 2: 0xFFFFFFFF}) == {1: 0xFFFFFFFF})
     check("incrementCounter at the top is CounterExhausted", v.call(0x21, {1: 7}) == err(EXHAUSTED))
+    attested_counter_checks(v, device)
     out = v.power_cut(0x21, {1: 3})
     check("incrementCounter cut by a power loss: the old value", out == ("none",) and v.ok(0x20, {1: 3}) == {1: 1000}, out)
     out = v.power_cut(0x22, {1: 3, 2: 2000})
     check("raiseCounter cut by a power loss: the old value", out == ("none",) and v.ok(0x20, {1: 3}) == {1: 1000}, out)
 
+def attested_counter_checks(v, device):
+    nonce = os.urandom(16)
+    count = v.ok(0x01)[3] + 1
+    r = v.ok(0x20, {1: 3, 2: nonce})
+    check("readCounter with a nonce: the value and the count signed", r[1] == 1000 and r[3] == count, r)
+    check("readCounter with a nonce: signs the read label, the counter, its value, the nonce and the count",
+          verifies(device, r[2], read_message(1, 3, (1000).to_bytes(4, "big"), nonce, count)))
+    check("readCounter with a nonce: not an attestation of the nonce",
+          not verifies(device, r[2], ATTEST_LABEL + nonce + count.to_bytes(4, "big")))
+    check("readCounter with a nonce: counted", v.ok(0x01)[3] == count)
+    r = v.ok(0x20, {1: 7, 2: os.urandom(64)}, capacity=88)
+    check("readCounter with a 64-byte nonce, at the top, in 88 bytes", r[1] == 0xFFFFFFFF and r[3] == count + 1, r)
+    check("readCounter with a nonce, into 87 bytes, is ResponseTooSmall and signs nothing",
+          v.call(0x20, {1: 7, 2: os.urandom(64)}, capacity=87) == err(TOO_SMALL) and v.ok(0x01)[3] == count + 1)
+    check("readCounter: a 15-byte nonce is Malformed", v.call(0x20, {1: 3, 2: nonce[:15]}) == err(MALFORMED))
+    check("readCounter: a 65-byte nonce is Malformed", v.call(0x20, {1: 3, 2: os.urandom(65)}) == err(MALFORMED))
+    check("readCounter: a nonce that is a number is Malformed", v.call(0x20, {1: 3, 2: 5}) == err(MALFORMED))
+
+# ------------------------------------------------------------------ PCRs
+def pcr_checks(v, device):
+    zero = bytes(32)
+    check("readPcr: every PCR starts at zero", all(v.ok(0x40, {1: n}) == {1: zero} for n in range(4)))
+    boot, kernel = hashlib.sha256(b"bootloader").digest(), hashlib.sha256(b"application").digest()
+    first = extended(zero, boot)
+    check("extendPcr: SHA-256 of the old value and the measurement", v.ok(0x41, {1: 1, 2: boot}) == {1: first})
+    second = extended(first, kernel)
+    check("extendPcr again: the measurements in order", v.ok(0x41, {1: 1, 2: kernel}) == {1: second})
+    check("readPcr: the new value", v.ok(0x40, {1: 1}) == {1: second})
+    check("the other PCRs are unchanged", v.ok(0x40, {1: 0}) == {1: zero} and v.ok(0x40, {1: 3}) == {1: zero})
+    check("PCR 4 is BadPcr", v.call(0x40, {1: 4}) == err(BAD_PCR) and v.call(0x41, {1: 4, 2: boot}) == err(BAD_PCR))
+    check("extendPcr: a 31-byte measurement is Malformed", v.call(0x41, {1: 0, 2: boot[:31]}) == err(MALFORMED))
+    check("extendPcr: a 33-byte measurement is Malformed", v.call(0x41, {1: 0, 2: boot + b"\0"}) == err(MALFORMED))
+    check("extendPcr: no measurement is Malformed", v.call(0x41, {1: 0}) == err(MALFORMED))
+    check("extendPcr into a response too small is ResponseTooSmall and extends nothing",
+          v.call(0x41, {1: 1, 2: boot}, capacity=35) == err(TOO_SMALL) and v.ok(0x40, {1: 1}) == {1: second})
+
+    nonce = os.urandom(32)
+    count = v.ok(0x01)[3] + 1
+    r = v.ok(0x40, {1: 1, 2: nonce}, capacity=117)
+    check("readPcr with a nonce, in 117 bytes: the value and the count signed", r[1] == second and r[3] == count, r)
+    check("readPcr with a nonce: signs the read label, the PCR, its value, the nonce and the count",
+          verifies(device, r[2], read_message(2, 1, second, nonce, count)))
+    check("readPcr with a nonce: not a counter's read", not verifies(device, r[2], read_message(1, 1, second, nonce, count)))
+    check("readPcr with a nonce, into 116 bytes, is ResponseTooSmall and signs nothing",
+          v.call(0x40, {1: 1, 2: nonce}, capacity=116) == err(TOO_SMALL) and v.ok(0x01)[3] == count)
+    check("readPcr: a 15-byte nonce is Malformed", v.call(0x40, {1: 1, 2: nonce[:15]}) == err(MALFORMED))
+
+    # Sealing to PCRs 0 and 1.
+    secret = b"disk key"
+    v.ok(0x41, {1: 0, 2: boot})
+    pcr0 = extended(zero, boot)
+    blob = v.ok(0x10, {1: secret, 2: 0, 3: 0b0011})[1]
+    check("seal to PCRs: the header has the selection and the digest of the PCRs' values",
+          len(blob) == 39 + 12 + len(secret) + 16 and blob[6] == 3 and blob[7:39] == hashlib.sha256(pcr0 + second).digest())
+    check("unseal while the PCRs are unchanged", v.ok(0x11, {1: blob}) == {1: secret})
+    v.ok(0x41, {1: 2, 2: kernel})
+    check("unseal after a PCR that is not selected changes", v.ok(0x11, {1: blob}) == {1: secret})
+    check("seal: selection 0 is no PCRs", len(v.ok(0x10, {1: secret, 2: 0, 3: 0})[1]) == 35 + len(secret))
+    check("seal: selection 16 is BadPcr", v.call(0x10, {1: secret, 2: 0, 3: 16}) == err(BAD_PCR))
+    check("seal: a selection that is bytes is Malformed", v.call(0x10, {1: secret, 2: 0, 3: b"\x03"}) == err(MALFORMED))
+    v.ok(0x41, {1: 1, 2: boot})
+    check("unseal after a selected PCR changes: PcrMismatch", v.call(0x11, {1: blob}) == err(PCR_MISMATCH))
+    now = hashlib.sha256(pcr0 + extended(second, boot)).digest()
+    forged = blob[:7] + now + blob[39:]
+    check("unseal: a header changed to the PCRs' new values is BadBlob", v.call(0x11, {1: forged}) == err(BAD_BLOB))
+    check("unseal: a selection of 16 or more is BadBlob", v.call(0x11, {1: blob[:6] + bytes([0x13]) + blob[7:]}) == err(BAD_BLOB))
+    check("unseal: a blob that selects PCRs but is too short for the digest is BadBlob",
+          v.call(0x11, {1: blob[:6] + bytes([1]) + bytes(28)}) == err(BAD_BLOB))
+
+    # A new session (a boot) starts the PCRs at zero again; measuring the same things gives the same values.
+    v.card.session_end(); v.card.session_start()
+    check("a new session starts every PCR at zero", all(v.ok(0x40, {1: n}) == {1: zero} for n in range(4)))
+    check("unseal in a new session, before measuring: PcrMismatch", v.call(0x11, {1: blob}) == err(PCR_MISMATCH))
+    v.ok(0x41, {1: 0, 2: boot}); v.ok(0x41, {1: 1, 2: boot}); v.ok(0x41, {1: 1, 2: kernel})
+    check("unseal after measuring the same things again", v.ok(0x11, {1: blob}) == {1: secret})
+
 # ------------------------------------------------------------------ sealing
 def seal_checks(v):
     secret = b"wifi password: correct horse battery staple"
     blob = v.ok(0x10, {1: secret, 2: 3})[1]
-    check("seal: the blob is a header, a nonce, the ciphertext and a tag", len(blob) == 6 + 12 + len(secret) + 16)
-    check("seal: the header is the format, the counter and its value",
-          blob[:6] == bytes([1, 3]) + (1000).to_bytes(4, "big"), blob[:6].hex())
+    check("seal: the blob is a header, a nonce, the ciphertext and a tag", len(blob) == 7 + 12 + len(secret) + 16)
+    check("seal: the header is the format, the counter, its value and no PCRs",
+          blob[:7] == bytes([1, 3]) + (1000).to_bytes(4, "big") + b"\0", blob[:7].hex())
     check("seal: the data is not in the blob", secret not in blob)
     check("unseal", v.ok(0x11, {1: blob}) == {1: secret})
     again = v.ok(0x10, {1: secret, 2: 3})[1]
-    check("seal twice: a fresh nonce each time", again[6:18] != blob[6:18])
+    check("seal twice: a fresh nonce each time", again[7:19] != blob[7:19])
     empty = v.ok(0x10, {1: b"", 2: 0})[1]
-    check("seal and unseal empty data", len(empty) == 34 and v.ok(0x11, {1: empty}) == {1: b""})
+    check("seal and unseal empty data", len(empty) == 35 and v.ok(0x11, {1: empty}) == {1: b""})
     big = os.urandom(1024)
     big_blob = v.ok(0x10, {1: big, 2: 0})[1]
     check("seal and unseal 1024 bytes", v.ok(0x11, {1: big_blob}) == {1: big})
@@ -230,12 +316,14 @@ def seal_checks(v):
     check("seal: no counter is Malformed", v.call(0x10, {1: secret}) == err(MALFORMED))
 
     tampered = []
-    for at in (0, 1, 2, 5, 6, 17, 18, len(blob) - 17, len(blob) - 1):
+    for at in (0, 1, 2, 5, 7, 18, 19, len(blob) - 17, len(blob) - 1):
         changed = blob[:at] + bytes([blob[at] ^ 0x01]) + blob[at + 1:]
         if v.call(0x11, {1: changed}) != err(BAD_BLOB): tampered.append(at)
     check("unseal: a change to any part of the blob is BadBlob", not tampered, tampered)
+    selects = blob[:6] + bytes([0x08]) + blob[7:]
+    check("unseal: a blob changed to select a PCR fails the PCR check", v.call(0x11, {1: selects}) == err(PCR_MISMATCH))
     check("unseal: a blob cut short is BadBlob", v.call(0x11, {1: blob[:-1]}) == err(BAD_BLOB))
-    check("unseal: a blob shorter than 34 bytes is Malformed", v.call(0x11, {1: blob[:33]}) == err(MALFORMED))
+    check("unseal: a blob shorter than 35 bytes is Malformed", v.call(0x11, {1: blob[:34]}) == err(MALFORMED))
     forged = bytes([1, 4]) + blob[2:]
     check("unseal: a blob moved to another counter is BadBlob", v.call(0x11, {1: forged}) == err(BAD_BLOB))
     check("unseal: a format byte of 2 is BadBlob", v.call(0x11, {1: bytes([2]) + blob[1:]}) == err(BAD_BLOB))
@@ -294,7 +382,7 @@ def malformed_checks(v):
     check("a request that is not a map is Malformed", v.call(0x20, raw=enc(3)) == err(MALFORMED))
     check("a truncated map is Malformed", v.call(0x20, raw=bytes([0xA1, 0x01])) == err(MALFORMED))
     check("trailing bytes after the map are Malformed", v.call(0x20, raw=enc({1: 0}) + b"\0") == err(MALFORMED))
-    check("an unknown key is Malformed", v.call(0x20, {1: 0, 2: 0}) == err(MALFORMED))
+    check("an unknown key is Malformed", v.call(0x20, {1: 0, 3: 0}) == err(MALFORMED))
     check("a repeated key is Malformed", v.call(0x20, raw=bytes([0xA2, 0x01, 0x00, 0x01, 0x00])) == err(MALFORMED))
     check("a text key is Malformed", v.call(0x20, raw=bytes([0xA1, 0x61, 0x61, 0x00])) == err(MALFORMED))
     check("a map with a key for getInfo is Malformed", v.call(0x01, {1: 0}) == err(MALFORMED))
@@ -306,8 +394,9 @@ def main():
     v = Vault()
     device, point = provisioning_checks(v, backend)
     signing_checks(v, device)
-    counter_checks(v)
+    counter_checks(v, device)
     seal_checks(v)
+    pcr_checks(v, device)
     command_checks(v, backend, point)
     malformed_checks(v)
     v.card.session_end(); v.card.session_start()

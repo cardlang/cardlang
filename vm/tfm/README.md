@@ -120,14 +120,14 @@ Measured on 2026-12-05 for Cortex-M33, with Arm GNU Toolchain 14.3.rel1, the dev
 
 | Code | Bytes |
 |---|---|
-| The VM: interpreter and native library | 15,525 |
+| The VM: interpreter and native library | 15,531 |
 | The storage journal | 8,950 |
 | The HAL on TF-M | 6,268 |
 | The partition's service | 1,865 |
 | CARDLANG_FLASH | 424 |
-| **Total** | **33,032** |
+| **Total** | **33,038** |
 
-The three applets' images take 17,440 bytes more: 5,307 for the device vault, 7,478 for FIDO2 and 4,655 for PIV. Debug information would add 27,489, which is why the build refuses it. The whole secure image, with TF-M, its crypto service and the applets, takes 156 KB of flash and 110 KB of RAM.
+The three applets' images take 19,091 bytes more: 6,958 for the device vault, 7,478 for FIDO2 and 4,655 for PIV. Debug information would add 30,048, which is why the build refuses it. The whole secure image, with TF-M, its crypto service and the applets, takes 158 KB of flash and 110 KB of RAM.
 
 | RAM of the CARDLANG partition | Bytes |
 |---|---|
@@ -138,7 +138,7 @@ The three applets' images take 17,440 bytes more: 5,307 for the device vault, 7,
 | The C stack | 8,192 |
 | **Total,** with 8 bytes of counters | **60,396** |
 
-CARDLANG_FLASH adds 1,792, its stack included. These are choices, not needs: the slots, the arena, the message size and the result buffer are settings, and the three applets use less than 2 KiB of the arena.
+CARDLANG_FLASH adds 1,792, its stack included. These are choices, not needs: the slots, the arena, the message size and the result buffer are settings, and the three applets use 2,168 bytes of the arena.
 
 **The stack:** the partition used at most 1,424 of its 8,192 bytes, over the whole of `tests/tfm_suite.py`, which fills the stack with a pattern at the start and looks for the deepest byte changed. In a test that restarts the device, only what runs after the last restart counts. That's a test build, optimised for speed, and a measure of what the tests reach rather than a bound.
 

@@ -16,10 +16,21 @@ function counter_response(value: u32, response: inout u8[]) -> u32 {
     return Ok(at);
 }
 
-// readCounter {1: counter}: {1: its value}.
+// readCounter {1: counter, 2: nonce (optional)}: {1: its value}, and with a nonce, its attestation as well:
+// {1: its value, 2: the DER signature, 3: the signature count it signs}.
 function read_counter(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
     var number: u32 = attempt counter_number(ref request, positions[1]);
-    return counter_response(counters[number], inout response);
+    if positions[2] == 0 {
+        return counter_response(counters[number], inout response);
+    }
+    var nonce: Span = attempt read_string(ref request, positions[2], CborMajor.Bytes, MIN_NONCE, MAX_NONCE);
+    require response.length >= 88 else VaultError.ResponseTooSmall;
+    var value: u8[4] = encode_be(counters[number]);
+    var at: u32 = attempt write_map(3, inout response[0..response.length]);
+    at += attempt write_unsigned(1, counters[number], inout response[at..response.length]);
+    at += attempt read_attestation(READ_COUNTER, number, ref value, ref request[nonce.start..nonce.start + nonce.length],
+                                   inout response[at..response.length]);
+    return Ok(at);
 }
 
 // incrementCounter {1: counter}: {1: its new value}.

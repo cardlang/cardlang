@@ -6,7 +6,7 @@ Complete applications written in CardLang. Two are smart-card applets, each impl
 |---|---|
 | [`fido2/`](fido2/README.md) | A FIDO2 authenticator: CTAP 2.0 over NFC, with PIN/UV auth protocols two and one |
 | [`piv/`](piv/README.md) | A PIV card application (NIST SP 800-73-5), for the contact interface |
-| [`device-vault/`](device-vault/README.md) | A device vault for the firmware of a TrustZone-M microcontroller: a device key, sealed storage, monotonic counters and signed commands, over the raw binding |
+| [`device-vault/`](device-vault/README.md) | A device vault for the firmware of a TrustZone-M microcontroller: a device key, sealed storage, monotonic counters, measured boot, attested reads and signed commands, over the raw binding |
 
 ## What an example holds
 

@@ -5,6 +5,7 @@
     "cbor.card",
     "identity.card",
     "counters.card",
+    "pcrs.card",
     "seal.card",
     "commands.card",
     "entry.card"

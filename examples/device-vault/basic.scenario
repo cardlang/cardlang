@@ -1,8 +1,8 @@
-# The device vault: provisioning, the lock, then use. Debug it with CardLang: Debug Scenario.
+# The device vault: provisioning, the lock, then use, with a PCR. Debug it with CardLang: Debug Scenario.
 install
 session_start
-command 01   # getInfo: {1: "device-vault 1", 2: false, 3: 0, 4: 8}
-expect raw 00 00 00 a4 01 6e 64 65 76 69 63 65 2d 76 61 75 6c 74 20 31 02 f4 03 00 04 08
+command 01   # getInfo: {1: "device-vault 1", 2: false, 3: 0, 4: 8, 5: 4}
+expect raw 00 00 00 a5 01 6e 64 65 76 69 63 65 2d 76 61 75 6c 74 20 31 02 f4 03 00 04 08 05 04
 command 21 a1 01 00   # incrementCounter before the lock: NotProvisioned
 expect raw 01 00 03
 command 31   # lock with no backend key: NoBackendKey
@@ -17,7 +17,11 @@ command 21 a1 01 00   # incrementCounter 0: {1: 1}
 expect raw 00 00 00 a1 01 01
 command 22 a2 01 00 02 00   # raiseCounter 0 to 0: NotHigher
 expect raw 01 00 08
-command 10 a2 01 43 61 62 63 02 00   # seal "abc" under counter 0: {1: a 37-byte blob}
-expect ok length 41
+command 10 a2 01 43 61 62 63 02 00   # seal "abc" under counter 0: {1: a 38-byte blob}
+expect ok length 42
+command 41 a2 01 00 02 58 20 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f   # extendPcr 0 with the bytes 00 to 1f
+expect raw 00 00 00 a1 01 58 20 bb 22 75 c4 9f 28 ad 52 ca e6 d5 5e 34 a9 74 a5 8c 7a 3b a2 6f 97 6e 8e cb be 7a 53 69 18 dc 73
+command 10 a3 01 43 61 62 63 02 00 03 01   # seal "abc" under counter 0 and PCR 0: {1: a 70-byte blob}
+expect ok length 74
 command 02   # getPublicKey: {1: the 65-byte point}
 expect ok length 69

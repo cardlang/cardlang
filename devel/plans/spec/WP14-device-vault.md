@@ -137,3 +137,11 @@ VM10's step 7 runs the corpus and the example checks on QEMU through the `tfm` b
 | Device vault | 14,021 | 4,647 | 126 | 545 | 42 | 0 | 33 | 23 |
 
 The vault's stack need is mostly the CSR: `make_csr` holds the 176-byte `CertificationRequestInfo`, the raw and the DER signature at once. Its persistent state is the flags, the signature count, the eight counters and the last sequence number; the keys are in the platform's key store, outside the applet's globals.
+
+**Measured boot and attested reads, 2026-12-05.** Added after a study of NXP's SE05x applet (`devel/notes/nxp-se05x-applet.md`), which has both.
+- **PCRs:** four, in `pcrs.card`, as session state. `extendPcr` (`41`) makes a PCR the SHA-256 of its value and a 32-byte measurement; `readPcr` (`40`) reads one. They start at zero with each session, so they say what booted only if the platform starts a session at boot and at no other time; the README says so.
+- **Attested reads:** `readCounter` and `readPcr` take an optional nonce of 16 to 64 bytes, and then answer with a signature by the device key over a message with its own label, `CardLang device-vault read v1`, and the signature count it used.
+- **Sealing to PCRs:** `seal` takes an optional selection of PCRs. The blob carries the digest of their values, and `unseal` answers `PcrMismatch` before decrypting if they changed. Every blob has one byte more, for the selection; blobs from before don't open, which is allowed before a release.
+- **New errors** `BadPcr` (14) and `PcrMismatch` (15); `getInfo` gives the number of PCRs.
+- **The checks:** `check.py` has 139 checks, up from 99, on all four backends, and the scenario has a PCR and a seal to it. On TF-M both firmwares pass all of their checks, the suite running the vault's check in the partition.
+- **The image:** 18,191 bytes, 6,173 of code; stack 588, persistent 42, session 128. In the firmware, without debug information, 6,958 bytes.
