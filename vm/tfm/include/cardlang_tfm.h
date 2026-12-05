@@ -18,40 +18,60 @@
  * A fatal failure, after which the VM can't say what was stored, restarts the device (psa_panic): the call never
  * returns, and the normal world starts again too.
  */
-#define CARDLANG_TFM_PING 0 /* answers with CARDLANG_TFM_HELLO followed by the request's bytes */
-#define CARDLANG_TFM_INSTALL                                                                                           \
-	2                            /* applet: a new, zeroed partition, then on_install (BP-55). An applet that is    \
-				      * installed stays as it is, and the call fails with PSA_ERROR_ALREADY_EXISTS */
-#define CARDLANG_TFM_SESSION_START 3 /* applet */
-#define CARDLANG_TFM_SESSION_END   4 /* applet; no response */
-#define CARDLANG_TFM_RESET         5 /* no request: a security reset, which ends every applet's session; no response */
-#define CARDLANG_TFM_COMMAND       6 /* applet, the response capacity (2 bytes, little-endian), the request */
-#define CARDLANG_TFM_SELECT        7 /* applet (ISO 7816): on_select, after starting a session if deselected */
-#define CARDLANG_TFM_DESELECT      8 /* applet: ends the session, and the next SELECT starts one (BP-56) */
-#define CARDLANG_TFM_APPLETS                                                                                           \
-	9 /* answers, for each applet: binding (1), or 0 if it isn't available; its state (1,                          \
-	   * below); SHA-256 of its image (32); name length (1), name */
+/* Answers with CARDLANG_TFM_HELLO followed by the request's bytes. */
+#define CARDLANG_TFM_PING          0
+/*
+ * Applet: a new, zeroed partition, then on_install (BP-55). An applet that is installed stays as it is, and the call
+ * fails with PSA_ERROR_ALREADY_EXISTS.
+ */
+#define CARDLANG_TFM_INSTALL       2
+/* Applet. */
+#define CARDLANG_TFM_SESSION_START 3
+/* Applet; no response. */
+#define CARDLANG_TFM_SESSION_END   4
+/* No request: a security reset, which ends every applet's session; no response. */
+#define CARDLANG_TFM_RESET         5
+/* Applet, the response capacity (2 bytes, little-endian), the request. */
+#define CARDLANG_TFM_COMMAND       6
+/* Applet (ISO 7816): on_select, after starting a session if deselected. */
+#define CARDLANG_TFM_SELECT        7
+/* Applet: ends the session, and the next SELECT starts one (BP-56). */
+#define CARDLANG_TFM_DESELECT      8
+/*
+ * Answers, for each applet: binding (1), or 0 if it isn't available; its state (1, below); SHA-256 of its image (32);
+ * name length (1), name.
+ */
+#define CARDLANG_TFM_APPLETS       9
 #define CARDLANG_TFM_NOT_INSTALLED 0u
 #define CARDLANG_TFM_INSTALLED     1u
-#define CARDLANG_TFM_OTHER_DATA                                                                                        \
-	2u                         /* unavailable: what is installed is another applet, or a version of this one that  \
-				    * stores other data (IMG-14). It stays as it is */
-#define CARDLANG_TFM_NOT_LOADED 3u /* unavailable: the storage, the arena or the VM can't take it */
+/*
+ * Unavailable: what is installed is another applet, or a version of this one that stores other data (IMG-14). It stays
+ * as it is.
+ */
+#define CARDLANG_TFM_OTHER_DATA    2u
+/* Unavailable: the storage, the arena or the VM can't take it. */
+#define CARDLANG_TFM_NOT_LOADED    3u
+
 /* In a test build alone (CARDLANG_TFM_TEST). */
-#define CARDLANG_TFM_HAL_CHECK  1  /* runs vm/c/test/hal_check.c on new storage, then starts the applets again */
-#define CARDLANG_TFM_SEED       10 /* applet, the seed */
-#define CARDLANG_TFM_INTERRUPT  11 /* applet, n (4 bytes, little-endian): the n-th commit from now is cut */
-#define CARDLANG_TFM_BUDGET     12 /* applet: answers the instructions its last entry used (4 bytes, little-endian) */
-#define CARDLANG_TFM_LOAD       13 /* an offset (4 bytes, little-endian), bytes: a part of an image, kept in RAM */
-#define CARDLANG_TFM_START                                                                                             \
-	14 /* the image's size (4 bytes, little-endian), and optionally a byte 1 to keep the                           \
-	    * storage, which is erased otherwise: makes the loaded image applet 0, in place of                         \
-	    * those built in, as at a start of the device; answers its cl_load_status (1), or                          \
-	    * CARDLANG_TFM_NO_ROOM if the storage or the arena is too small */
-#define CARDLANG_TFM_NO_ROOM 0xFFu
-#define CARDLANG_TFM_STACK                                                                                             \
-	15 /* answers the partition's stack size, and the most it has used since the start (4                          \
-	    * bytes each, little-endian) */
+/* Runs vm/c/test/hal_check.c on new storage, then starts the applets again. */
+#define CARDLANG_TFM_HAL_CHECK 1
+/* Applet, the seed. */
+#define CARDLANG_TFM_SEED      10
+/* Applet, n (4 bytes, little-endian): the n-th commit from now is cut. */
+#define CARDLANG_TFM_INTERRUPT 11
+/* Applet: answers the instructions its last entry used (4 bytes, little-endian). */
+#define CARDLANG_TFM_BUDGET    12
+/* An offset (4 bytes, little-endian), bytes: a part of an image, kept in RAM. */
+#define CARDLANG_TFM_LOAD      13
+/*
+ * The image's size (4 bytes, little-endian), and optionally a byte 1 to keep the storage, which is erased otherwise:
+ * makes the loaded image applet 0, in place of those built in, as at a start of the device; answers its cl_load_status
+ * (1), or CARDLANG_TFM_NO_ROOM if the storage or the arena is too small.
+ */
+#define CARDLANG_TFM_START     14
+#define CARDLANG_TFM_NO_ROOM   0xFFu
+/* Answers the partition's stack size, and the most it has used since the start (4 bytes each, little-endian). */
+#define CARDLANG_TFM_STACK     15
 
 /* The VM's result in out_vec[1]: kind (a cl_result_kind), category, code (2 bytes, little-endian). */
 #define CARDLANG_TFM_RESULT 4u

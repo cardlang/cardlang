@@ -5,6 +5,7 @@
  * The region follows the platform's own areas in its flash_layout.h, unless the build names one with
  * CARDLANG_FLASH_OFFSET and CARDLANG_FLASH_SECTORS.
  */
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -29,95 +30,111 @@ _Static_assert(CARDLANG_FLASH_OFFSET + CARDLANG_FLASH_SECTORS * SECTOR <= FLASH_
 #define SIZE  (CARDLANG_FLASH_SECTORS * SECTOR)
 #define CHUNK 256u
 
+/* A number in a request or an answer: 4 bytes, little-endian. */
+#define NUMBER_SIZE 4u
+
+/* The places of a 32-bit number's bytes, from the lowest. The byte at place i is shifted by i bytes. */
+enum {
+	SECOND = 1,
+	THIRD = 2,
+	FOURTH = 3
+};
+
+/* NOLINTNEXTLINE(readability-identifier-naming): the platform names its flash driver. */
 extern ARM_DRIVER_FLASH FLASH_DEV_NAME;
 
-static uint8_t buf[CHUNK];
+static uint8_t chunk[CHUNK];
 
-static uint32_t get32(const uint8_t *b)
+static uint32_t get_le32(const uint8_t *bytes)
 {
-	return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+	return (uint32_t)bytes[0] | ((uint32_t)bytes[SECOND] << (SECOND * CHAR_BIT)) |
+	       ((uint32_t)bytes[THIRD] << (THIRD * CHAR_BIT)) | ((uint32_t)bytes[FOURTH] << (FOURTH * CHAR_BIT));
 }
 
-static void put32(uint8_t *b, uint32_t v)
+static void put_le32(uint8_t *bytes, uint32_t value)
 {
-	b[0] = (uint8_t)v;
-	b[1] = (uint8_t)(v >> 8);
-	b[2] = (uint8_t)(v >> 16);
-	b[3] = (uint8_t)(v >> 24);
+	bytes[0] = (uint8_t)value;
+	bytes[SECOND] = (uint8_t)(value >> (SECOND * CHAR_BIT));
+	bytes[THIRD] = (uint8_t)(value >> (THIRD * CHAR_BIT));
+	bytes[FOURTH] = (uint8_t)(value >> (FOURTH * CHAR_BIT));
 }
 
 /* A range within the region, without overflow. */
-static int in_region(uint32_t off, uint32_t n)
+static int in_region(uint32_t offset, uint32_t length)
 {
-	return off <= SIZE && n <= SIZE - off;
+	return offset <= SIZE && length <= SIZE - offset;
 }
 
 static psa_status_t info(const psa_msg_t *msg)
 {
-	uint8_t out[12];
-	if (msg->out_size[0] < sizeof out) {
+	/* The sector size, the sector count, the program unit. */
+	uint8_t answer[3 * NUMBER_SIZE];
+	if (msg->out_size[0] < sizeof answer) {
 		return PSA_ERROR_BUFFER_TOO_SMALL;
 	}
-	put32(out, SECTOR);
-	put32(out + 4, CARDLANG_FLASH_SECTORS);
-	put32(out + 8, TFM_HAL_FLASH_PROGRAM_UNIT);
-	psa_write(msg->handle, 0, out, sizeof out);
+	put_le32(answer, SECTOR);
+	put_le32(answer + NUMBER_SIZE, CARDLANG_FLASH_SECTORS);
+	put_le32(answer + 2 * NUMBER_SIZE, TFM_HAL_FLASH_PROGRAM_UNIT);
+	psa_write(msg->handle, 0, answer, sizeof answer);
 	return PSA_SUCCESS;
 }
 
 static psa_status_t read(const psa_msg_t *msg)
 {
-	uint8_t req[8];
-	uint32_t off, n;
-	if (msg->in_size[0] != sizeof req || psa_read(msg->handle, 0, req, sizeof req) != sizeof req) {
+	/* The offset and the length. */
+	uint8_t request[2 * NUMBER_SIZE];
+	uint32_t offset;
+	uint32_t length;
+	if (msg->in_size[0] != sizeof request || psa_read(msg->handle, 0, request, sizeof request) != sizeof request) {
 		return PSA_ERROR_PROGRAMMER_ERROR;
 	}
-	off = get32(req);
-	n = get32(req + 4);
-	if (!in_region(off, n) || msg->out_size[0] < n) {
+	offset = get_le32(request);
+	length = get_le32(request + NUMBER_SIZE);
+	if (!in_region(offset, length) || msg->out_size[0] < length) {
 		return PSA_ERROR_INVALID_ARGUMENT;
 	}
-	for (uint32_t done = 0; done < n;) {
-		uint32_t k = n - done < CHUNK ? n - done : CHUNK;
-		if (FLASH_DEV_NAME.ReadData(CARDLANG_FLASH_OFFSET + off + done, buf, k) < 0) {
+	for (uint32_t done = 0; done < length;) {
+		uint32_t chunk_length = length - done < CHUNK ? length - done : CHUNK;
+		if (FLASH_DEV_NAME.ReadData(CARDLANG_FLASH_OFFSET + offset + done, chunk, chunk_length) < 0) {
 			return PSA_ERROR_STORAGE_FAILURE;
 		}
-		psa_write(msg->handle, 0, buf, k);
-		done += k;
+		psa_write(msg->handle, 0, chunk, chunk_length);
+		done += chunk_length;
 	}
 	return PSA_SUCCESS;
 }
 
 static psa_status_t program(const psa_msg_t *msg)
 {
-	uint8_t req[4];
-	uint32_t off, n = (uint32_t)msg->in_size[1];
-	if (msg->in_size[0] != sizeof req || psa_read(msg->handle, 0, req, sizeof req) != sizeof req) {
+	uint8_t request[NUMBER_SIZE];
+	uint32_t offset;
+	uint32_t length = (uint32_t)msg->in_size[1];
+	if (msg->in_size[0] != sizeof request || psa_read(msg->handle, 0, request, sizeof request) != sizeof request) {
 		return PSA_ERROR_PROGRAMMER_ERROR;
 	}
-	off = get32(req);
-	if (!in_region(off, n)) {
+	offset = get_le32(request);
+	if (!in_region(offset, length)) {
 		return PSA_ERROR_INVALID_ARGUMENT;
 	}
-	for (uint32_t done = 0; done < n;) {
-		uint32_t k = n - done < CHUNK ? n - done : CHUNK;
-		if (psa_read(msg->handle, 1, buf, k) != k ||
-		    FLASH_DEV_NAME.ProgramData(CARDLANG_FLASH_OFFSET + off + done, buf, k) < 0) {
+	for (uint32_t done = 0; done < length;) {
+		uint32_t chunk_length = length - done < CHUNK ? length - done : CHUNK;
+		if (psa_read(msg->handle, 1, chunk, chunk_length) != chunk_length ||
+		    FLASH_DEV_NAME.ProgramData(CARDLANG_FLASH_OFFSET + offset + done, chunk, chunk_length) < 0) {
 			return PSA_ERROR_STORAGE_FAILURE;
 		}
-		done += k;
+		done += chunk_length;
 	}
 	return PSA_SUCCESS;
 }
 
 static psa_status_t erase(const psa_msg_t *msg)
 {
-	uint8_t req[4];
+	uint8_t request[NUMBER_SIZE];
 	uint32_t sector;
-	if (msg->in_size[0] != sizeof req || psa_read(msg->handle, 0, req, sizeof req) != sizeof req) {
+	if (msg->in_size[0] != sizeof request || psa_read(msg->handle, 0, request, sizeof request) != sizeof request) {
 		return PSA_ERROR_PROGRAMMER_ERROR;
 	}
-	sector = get32(req);
+	sector = get_le32(request);
 	if (sector >= CARDLANG_FLASH_SECTORS) {
 		return PSA_ERROR_INVALID_ARGUMENT;
 	}
@@ -127,7 +144,8 @@ static psa_status_t erase(const psa_msg_t *msg)
 
 static psa_status_t serve(const psa_msg_t *msg)
 {
-	if (msg->client_id != TFM_SP_CARDLANG) { /* the region is the CARDLANG partition's alone */
+	/* The region is the CARDLANG partition's alone. */
+	if (msg->client_id != TFM_SP_CARDLANG) {
 		return PSA_ERROR_NOT_PERMITTED;
 	}
 	switch (msg->type) {

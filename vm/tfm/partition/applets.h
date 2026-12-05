@@ -7,14 +7,18 @@
 
 #include <stdint.h>
 
+#define CARDLANG_APPLET_SHA256 32u
+
 typedef struct {
-	const char *name; /* the image's file name, without its extension */
+	/* The image's file name, without its extension. */
+	const char *name;
 	const uint8_t *image;
 	uint32_t size;
-	uint8_t sha256[32]; /* of the image: the host checks that it runs the image it means */
+	/* Of the image: the host checks that it runs the image it means. */
+	uint8_t sha256[CARDLANG_APPLET_SHA256];
 } cardlang_applet;
 
-extern const cardlang_applet cardlang_applets[];
-extern const uint32_t cardlang_applet_count;
+extern const cardlang_applet CARDLANG_APPLETS[];
+extern const uint32_t CARDLANG_APPLET_COUNT;
 
 #endif
