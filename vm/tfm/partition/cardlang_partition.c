@@ -459,12 +459,12 @@ static psa_status_t serve_applet(const psa_msg_t *msg)
 {
 	uint32_t n = (uint32_t)psa_read(msg->handle, 0, req, sizeof req);
 	psa_status_t status = PSA_ERROR_DOES_NOT_EXIST;
-	bool down = store.down;
+	bool down = store.is_down;
 
 	if (n >= 1 && req[0] < app_count && apps[req[0]].loaded) {
 		applet *a = &apps[req[0]];
 		status = call_applet(msg, a, n);
-		if (store.down && !down) { /* a failure the VM had no result for */
+		if (store.is_down && !down) { /* a failure the VM had no result for */
 			(void)check(CL_FATAL);
 		}
 		cl_tfm_hal_wipe(&a->hal);

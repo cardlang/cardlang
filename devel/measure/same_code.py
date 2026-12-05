@@ -35,6 +35,7 @@ REPO = layout.at().root
 ON_DEVICE = ("src", "journal")                       # folders of vm/c whose code runs on a device; the rest is for the host
 HOST = {"host": []}
 SYMBOL = re.compile(r"<([^>+-]+)([+-]0x[0-9a-f]+)?>")
+SECTION = re.compile(r"(section \.(?:text|rodata|data|bss)\.)([\w.$]+)")
 RELOCATION = re.compile(r"(\b(?:R|IMAGE_REL)_\w+\s+)([^\s+-]+)")
 
 
@@ -49,6 +50,7 @@ def canonical(objdump, obj):
 
     lines = []
     for line in code.stdout.splitlines()[3:]:
+        line = SECTION.sub(lambda m: m[1] + number(m[2]), line)       # with a section for each function, it's named
         line = SYMBOL.sub(lambda m: f"<{number(m[1])}{m[2] or ''}>", line)
         line = RELOCATION.sub(lambda m: m[1] + number(m[2]), line)
         lines.append(" ".join(line.split()))        # objdump's columns depend on the length of the names
@@ -57,7 +59,7 @@ def canonical(objdump, obj):
         if line.startswith("Contents of section"):
             keep = re.search(r"section \.(rodata|rdata|data)", line) is not None
         if keep:
-            lines.append(line)
+            lines.append(SECTION.sub(lambda m: m[1] + number(m[2]), line))
     return lines, list(names)
 
 

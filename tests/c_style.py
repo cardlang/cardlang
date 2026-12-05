@@ -28,7 +28,6 @@ from cardlang.harness import cvm_backend
 # The files that still have to be converted, by their paths from vm/.
 NOT_YET = {
     "c/hal-host/hal_host.c",
-    "c/hal-host/hal_host.h",
     "c/include/cl_hal.h",
     "c/include/cl_hal_test.h",
     "c/include/cl_vm.h",

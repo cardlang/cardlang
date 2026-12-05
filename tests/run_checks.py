@@ -91,6 +91,7 @@ RUNS = [
     ("tests/cbor_check.py", "--backend cvm", "cvm: CBOR on random input, against the reference", QUICK),
     ("tests/interpreter_check.py", "--backend cvm", "cvm: the interpreter on generated programs, against the Python VM", QUICK),
     ("tests/natives_check.py", "--backend cvm", "cvm: the native library on random calls, against the Python VM"),
+    ("tests/natives_check.py", "--backend cvmj", "cvmj: the same, the HAL's storage and keys in the journal"),
     ("tests/restart_check.py", "--backend cvm", "cvm: an installed application resumes after a restart", QUICK),
     ("tests/restart_check.py", "--backend cvmj", "cvmj: the same, its storage recovered from the journal", QUICK),
     ("tests/card_check.py", "--backend cvm", "virtual card on cvm: the transport and the examples behind it"),

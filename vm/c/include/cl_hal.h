@@ -20,7 +20,7 @@
 extern "C" {
 #endif
 
-/* ------------------------------------------------------------------ status (HAL-7) */
+/* Status (HAL-7). */
 
 typedef uint16_t cl_status;
 
@@ -43,12 +43,12 @@ typedef uint16_t cl_status;
 #define CL_COMMIT_FAILED        ((cl_status)0x0101) /* trap(COMMIT), transaction rolled back: TXN-12 */
 #define CL_FATAL                ((cl_status)0x01FF) /* no result; the platform performs a security reset */
 
-/* ------------------------------------------------------------------ the context (HAL-5) */
+/* The context (HAL-5). */
 
 /* Opaque, defined by the port, bound to one application's storage partition and key namespace. */
 typedef struct cl_hal cl_hal;
 
-/* ------------------------------------------------------------------ data descriptors (HAL-11 to HAL-14) */
+/* Data descriptors (HAL-11 to HAL-14). */
 
 typedef struct cl_in cl_in;
 typedef struct cl_out cl_out;
@@ -57,8 +57,8 @@ typedef struct cl_out cl_out;
 struct cl_in {
 	const uint8_t *ptr;
 	uint32_t len;
-	/* Copy n bytes starting at offset off of the input into dst. Used only when ptr == NULL. */
-	cl_status (*read)(const cl_in *in, uint32_t off, uint8_t *dst, uint32_t n);
+	/* Copies length bytes from offset of the input into destination. Used only when ptr == NULL. */
+	cl_status (*read)(const cl_in *input, uint32_t offset, uint8_t *destination, uint32_t length);
 	void *ctx;
 };
 
@@ -66,12 +66,12 @@ struct cl_in {
 struct cl_out {
 	uint8_t *ptr;
 	uint32_t cap;
-	/* Store n bytes at offset off of the output. Used only when ptr == NULL. */
-	cl_status (*write)(const cl_out *out, uint32_t off, const uint8_t *src, uint32_t n);
+	/* Stores length bytes from source at offset of the output. Used only when ptr == NULL. */
+	cl_status (*write)(const cl_out *output, uint32_t offset, const uint8_t *source, uint32_t length);
 	void *ctx;
 };
 
-/* ------------------------------------------------------------------ profile enums, by ordinal (HAL-30) */
+/* Profile enums, by ordinal (HAL-30). */
 
 typedef enum {
 	CL_KEY_AES128 = 0,
@@ -108,56 +108,66 @@ typedef enum {
 	CL_DECRYPT = 1
 } cl_direction;
 
-/* ------------------------------------------------------------------ persistent storage (HAL-15 to HAL-20) */
+/* Persistent storage (HAL-15 to HAL-20). */
 
-uint32_t cl_hal_storage_size(cl_hal *hal);                                  /* HAL-15 */
-uint32_t cl_hal_atomic_capacity(cl_hal *hal);                               /* HAL-17 */
-cl_status cl_hal_read(cl_hal *hal, uint32_t off, uint8_t *dst, uint32_t n); /* HAL-16 */
+/* HAL-15 */
+uint32_t cl_hal_storage_size(cl_hal *hal);
+/* HAL-17 */
+uint32_t cl_hal_atomic_capacity(cl_hal *hal);
+/* HAL-16 */
+cl_status cl_hal_read(cl_hal *hal, uint32_t offset, uint8_t *destination, uint32_t length);
 
-cl_status cl_hal_update_begin(cl_hal *hal, uint32_t off, uint32_t len); /* HAL-17; CL_TXN_CAPACITY */
-cl_status cl_hal_update_write(cl_hal *hal, uint32_t off, const uint8_t *src, uint32_t n);
+/* HAL-17; CL_TXN_CAPACITY */
+cl_status cl_hal_update_begin(cl_hal *hal, uint32_t offset, uint32_t length);
+cl_status cl_hal_update_write(cl_hal *hal, uint32_t offset, const uint8_t *source, uint32_t length);
 cl_status cl_hal_update_end(cl_hal *hal);
 cl_status cl_hal_update_abort(cl_hal *hal);
 
-cl_status cl_hal_copy(cl_hal *hal, uint32_t dst_off, uint32_t src_off, uint32_t n); /* HAL-18 */
+/* HAL-18 */
+cl_status cl_hal_copy(cl_hal *hal, uint32_t destination_offset, uint32_t source_offset, uint32_t length);
 
-cl_status cl_hal_txn_begin(cl_hal *hal);  /* HAL-19 */
-cl_status cl_hal_txn_commit(cl_hal *hal); /* CL_COMMIT_FAILED */
+/* HAL-19; the commit can be CL_COMMIT_FAILED */
+cl_status cl_hal_txn_begin(cl_hal *hal);
+cl_status cl_hal_txn_commit(cl_hal *hal);
 cl_status cl_hal_txn_abort(cl_hal *hal);
 
-/* ------------------------------------------------------------------ keys (HAL-21 to HAL-23) */
+/* Keys (HAL-21 to HAL-23). */
 
 cl_status cl_hal_key_info(cl_hal *hal, uint32_t id, cl_key_type *type, cl_key_storage *storage);
 cl_status cl_hal_key_generate(cl_hal *hal, uint32_t id, cl_key_type type, cl_key_storage storage);
 cl_status cl_hal_key_import(cl_hal *hal, uint32_t id, cl_key_type type, cl_key_storage storage, const cl_in *material);
-cl_status cl_hal_key_export_public(cl_hal *hal, uint32_t id, const cl_out *out, uint32_t *written);
+cl_status cl_hal_key_export_public(cl_hal *hal, uint32_t id, const cl_out *output, uint32_t *written);
 cl_status cl_hal_key_delete(cl_hal *hal, uint32_t id);
-cl_status cl_hal_keys_drop(cl_hal *hal, cl_key_storage storage); /* Volatile or Command */
+/* Volatile or Command */
+cl_status cl_hal_keys_drop(cl_hal *hal, cl_key_storage storage);
 
-/* ------------------------------------------------------------------ one-shot cryptography (HAL-25) */
+/* One-shot cryptography (HAL-25). */
 
-cl_status cl_hal_digest(cl_hal *hal, cl_digest_alg alg, const cl_in *data, const cl_out *out, uint32_t *written);
-cl_status cl_hal_mac(cl_hal *hal, uint32_t key, cl_mac_alg alg, const cl_in *data, const cl_out *out,
+cl_status cl_hal_digest(cl_hal *hal, cl_digest_alg algorithm, const cl_in *data, const cl_out *output,
+			uint32_t *written);
+cl_status cl_hal_mac(cl_hal *hal, uint32_t key, cl_mac_alg algorithm, const cl_in *data, const cl_out *output,
 		     uint32_t *written);
-cl_status cl_hal_sign(cl_hal *hal, uint32_t key, cl_sig_alg alg, const cl_in *message, const cl_out *out,
+cl_status cl_hal_sign(cl_hal *hal, uint32_t key, cl_sig_alg algorithm, const cl_in *message, const cl_out *output,
 		      uint32_t *written);
-cl_status cl_hal_verify(cl_hal *hal, uint32_t key, cl_sig_alg alg, const cl_in *message, const cl_in *signature,
+cl_status cl_hal_verify(cl_hal *hal, uint32_t key, cl_sig_alg algorithm, const cl_in *message, const cl_in *signature,
 			bool *valid);
-cl_status cl_hal_sign_digest(cl_hal *hal, uint32_t key, cl_sig_alg alg, const cl_in *digest, const cl_out *out,
-			     uint32_t *written); /* BP-29 */
-cl_status cl_hal_verify_digest(cl_hal *hal, uint32_t key, cl_sig_alg alg, const cl_in *digest, const cl_in *signature,
-			       bool *valid); /* BP-29 */
-cl_status cl_hal_agree(cl_hal *hal, uint32_t key, const cl_in *peer, const cl_out *out, uint32_t *written);
-cl_status cl_hal_derive(cl_hal *hal, cl_kdf_alg alg, const cl_in *secret, const cl_in *salt, const cl_in *info,
-			uint32_t length, const cl_out *out, uint32_t *written);
-cl_status cl_hal_cipher(cl_hal *hal, uint32_t key, cl_cipher_alg alg, cl_direction direction, const cl_in *iv,
-			const cl_in *input, const cl_out *out, uint32_t *written);
+/* BP-29 */
+cl_status cl_hal_sign_digest(cl_hal *hal, uint32_t key, cl_sig_alg algorithm, const cl_in *digest, const cl_out *output,
+			     uint32_t *written);
+/* BP-29 */
+cl_status cl_hal_verify_digest(cl_hal *hal, uint32_t key, cl_sig_alg algorithm, const cl_in *digest,
+			       const cl_in *signature, bool *valid);
+cl_status cl_hal_agree(cl_hal *hal, uint32_t key, const cl_in *peer, const cl_out *output, uint32_t *written);
+cl_status cl_hal_derive(cl_hal *hal, cl_kdf_alg algorithm, const cl_in *secret, const cl_in *salt, const cl_in *info,
+			uint32_t length, const cl_out *output, uint32_t *written);
+cl_status cl_hal_cipher(cl_hal *hal, uint32_t key, cl_cipher_alg algorithm, cl_direction direction, const cl_in *iv,
+			const cl_in *input, const cl_out *output, uint32_t *written);
 /* AES-GCM with a 12-byte nonce and a 16-byte tag. Encrypting writes the ciphertext followed by its tag; decrypting
  * takes them that way and writes the plaintext, or returns CL_ERR_AUTH_FAILED and writes nothing (HAL-8). */
-cl_status cl_hal_aead(cl_hal *hal, uint32_t key, cl_aead_alg alg, cl_direction direction, const cl_in *nonce,
-		      const cl_in *aad, const cl_in *input, const cl_out *out, uint32_t *written);
+cl_status cl_hal_aead(cl_hal *hal, uint32_t key, cl_aead_alg algorithm, cl_direction direction, const cl_in *nonce,
+		      const cl_in *aad, const cl_in *input, const cl_out *output, uint32_t *written);
 
-/* ------------------------------------------------------------------ multi-part cryptography (HAL-26, HAL-27) */
+/* Multi-part cryptography (HAL-26, HAL-27). */
 
 /* The size and alignment of the largest operation context, defined by the port. */
 #ifndef CL_HAL_OP_CTX_SIZE
@@ -174,16 +184,16 @@ typedef enum {
 	CL_OP_VERIFY = 3
 } cl_op_purpose;
 
-/* alg is the purpose's algorithm enum, by ordinal; key is ignored for CL_OP_DIGEST. */
-cl_status cl_hal_op_begin(cl_hal *hal, void *ctx, cl_op_purpose purpose, uint32_t key, unsigned alg);
-cl_status cl_hal_op_update(cl_hal *hal, void *ctx, const cl_in *data);
-cl_status cl_hal_op_finish(cl_hal *hal, void *ctx, const cl_out *out, uint32_t *written);
-cl_status cl_hal_op_finish_verify(cl_hal *hal, void *ctx, const cl_in *signature, bool *valid);
-cl_status cl_hal_op_abort(cl_hal *hal, void *ctx);
+/* algorithm is the purpose's algorithm enum, by ordinal; key is ignored for CL_OP_DIGEST. */
+cl_status cl_hal_op_begin(cl_hal *hal, void *context, cl_op_purpose purpose, uint32_t key, unsigned algorithm);
+cl_status cl_hal_op_update(cl_hal *hal, void *context, const cl_in *data);
+cl_status cl_hal_op_finish(cl_hal *hal, void *context, const cl_out *output, uint32_t *written);
+cl_status cl_hal_op_finish_verify(cl_hal *hal, void *context, const cl_in *signature, bool *valid);
+cl_status cl_hal_op_abort(cl_hal *hal, void *context);
 
-/* ------------------------------------------------------------------ randomness (HAL-28) */
+/* Randomness (HAL-28). */
 
-cl_status cl_hal_random(cl_hal *hal, const cl_out *out);
+cl_status cl_hal_random(cl_hal *hal, const cl_out *output);
 
 #ifdef __cplusplus
 }
