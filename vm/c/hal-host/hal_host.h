@@ -22,56 +22,112 @@
 #include "cl_hal_test.h"
 #include "cl_journal.h"
 
-#define CL_HOST_PARTITION 65536u     /* the application's persistent partition (HAL-15) */
-#define CL_HOST_ATOMIC 4096u         /* the largest destination of one atomic update (HAL-17) */
-#define CL_HOST_TXN 65536u           /* bytes of pending writes a transaction can hold (HAL-19) */
-#define CL_HOST_PKEYS 8u             /* persistent keys (BP-25) */
-#define CL_HOST_VKEYS 4u             /* volatile and command keys together (BP-25) */
-#define CL_HOST_SCRATCH 0x11000u     /* the HAL's own memory for one result (HAL-11, HAL-13) */
-#define CL_HOST_RESOURCES 4u         /* the test-only catalog's resources */
-#define CL_HOST_FLASH_SECTOR 4096u   /* the simulated flash, for the journal */
-#define CL_HOST_FLASH_SECTORS 32u
-#define CL_HOST_KEY_SLOT 80u         /* a persistent key in the journal's key map */
+/* The application's persistent partition (HAL-15). */
+#define CL_HOST_PARTITION       65536u
+/* The largest destination of one atomic update (HAL-17). */
+#define CL_HOST_ATOMIC          4096u
+/* Bytes of pending writes a transaction can hold (HAL-19). */
+#define CL_HOST_TXN             65536u
+/* Persistent keys, and volatile and command keys together (BP-25). */
+#define CL_HOST_PERSISTENT_KEYS 8u
+#define CL_HOST_VOLATILE_KEYS   4u
+/* The HAL's own memory for one result (HAL-11, HAL-13). */
+#define CL_HOST_SCRATCH         0x11000u
+/* The test-only catalog's resources. */
+#define CL_HOST_RESOURCES       4u
+/* The simulated flash, for the journal. */
+#define CL_HOST_FLASH_SECTOR    4096u
+#define CL_HOST_FLASH_SECTORS   32u
+/* A persistent key in the journal's key map. */
+#define CL_HOST_KEY_MAP_ENTRY   80u
+/* The longest key material: an uncompressed point. */
+#define CL_HOST_MATERIAL        65u
+/* The longest seed of the deterministic generator. */
+#define CL_HOST_SEED            64u
+/* The inputs that one call reads whole. */
+#define CL_HOST_INPUTS          3u
 
 typedef struct {
-    bool used;
-    uint8_t type, storage, len;      /* cl_key_type, cl_key_storage, material length */
-    uint32_t id, serial;             /* serial: which key this is, so an operation notices its key's deletion */
-    uint8_t m[65];                   /* AES or HMAC bytes, a big-endian P-256 scalar, or an uncompressed point */
+	bool used;
+	/* A cl_key_type and a cl_key_storage. */
+	uint8_t type;
+	uint8_t storage;
+	uint8_t material_length;
+	uint32_t id;
+	/* Which key this is, so that an operation notices its key's deletion. */
+	uint32_t serial;
+	/* AES or HMAC bytes, a big-endian P-256 scalar, or an uncompressed point. */
+	uint8_t material[CL_HOST_MATERIAL];
 } cl_host_key;
 
+/* A resource of the test-only catalog. */
+typedef struct {
+	bool used;
+	uint32_t id;
+	uint32_t kind;
+	uint32_t value;
+} cl_host_resource;
+
 struct cl_hal {
-    uint8_t partition[CL_HOST_PARTITION];
-    uint8_t shadow[CL_HOST_PARTITION];         /* the active transaction's view of the partition */
-    bool exists, in_txn;
-    uint32_t cut_at;                 /* the test hook: the commit to cut the power at (1 = the next), or 0 */
-    uint32_t size, pending;
-    struct { bool open; uint32_t off, len; uint8_t data[CL_HOST_ATOMIC]; } update;
-    uint8_t seed[64];
-    uint32_t seed_len, counter;                 /* the deterministic generator of the test hook (HAL-31) */
-    cl_host_key pkeys[CL_HOST_PKEYS], vkeys[CL_HOST_VKEYS];
-    cl_host_key saved[CL_HOST_PKEYS];           /* the persistent keys as they were when the transaction began */
-    uint32_t serial;
-    struct { bool used; uint32_t id, kind, value; } res[CL_HOST_RESOURCES];
-    uint8_t in[3][CL_HOST_PARTITION];           /* persistent inputs, read whole */
-    uint8_t out[CL_HOST_SCRATCH];               /* a result, before it is written (HAL-8, HAL-13) */
-    /* storage in the journal, after cl_host_use_journal */
-    bool journal_on, down;                      /* down: the flash stopped; the next call recovers */
-    cl_journal journal;
-    cl_flash flash;
-    cl_journal_layout layout;
-    uint8_t flash_mem[CL_HOST_FLASH_SECTOR * CL_HOST_FLASH_SECTORS];
+	uint8_t partition[CL_HOST_PARTITION];
+	/* The active transaction's view of the partition. */
+	uint8_t shadow[CL_HOST_PARTITION];
+	bool partition_exists;
+	bool in_transaction;
+	/* The test hook: the commit to cut the power at (1 = the next), or 0. */
+	uint32_t cut_at_commit;
+	uint32_t partition_size;
+	uint32_t pending_bytes;
+	struct {
+		bool is_open;
+		uint32_t offset;
+		uint32_t length;
+		uint8_t data[CL_HOST_ATOMIC];
+	} update;
+	/* The deterministic generator of the test hook (HAL-31). */
+	uint8_t seed[CL_HOST_SEED];
+	uint32_t seed_length;
+	uint32_t counter;
+	cl_host_key persistent_keys[CL_HOST_PERSISTENT_KEYS];
+	cl_host_key volatile_keys[CL_HOST_VOLATILE_KEYS];
+	/* The persistent keys as they were when the transaction began. */
+	cl_host_key saved_keys[CL_HOST_PERSISTENT_KEYS];
+	uint32_t last_serial;
+	cl_host_resource resources[CL_HOST_RESOURCES];
+	/* Persistent inputs, read whole. */
+	uint8_t inputs[CL_HOST_INPUTS][CL_HOST_PARTITION];
+	/* A result, before it is written (HAL-8, HAL-13). */
+	uint8_t result[CL_HOST_SCRATCH];
+	/* Storage in the journal, after cl_host_use_journal. When the flash stopped, the next call recovers. */
+	bool uses_journal;
+	bool is_down;
+	cl_journal journal;
+	cl_flash flash;
+	cl_journal_layout layout;
+	uint8_t flash_memory[CL_HOST_FLASH_SECTOR * CL_HOST_FLASH_SECTORS];
 };
 
-/* The host's operation context (HAL-27) is a PSA hash or MAC operation and its bookkeeping. The build passes one
- * CL_HAL_OP_CTX_SIZE to the VM and the HAL; hal_host.c checks that it is large enough. This is its actual size. */
+/*
+ * The host's operation context (HAL-27) is a PSA hash or MAC operation and its bookkeeping. The build passes one
+ * CL_HAL_OP_CTX_SIZE to the VM and the HAL; host_operations.c checks that it is large enough. This is its actual size.
+ */
 uint32_t cl_host_op_size(void);
 
-/* The platform's loader (not VM calls): set up a HAL, and create or delete the application's partition. */
-bool cl_host_hal_init(cl_hal *hal);             /* false if the crypto library cannot start */
-void cl_host_use_journal(cl_hal *hal);          /* storage in the journal, on a simulated flash; before loading */
-void cl_host_restart(cl_hal *hal);              /* with the journal: the device starts again, recovering from flash */
+/* The platform's loader, not the VM's calls. */
+
+/** Sets up a HAL. False if the crypto library can't start. */
+bool cl_host_hal_init(cl_hal *hal);
+
+/** Keeps storage in the journal, on a simulated flash. Before loading. */
+void cl_host_use_journal(cl_hal *hal);
+
+/** With the journal: the device starts again, and the next call recovers from the flash. */
+void cl_host_restart(cl_hal *hal);
+
+/** Creates the application's partition, of size bytes, which reads as zero. */
 void cl_host_create_partition(cl_hal *hal, uint32_t size);
+
+/** Deletes the application's partition, and its persistent keys. */
 void cl_host_delete_partition(cl_hal *hal);
 
 #endif

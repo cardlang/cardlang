@@ -692,41 +692,51 @@ The C module backs the host HAL too, over a flash simulator of its own, so that 
 
 ## 13. The interface
 
-The module is `vm/c/journal/` (`cl_journal.h`, `cl_journal.c`), in C11 like the VM, with no heap and no global state. Every table has a fixed maximum, which a build may lower. In outline:
+The module is `vm/c/journal/`, in C11 like the VM, with no heap and no global state. `cl_journal.h` is its interface, and `journal_internal.h` says what each of its files has. Every table has a fixed maximum, which a build may lower. In outline:
 
 ```c
 typedef struct {
-    uint32_t sector_size, sector_count, program_unit;
-    uint8_t erase_value;
-    int (*read)(void *ctx, uint32_t addr, uint8_t *dst, uint32_t n);        /* 0, or the device stopped */
-    int (*program)(void *ctx, uint32_t addr, const uint8_t *src, uint32_t n);
-    int (*erase)(void *ctx, uint32_t sector);
-    void *ctx;
+	uint32_t sector_size;
+	uint32_t sector_count;
+	uint32_t program_unit;
+	uint8_t erase_value;
+	/* Each returns 0, or anything else if the device stopped. */
+	int (*read)(void *ctx, uint32_t address, uint8_t *dst, uint32_t length);
+	int (*program)(void *ctx, uint32_t address, const uint8_t *src, uint32_t length);
+	int (*erase)(void *ctx, uint32_t sector);
+	void *ctx;
 } cl_flash;
 
+/* What a build chooses (JNL-28). */
 typedef struct {
-    uint32_t part_count, part_sizes[CL_JOURNAL_MAX_PARTS];
-    uint32_t log_sectors, spares, staging, index_entries, allowance, capacity;   /* JNL-28 */
+	uint32_t partition_count;
+	uint32_t partition_sizes[CL_JOURNAL_MAX_PARTS];
+	uint32_t log_sectors;
+	uint32_t spares;
+	uint32_t staging_size;
+	uint32_t index_entries;
+	uint32_t allowance;
+	uint32_t capacity;
 } cl_journal_layout;
 
-cl_journal_status cl_journal_open(cl_journal *j, const cl_flash *flash, const cl_journal_layout *layout);
-cl_journal_status cl_journal_read(cl_journal *j, uint32_t part, uint32_t off, uint8_t *dst, uint32_t n);
-cl_journal_status cl_journal_update_begin(cl_journal *j, uint32_t part, uint32_t off, uint32_t n);
-cl_journal_status cl_journal_update_write(cl_journal *j, uint32_t off, const uint8_t *src, uint32_t n);
-cl_journal_status cl_journal_update_end(cl_journal *j);
-cl_journal_status cl_journal_update_abort(cl_journal *j);
-cl_journal_status cl_journal_txn_begin(cl_journal *j);
-cl_journal_status cl_journal_txn_commit(cl_journal *j);
-cl_journal_status cl_journal_txn_abort(cl_journal *j);
-cl_journal_status cl_journal_checkpoint(cl_journal *j);
-cl_journal_status cl_journal_idle(cl_journal *j);                 /* a checkpoint, if one is due */
+cl_journal_status cl_journal_open(cl_journal *journal, const cl_flash *flash, const cl_journal_layout *layout);
+cl_journal_status cl_journal_read(cl_journal *journal, uint32_t partition, uint32_t offset, uint8_t *dst, uint32_t length);
+cl_journal_status cl_journal_update_begin(cl_journal *journal, uint32_t partition, uint32_t offset, uint32_t length);
+cl_journal_status cl_journal_update_write(cl_journal *journal, uint32_t offset, const uint8_t *src, uint32_t length);
+cl_journal_status cl_journal_update_end(cl_journal *journal);
+cl_journal_status cl_journal_update_abort(cl_journal *journal);
+cl_journal_status cl_journal_txn_begin(cl_journal *journal);
+cl_journal_status cl_journal_txn_commit(cl_journal *journal);
+cl_journal_status cl_journal_txn_abort(cl_journal *journal);
+cl_journal_status cl_journal_checkpoint(cl_journal *journal);
+cl_journal_status cl_journal_idle(cl_journal *journal);
 ```
 
 `cl_journal_open` recovers the journal, or formats a new region. The statuses are `OK`, `TXN_CAPACITY`, `COMMIT_FAILED` and `FATAL`, which a HAL maps to `CL_TXN_CAPACITY`, `CL_COMMIT_FAILED` and `CL_FATAL`. A flash call that reports the device stopped makes the journal stop too, with `FATAL`.
 
-Recovery reads the log in a single pass. It keeps the transaction it's gathering, at most *A* segments, and for each log sector the range of tags of its records, which decides whether the sector is free (JNL-8). It never holds the whole log in RAM.
+Recovery reads the log in a single pass. It gathers the segments of a transaction in the index, as open entries, until it reads the commit, and keeps for each log sector the range of tags of its records, which decides whether the sector is free (JNL-8). It never holds the whole log in RAM, and has no tables of its own on the stack.
 
-`src/cardlang/journal/journal.py` is the same journal in Python, the working model it was ported from. `tests/journal_check.py` checks both the same way, and on every layout and sequence it tries, they make the same flash operations.
+`src/cardlang/journal/journal.py` is the same journal in Python, the working model it was ported from. `tests/journal_check.py` checks both the same way, and on every layout and sequence it tries, they make the same flash operations, which `--trace` shows as a hash.
 
 A HAL binds each application's `cl_hal` to its two partitions and serves HAL-15 to HAL-20 from these calls.
 

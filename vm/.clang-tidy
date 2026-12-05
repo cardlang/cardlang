@@ -1,0 +1,52 @@
+# The part of vm/c-style.md that clang-tidy can check. tests/c_style.py runs it, names the rule of each finding, and
+# checks more by itself.
+Checks: >
+  -*,
+  clang-diagnostic-*,
+  bugprone-assignment-in-if-condition,
+  bugprone-inc-dec-in-conditions,
+  bugprone-macro-parentheses,
+  bugprone-switch-missing-default-case,
+  bugprone-unused-return-value,
+  misc-no-recursion,
+  readability-avoid-nested-conditional-operator,
+  readability-else-after-return,
+  readability-function-cognitive-complexity,
+  readability-function-size,
+  readability-identifier-length,
+  readability-identifier-naming,
+  readability-inconsistent-declaration-parameter-name,
+  readability-isolate-declaration,
+  readability-magic-numbers
+HeaderFilterRegex: '.*'
+CheckOptions:
+  # Every function but memcpy, memmove and memset.
+  bugprone-unused-return-value.CheckedFunctions: '^::([a-ln-z_]|m[^e]).*'
+  bugprone-unused-return-value.AllowCastToVoid: true
+  readability-function-cognitive-complexity.Threshold: 25
+  readability-function-cognitive-complexity.IgnoreMacros: true
+  readability-function-cognitive-complexity.DescribeBasicIncrements: false
+  # Parameters: 5 is the guideline, and a cryptographic call needs up to 8. tests/c_style.py counts the nesting, because
+  # clang-tidy counts the blocks inside TRY too.
+  readability-function-size.LineThreshold: 50
+  readability-function-size.StatementThreshold: 100000
+  readability-function-size.NestingThreshold: 100000
+  readability-function-size.ParameterThreshold: 8
+  readability-function-size.VariableThreshold: 10
+  # The short names of CS-15.
+  readability-identifier-length.MinimumVariableNameLength: 3
+  readability-identifier-length.MinimumParameterNameLength: 3
+  readability-identifier-length.MinimumLoopCounterNameLength: 3
+  readability-identifier-length.IgnoredVariableNames: '^(vm|id|pc|sp|fp|iv)$'
+  readability-identifier-length.IgnoredParameterNames: '^(vm|id|pc|sp|fp|iv)$'
+  readability-identifier-length.IgnoredLoopCounterNames: '^[ij]$'
+  readability-identifier-naming.FunctionCase: lower_case
+  readability-identifier-naming.VariableCase: lower_case
+  readability-identifier-naming.GlobalConstantCase: UPPER_CASE
+  readability-identifier-naming.ParameterCase: lower_case
+  readability-identifier-naming.MemberCase: lower_case
+  readability-identifier-naming.TypedefCase: lower_case
+  readability-identifier-naming.EnumConstantCase: UPPER_CASE
+  readability-identifier-naming.MacroDefinitionCase: UPPER_CASE
+  readability-magic-numbers.IgnoredIntegerValues: '0;1'
+  readability-magic-numbers.IgnorePowersOf2IntegerValues: false

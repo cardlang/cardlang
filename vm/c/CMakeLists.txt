@@ -47,23 +47,36 @@ FetchContent_Declare(mbedtls URL ${MBEDTLS_ARCHIVE} URL_HASH SHA256=${MBEDTLS_SH
 FetchContent_MakeAvailable(mbedtls)
 
 # The host's operation context (HAL-27): a PSA hash or MAC operation with Mbed TLS's default configuration, 416
-# bytes on 64-bit hosts. hal_host.c checks that it fits.
+# bytes on 64-bit hosts. host_operations.c checks that it fits.
 set(CARDLANG_HOST_OP_CTX_SIZE 416)
 
 # The VM: loader, interpreter and native library. No dynamic allocation, no global state (vm/c/README.md).
 # This build includes the test-only catalog (V-33).
-add_library(cardlang_vm STATIC src/vm.c src/natives.c src/header_check.c)
+add_library(cardlang_vm STATIC
+    src/vm.c src/image.c src/interpreter.c src/memory.c
+    src/natives.c src/natives_keys.c src/natives_one_shot.c src/natives_multi_part.c src/natives_codecs.c
+    src/native_views.c src/identifiers.c src/byte_source.c src/cbor.c src/tlv.c src/utf8.c src/header_check.c)
 target_include_directories(cardlang_vm PUBLIC include)
 target_compile_definitions(cardlang_vm PUBLIC CL_HAL_OP_CTX_SIZE=${CARDLANG_HOST_OP_CTX_SIZE}u PRIVATE CL_TEST_CATALOG=1)
 cardlang_warnings(cardlang_vm)
 
 # The storage journal (vm/journal.md): atomic updates, transactions and recovery on raw flash. No heap, no global state.
-add_library(cardlang_journal STATIC journal/cl_journal.c)
+add_library(cardlang_journal STATIC
+    journal/cl_journal.c
+    journal/journal_checkpoint.c
+    journal/journal_flash.c
+    journal/journal_index.c
+    journal/journal_layout.c
+    journal/journal_log.c
+    journal/journal_record.c
+    journal/journal_recovery.c
+    journal/journal_replay.c)
 target_include_directories(cardlang_journal PUBLIC journal)
 cardlang_warnings(cardlang_journal)
 
 # The host HAL for tests: storage in RAM or in the journal, keys, crypto through Mbed TLS, and the test hooks.
-add_library(cardlang_hal_host STATIC hal-host/hal_host.c)
+add_library(cardlang_hal_host STATIC
+    hal-host/host_storage.c hal-host/host_keys.c hal-host/host_crypto.c hal-host/host_operations.c hal-host/host_random.c)
 target_include_directories(cardlang_hal_host PUBLIC include hal-host)
 target_compile_definitions(cardlang_hal_host PUBLIC CL_HAL_OP_CTX_SIZE=${CARDLANG_HOST_OP_CTX_SIZE}u)
 target_link_libraries(cardlang_hal_host PUBLIC mbedcrypto cardlang_journal)

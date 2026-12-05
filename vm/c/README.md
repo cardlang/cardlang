@@ -2,6 +2,60 @@
 
 The product VM in portable C11, a host HAL, and a shared library through which the test harness drives it. The specification is in `vm/` (execution model, HAL, bytecode version 1, image format 1). The Python VM in `src/cardlang/pyvm/` is its working model, and runs the same images.
 
+## The VM's sources
+
+`src/` holds the VM, which is the same code on every target:
+
+| File | What it has |
+|---|---|
+| `vm.c` | The entry points of `cl_vm.h`, the budget, and the HAL's statuses as traps |
+| `image.c` | The loader's checks, and the function table |
+| `interpreter.c` | The interpreter: a function for each instruction, or each family of them, and the loop |
+| `memory.c` | Persistent storage, patterns and copies. The regions and the operand stack are in `memory.h`, inline, because every instruction uses them |
+| `cells.h`, `byte_order.h` | The types and their cells, and little-endian numbers |
+| `natives.c` | The native library's entry: `NATIVE` itself, the signatures of the calls of `card.*`, and the test-only catalog |
+| `natives_keys.c` | `card.key` |
+| `natives_one_shot.c` | One-shot cryptography: digests, MACs, signatures, key agreement, derivation and ciphers |
+| `natives_multi_part.c` | Multi-part cryptography, and random bytes |
+| `natives_codecs.c` | `card.cbor`, `card.tlv` and `card.der` |
+| `native_views.c` | The views that the natives hand to the HAL, and the output that the native library writes itself |
+| `identifiers.c` | The one identifier space of keys, operations and resources, and the table of operations |
+| `cbor.c` | Canonical CBOR: heads, `skip` and `validate` |
+| `tlv.c` | BER-TLV and DER: heads, `validate`, and the heads that DER writes |
+| `utf8.c` | Whether bytes are UTF-8 text |
+| `byte_source.c` | The bytes of a view one at a time, from memory or from persistent storage |
+| `header_check.c` | That the public headers compile, and have the values the interface documents |
+
+Each `.c` file has a header of the same name for the others. `vm_internal.h` has what the whole VM shares, `native_catalog.h` the numbers of the natives, and `native_result.h` what the native library's functions return.
+
+`hal-host/` holds the host HAL (`hal_host.h`), which the HAL on TF-M follows file by file:
+
+| File | What it has |
+|---|---|
+| `host_storage.c` | The partitions, in RAM or in the journal, with atomic updates and transactions |
+| `host_keys.c` | The key slots and the key calls |
+| `host_crypto.c` | Inputs and results, and one-shot cryptography |
+| `host_operations.c` | Multi-part cryptography |
+| `host_random.c` | The deterministic generator and the other test hooks |
+
+`journal/` holds the storage journal (`cl_journal.h`, `vm/journal.md`), whose files share `journal_internal.h`:
+
+| File | What it has |
+|---|---|
+| `cl_journal.c` | The public calls |
+| `journal_flash.c` | The access to the flash |
+| `journal_record.c` | The headers and records as bytes |
+| `journal_layout.c` | What follows from the flash and the layout |
+| `journal_log.c` | The log: its free sectors, and appending records |
+| `journal_index.c` | The index of what the pages don't have yet |
+| `journal_checkpoint.c` | Writing pages: checkpoints, and formatting a new region |
+| `journal_recovery.c` | Recovery: what is in the region, and which copy of each page counts |
+| `journal_replay.c` | Reading the log at a start |
+
+`test/` holds `cvm.c`, the shared library through which the harness drives the VM, and the HAL check (`hal_check.c`), which `hal_check_host.c` runs on the host HAL.
+
+The code follows [`vm/c-style.md`](../c-style.md). The C tests only have its layout.
+
 ## Building
 
 With CMake 3.25 or later and any C11 compiler, from the repository root:

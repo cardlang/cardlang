@@ -1,0 +1,231 @@
+// kind: application
+// Makes any card.* call of the Base Profile from the bytes of a request, for tests/natives_check.py.
+//
+// The request has a header of 14 bytes, then data:
+//   0  the call                       1  where the views are: 1 the inputs in storage, 2 the output in storage
+//   2  a first identifier             3  a second identifier
+//   4  an enum's ordinal              5  another enum's ordinal
+//   6  the length of the first input  7  of the second    8  of the third
+//   9  the output's capacity, two bytes, big-endian       11 a number, three bytes, big-endian
+// The inputs come one after another in the data. The answer is the call's payload in 4 bytes, then the output.
+errors CheckError {
+    UnknownCall = 1;
+}
+
+const HEADER: u32 = 14;
+const INPUTS_STORED: u8 = 1;
+const OUTPUT_STORED: u8 = 2;
+const OUTPUT_AT: u32 = 600;
+
+persistent store: u8[1200];
+
+function key_type(ordinal: u8) -> KeyType {
+    if ordinal == 0 { return Ok(KeyType.Aes128); }
+    if ordinal == 1 { return Ok(KeyType.Aes256); }
+    if ordinal == 2 { return Ok(KeyType.EcP256Private); }
+    if ordinal == 3 { return Ok(KeyType.EcP256Public); }
+    return Ok(KeyType.Hmac256);
+}
+
+function key_storage(ordinal: u8) -> KeyStorage {
+    if ordinal == 0 { return Ok(KeyStorage.Persistent); }
+    if ordinal == 1 { return Ok(KeyStorage.Volatile); }
+    return Ok(KeyStorage.Command);
+}
+
+function lifetime(ordinal: u8) -> OperationLifetime {
+    if ordinal == 0 { return Ok(OperationLifetime.Command); }
+    return Ok(OperationLifetime.Session);
+}
+
+function major(ordinal: u8) -> CborMajor {
+    if ordinal == 0 { return Ok(CborMajor.Unsigned); }
+    if ordinal == 1 { return Ok(CborMajor.Negative); }
+    if ordinal == 2 { return Ok(CborMajor.Bytes); }
+    if ordinal == 3 { return Ok(CborMajor.Text); }
+    if ordinal == 4 { return Ok(CborMajor.Array); }
+    if ordinal == 5 { return Ok(CborMajor.Map); }
+    if ordinal == 6 { return Ok(CborMajor.Tag); }
+    return Ok(CborMajor.Simple);
+}
+
+function number(request: ref u8[]) -> u32 {
+    var value: u32 = convert<u32>(request[11]) << 16;
+    value = value | (convert<u32>(request[12]) << 8);
+    return Ok(value | convert<u32>(request[13]));
+}
+
+// Keys and randomness.
+function keys(call: u8, request: ref u8[], first: ref u8[], out: inout u8[]) -> u32 {
+    var id: u32 = convert<u32>(request[2]);
+    var type: KeyType = attempt key_type(request[4]);
+    var storage: KeyStorage = attempt key_storage(request[5]);
+    var spec: KeySpec = KeySpec { type: type, storage: storage };
+    if call == 1 {
+        attempt card.key.generate(id, spec);
+        return Ok(0);
+    } else if call == 2 {
+        attempt card.key.import(id, spec, ref first);
+        return Ok(0);
+    } else if call == 3 {
+        return card.key.export_public(id, inout out);
+    } else if call == 4 {
+        attempt card.key.delete(id);
+        return Ok(0);
+    } else if call == 21 {
+        return card.random.fill(inout out);
+    }
+    return Err(CheckError.UnknownCall);
+}
+
+// One-shot cryptography.
+function one_shot(call: u8, request: ref u8[], first: ref u8[], second: ref u8[], third: ref u8[], out: inout u8[]) -> u32 {
+    var key: u32 = convert<u32>(request[2]);
+    if call == 5 {
+        return card.crypto.digest(DigestAlgorithm.Sha256, ref first, inout out);
+    } else if call == 6 {
+        return card.crypto.mac(key, MacAlgorithm.HmacSha256, ref first, inout out);
+    } else if call == 7 {
+        return card.crypto.sign(key, SignatureAlgorithm.EcdsaP256Sha256, ref first, inout out);
+    } else if call == 8 {
+        var valid: bool = attempt card.crypto.verify(key, SignatureAlgorithm.EcdsaP256Sha256, ref first, ref second);
+        if valid { return Ok(1); }
+        return Ok(0);
+    } else if call == 9 {
+        return card.crypto.agree(key, ref first, inout out);
+    } else if call == 10 {
+        var length: u32 = attempt number(ref request);
+        return card.crypto.derive(KdfAlgorithm.HkdfSha256, ref first, ref second, ref third, length, inout out);
+    } else if call == 11 {
+        return card.crypto.encrypt(key, CipherAlgorithm.AesCbcNoPadding, ref first, ref second, inout out);
+    } else if call == 12 {
+        return card.crypto.decrypt(key, CipherAlgorithm.AesCbcNoPadding, ref first, ref second, inout out);
+    } else if call == 35 {
+        return card.crypto.sign_digest(key, SignatureAlgorithm.EcdsaP256Sha256, ref first, inout out);
+    } else if call == 36 {
+        var valid: bool = attempt card.crypto.verify_digest(key, SignatureAlgorithm.EcdsaP256Sha256, ref first, ref second);
+        if valid { return Ok(1); }
+        return Ok(0);
+    } else if call == 37 {
+        return card.crypto.encrypt_aead(key, AeadAlgorithm.AesGcm, ref first, ref second, ref third, inout out);
+    } else if call == 38 {
+        return card.crypto.decrypt_aead(key, AeadAlgorithm.AesGcm, ref first, ref second, ref third, inout out);
+    }
+    return Err(CheckError.UnknownCall);
+}
+
+// Multi-part operations.
+function operations(call: u8, request: ref u8[], first: ref u8[], out: inout u8[]) -> u32 {
+    var op: u32 = convert<u32>(request[2]);
+    var key: u32 = convert<u32>(request[3]);
+    var life: OperationLifetime = attempt lifetime(request[4]);
+    if call == 13 {
+        attempt card.crypto.begin_digest(op, DigestAlgorithm.Sha256, life);
+        return Ok(0);
+    } else if call == 14 {
+        attempt card.crypto.begin_mac(op, key, MacAlgorithm.HmacSha256, life);
+        return Ok(0);
+    } else if call == 15 {
+        attempt card.crypto.begin_sign(op, key, SignatureAlgorithm.EcdsaP256Sha256, life);
+        return Ok(0);
+    } else if call == 16 {
+        attempt card.crypto.begin_verify(op, key, SignatureAlgorithm.EcdsaP256Sha256, life);
+        return Ok(0);
+    } else if call == 17 {
+        attempt card.crypto.update(op, ref first);
+        return Ok(0);
+    } else if call == 18 {
+        return card.crypto.finish(op, inout out);
+    } else if call == 19 {
+        var valid: bool = attempt card.crypto.finish_verify(op, ref first);
+        if valid { return Ok(1); }
+        return Ok(0);
+    } else if call == 20 {
+        attempt card.crypto.cancel(op);
+        return Ok(0);
+    }
+    return Err(CheckError.UnknownCall);
+}
+
+// CBOR, BER-TLV and DER.
+function codecs(call: u8, request: ref u8[], first: ref u8[], out: inout u8[]) -> u32 {
+    var value: u32 = attempt number(ref request);
+    if call == 22 {
+        return card.cbor.validate(ref first);
+    } else if call == 23 {
+        var head: CborHead = attempt card.cbor.head(ref first);
+        return Ok(head.argument ^ (head.size << 24));
+    } else if call == 24 {
+        return card.cbor.skip(ref first);
+    } else if call == 25 {
+        var kind: CborMajor = attempt major(request[4]);
+        return card.cbor.write_head(kind, value, inout out);
+    } else if call == 26 {
+        var signed: i32 = truncate<i32>(value << 8);
+        return card.cbor.write_int(signed, inout out);
+    } else if call == 27 {
+        var head: TlvHead = attempt card.tlv.head(ref first);
+        if head.constructed { return Ok(head.tag ^ head.length ^ (head.size << 24) ^ 0x80000000); }
+        return Ok(head.tag ^ head.length ^ (head.size << 24));
+    } else if call == 28 {
+        return card.tlv.skip(ref first);
+    } else if call == 29 {
+        return card.tlv.validate(ref first);
+    } else if call == 30 {
+        var length: u32 = (convert<u32>(request[2]) << 8) | convert<u32>(request[3]);
+        return card.der.write_head(value, length, inout out);
+    } else if call == 31 {
+        return card.der.write_integer(ref first, inout out);
+    } else if call == 32 {
+        return card.der.integer_size(ref first);
+    } else if call == 33 {
+        var kind: CborMajor = attempt major(request[4]);
+        return card.cbor.write_string(kind, ref first, inout out);
+    } else if call == 34 {
+        var flag: bool = request[4] == 1;
+        return card.cbor.write_bool(flag, inout out);
+    }
+    return Err(CheckError.UnknownCall);
+}
+
+function dispatch(call: u8, request: ref u8[], first: ref u8[], second: ref u8[], third: ref u8[], out: inout u8[]) -> u32 {
+    if (call <= 4) or (call == 21) {
+        return keys(call, ref request, ref first, inout out);
+    } else if (call <= 12) or (call >= 35) {
+        return one_shot(call, ref request, ref first, ref second, ref third, inout out);
+    } else if call <= 20 {
+        return operations(call, ref request, ref first, inout out);
+    }
+    return codecs(call, ref request, ref first, inout out);
+}
+
+command process(request: ref u8[], response: inout u8[]) -> u32 {
+    var call: u8 = request[0];
+    var flags: u8 = request[1];
+    var first_end: u32 = HEADER + convert<u32>(request[6]);
+    var second_end: u32 = first_end + convert<u32>(request[7]);
+    var third_end: u32 = second_end + convert<u32>(request[8]);
+    var capacity: u32 = (convert<u32>(request[9]) << 8) | convert<u32>(request[10]);
+    var payload: u32 = 0;
+    if (flags & INPUTS_STORED) != 0 {
+        store[0..third_end - HEADER] = request[HEADER..third_end];
+    }
+    if ((flags & INPUTS_STORED) != 0) and ((flags & OUTPUT_STORED) != 0) {
+        payload = attempt dispatch(call, ref request, ref store[0..first_end - HEADER], ref store[first_end - HEADER..second_end - HEADER],
+            ref store[second_end - HEADER..third_end - HEADER], inout store[OUTPUT_AT..OUTPUT_AT + capacity]);
+    } else if (flags & INPUTS_STORED) != 0 {
+        payload = attempt dispatch(call, ref request, ref store[0..first_end - HEADER], ref store[first_end - HEADER..second_end - HEADER],
+            ref store[second_end - HEADER..third_end - HEADER], inout response[4..4 + capacity]);
+    } else if (flags & OUTPUT_STORED) != 0 {
+        payload = attempt dispatch(call, ref request, ref request[HEADER..first_end], ref request[first_end..second_end],
+            ref request[second_end..third_end], inout store[OUTPUT_AT..OUTPUT_AT + capacity]);
+    } else {
+        payload = attempt dispatch(call, ref request, ref request[HEADER..first_end], ref request[first_end..second_end],
+            ref request[second_end..third_end], inout response[4..4 + capacity]);
+    }
+    if (flags & OUTPUT_STORED) != 0 {
+        response[4..4 + capacity] = store[OUTPUT_AT..OUTPUT_AT + capacity];
+    }
+    response[0..4] = encode_be(payload);
+    return Ok(4 + capacity);
+}

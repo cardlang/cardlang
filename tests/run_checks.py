@@ -56,6 +56,7 @@ RUNS = [
     ("tests/lsp_check.py", None, "language server: a scripted editor session, diagnostics as you type"),
     ("tests/semantic_check.py", None, "semantic colouring: every identifier has a kind; a pinned sample", QUICK),
     ("tests/dap_check.py", None, "debug adapter: breakpoints, stepping, stack, variables, traps"),
+    ("tests/c_style.py", None, "the C code against vm/c-style.md: layout, names, length, nesting, comments", QUICK),
     ("editors/vscode/check_extension.py", None, "VS Code extension: grammars, keywords and steps match the language", QUICK),
     ("tests/guidecheck.py", None, "the guide: every example compiles, fails as it says, or passes its scenario"),
     ("tests/guide_reference.py", "--check", "the guide's platform reference matches the catalog, the types, CardError and RTF-4", QUICK),
@@ -87,6 +88,10 @@ RUNS = [
     *(("tests/journal_check.py", f"--part {i}/2 --seeds 1 --ops 14 --journal c",
        "C storage journal: the same power cuts and failures as the model") for i in (1, 2)),
     ("cardlang.harness.scenario", "--backend cvmj", "cvmj: runtime scenarios on the C VM, its storage in the journal on flash", QUICK),
+    ("tests/cbor_check.py", "--backend cvm", "cvm: CBOR on random input, against the reference", QUICK),
+    ("tests/interpreter_check.py", "--backend cvm", "cvm: the interpreter on generated programs, against the Python VM", QUICK),
+    ("tests/natives_check.py", "--backend cvm", "cvm: the native library on random calls, against the Python VM"),
+    ("tests/natives_check.py", "--backend cvmj", "cvmj: the same, the HAL's storage and keys in the journal"),
     ("tests/restart_check.py", "--backend cvm", "cvm: an installed application resumes after a restart", QUICK),
     ("tests/restart_check.py", "--backend cvmj", "cvmj: the same, its storage recovered from the journal", QUICK),
     ("tests/card_check.py", "--backend cvm", "virtual card on cvm: the transport and the examples behind it"),
@@ -112,7 +117,7 @@ def example_runs():
         yield (L.tests / "example_scenarios.py", f"--backend {b}", f"every example scenario on {b}", *mark(None, b))
 
 # The rows that take the longest, in the order they start, so that none of them is left to run alone at the end.
-SLOW = ("card_check", "journal_check", "fido2")
+SLOW = ("card_check", "journal_check", "fido2", "c_style", "natives_check")
 
 def label(script):
     """How a run's script is shown: a checker by its name, an applet's checker by its applet."""

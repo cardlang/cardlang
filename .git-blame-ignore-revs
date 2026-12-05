@@ -1,0 +1,6 @@
+# Commits that only change the layout. `git blame` skips them after:
+#     git config blame.ignoreRevsFile .git-blame-ignore-revs
+# GitHub skips them by itself.
+
+# Lay out all C code with clang-format
+a2103beb31e50d437eda153953525f3f5752e9e2
