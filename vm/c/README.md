@@ -26,6 +26,8 @@ The product VM in portable C11, a host HAL, and a shared library through which t
 | `byte_source.c` | The bytes of a view one at a time, from memory or from persistent storage |
 | `header_check.c` | That the public headers compile, and have the values the interface documents |
 
+Each `.c` file has a header of the same name for the others. `vm_internal.h` has what the whole VM shares, `native_catalog.h` the numbers of the natives, and `native_result.h` what the native library's functions return.
+
 `hal-host/` holds the host HAL (`hal_host.h`), which the HAL on TF-M follows file by file:
 
 | File | What it has |
@@ -36,7 +38,23 @@ The product VM in portable C11, a host HAL, and a shared library through which t
 | `host_operations.c` | Multi-part cryptography |
 | `host_random.c` | The deterministic generator and the other test hooks |
 
-The code follows [`vm/c-style.md`](../c-style.md), or is on its way there.
+`journal/` holds the storage journal (`cl_journal.h`, `vm/journal.md`), whose files share `journal_internal.h`:
+
+| File | What it has |
+|---|---|
+| `cl_journal.c` | The public calls |
+| `journal_flash.c` | The access to the flash |
+| `journal_record.c` | The headers and records as bytes |
+| `journal_layout.c` | What follows from the flash and the layout |
+| `journal_log.c` | The log: its free sectors, and appending records |
+| `journal_index.c` | The index of what the pages don't have yet |
+| `journal_checkpoint.c` | Writing pages: checkpoints, and formatting a new region |
+| `journal_recovery.c` | Recovery: what is in the region, and which copy of each page counts |
+| `journal_replay.c` | Reading the log at a start |
+
+`test/` holds `cvm.c`, the shared library through which the harness drives the VM, and the HAL check (`hal_check.c`), which `hal_check_host.c` runs on the host HAL.
+
+The code follows [`vm/c-style.md`](../c-style.md). The C tests only have its layout.
 
 ## Building
 

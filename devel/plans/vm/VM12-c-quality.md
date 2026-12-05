@@ -173,3 +173,9 @@ The figures are against the code before this step, and the speed against it too,
 - **`header_check.c`** pins the values that the interface documents, so its numbers stay as they are, in a marked exception.
 - **The proof:** the machine code is the same on the host, Cortex-M4 and Cortex-M0+, and the full run passes.
 - **No file is in `NOT_YET` any more.** Step 9 removes the list.
+
+**Step 9, 2026-12-05: done, with one question open.** The list of unconverted files is gone from `c_style.py`: every file follows the rules, and the C tests only have to be laid out. `vm/c-style.md` says so, and the READMEs name every file of the VM, the journal, the HALs, the tests and the partitions.
+
+- **The figures of `vm/tfm/README.md`,** measured again in the smallest firmware: the journal is 180 bytes smaller, the HAL 48, and its state 552 bytes. The partition's deepest stack went from 4,696 to 1,424 bytes, mostly from the journal's recovery.
+- **The open question: GCC.** With Arm's GCC, optimised for size, the VM is 15,525 bytes, 9.0% more than the 14,242 before this plan: 7.4% more for the interpreter, the loader and the memory, and 11% for the native library. That's over Q5's 3%. The steps measured the code with clang for Cortex-M4, which stayed within it. GCC doesn't inline across the new files, and gives each file its own copy of the inline functions in the headers. The firmware's code as a whole is 3.3% larger, 33,032 bytes against 31,977.
+- **An experiment: link-time optimisation.** With `-flto` for the partition alone, the linked secure image of the smallest firmware is 154,940 bytes of code instead of 156,462: 1,522 less, more than the 1,055 that the plan added. It wasn't kept: it changes the build, and needs its own run of the TF-M checks.

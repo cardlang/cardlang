@@ -6,9 +6,7 @@
    without a reason.
 3. The checks themselves: tests/testdata/c-style/good.c has no finding, and bad.c has those its functions are named after.
 
-A file that doesn't follow the rules yet is in NOT_YET, which excuses it from 2, not from 1. It's checked all the same: a
-file that has nothing left to fix must be taken off, so the list only gets shorter. The C tests, under LAYOUT_ONLY, are
-excused from 2 for good.
+The C tests, under LAYOUT_ONLY, are excused from 2: their numbers are test data.
 
 Usage: uv run python -I tests/c_style.py . [--show FILE ...] [--fix-layout FILE ...]
 
@@ -25,9 +23,6 @@ from concurrent.futures import ThreadPoolExecutor
 
 from cardlang import layout
 from cardlang.harness import cvm_backend
-
-# The files that still have to be converted, by their paths from vm/.
-NOT_YET = set()
 
 # The C tests only have to be laid out (vm/c-style.md): their numbers are test data, and the rules wouldn't make them
 # clearer.
@@ -80,9 +75,6 @@ def mbedtls():
 def needs_mbedtls(name):
     return name.startswith(("c/hal-host/", "c/test/", "tfm/"))
 
-
-# The TF-M files that clang-tidy can check here, with stand-ins for the headers that only TF-M has.
-TFM_CHECKED = ("tfm/",)
 
 
 def compile_flags(path=None):
@@ -300,31 +292,19 @@ def check_samples(check, pool):
 
 def check_files(check, pool):
     files = c_files()
-    unknown = NOT_YET - set(files)
-    check("NOT_YET names files that exist", not unknown, ", ".join(sorted(unknown)))
     all_laid_out = pool.map(lambda path: laid_out(path, text_of(path)) == text_of(path), files.values())
     for name, is_laid_out in zip(files, all_laid_out):
         check(f"{name} is laid out", is_laid_out, f"run tests/c_style.py . --fix-layout vm/{name}")
 
     have_mbedtls = mbedtls().exists()
-    checked = {n: p for n, p in files.items()
-               if n.startswith(("c/", *TFM_CHECKED)) and not n.startswith(LAYOUT_ONLY)
-               and (have_mbedtls or not needs_mbedtls(n))}
+    ruled = {n: p for n, p in files.items() if not n.startswith(LAYOUT_ONLY)}
+    checked = {n: p for n, p in ruled.items() if have_mbedtls or not needs_mbedtls(n)}
     found = findings(list(checked.values()), pool)
-    for name, path in files.items():
+    for name, path in ruled.items():
         if name not in checked:
-            if name.startswith(LAYOUT_ONLY):
-                continue
-            if name.startswith(("c/", *TFM_CHECKED)):
-                print(f"SKIP {name} | it needs the headers of Mbed TLS: {cvm_backend.BUILD_HINT}")
-            else:
-                check(f"{name} isn't converted yet", name in NOT_YET, "clang-tidy has no headers of TF-M here")
-            continue
-        here = found[path.resolve()]
-        if name in NOT_YET:
-            check(f"{name} isn't converted yet", here, "it has no finding: take it off NOT_YET")
+            print(f"SKIP {name} | it needs the headers of Mbed TLS: {cvm_backend.BUILD_HINT}")
         else:
-            check(f"{name} follows the rules", not here, describe(here, 5))
+            check(f"{name} follows the rules", not found[path.resolve()], describe(found[path.resolve()], 5))
 
 
 def main():

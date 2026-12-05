@@ -1,6 +1,6 @@
 # C coding rules
 
-**Status: agreed on 2026-12-04.** `tests/c_style.py` checks them. All files have their layout. Those that don't follow the other rules yet are in a list there, and new files have to follow them.
+**Status: agreed on 2026-12-04, and followed by all of the code since 2026-12-05.** `tests/c_style.py` checks them.
 
 They apply to all C code of this repository: the VM, the HALs, the storage journal and the TF-M partitions. The C tests in `vm/c/test/` only have their layout: their numbers are test data, and naming them wouldn't make the tests clearer. Code from other projects isn't covered.
 
