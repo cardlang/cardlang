@@ -114,16 +114,16 @@ struct cl_hal {
 };
 
 /** Erases the whole region: a new device. Only for tests: the journal then formats it at the next open. */
-cl_status cl_tfm_store_erase(cl_tfm_store *st);
+cl_status cl_tfm_store_erase(cl_tfm_store *store);
 
 /**
  * Opens the journal on the region, recovering it (JNL-22) or formatting a blank region (JNL-6), with one data
- * partition of sizes[i] bytes, one key map and one install record for each of apps applications.
+ * partition of sizes[i] bytes, one key map and one install record for each of application_count applications.
  */
-cl_status cl_tfm_store_open(cl_tfm_store *st, const uint32_t *sizes, uint32_t apps);
+cl_status cl_tfm_store_open(cl_tfm_store *store, const uint32_t *sizes, uint32_t application_count);
 
-/** Binds a HAL to application app of an open store, loads its key map and sweeps its backend keys (JNL-26). */
-cl_status cl_tfm_hal_init(cl_hal *hal, cl_tfm_store *st, uint32_t app);
+/** Binds a HAL to an application of an open store, loads its key map and sweeps its backend keys (JNL-26). */
+cl_status cl_tfm_hal_init(cl_hal *hal, cl_tfm_store *store, uint32_t application);
 
 /**
  * A new partition for the application (HAL-15): it isn't installed, its data reads as zero, and it has no keys. It
@@ -149,6 +149,6 @@ void cl_tfm_hal_wipe(cl_hal *hal);
  * The device starts again: the next call of any HAL on the store recovers the journal, and what was in RAM is gone,
  * as after a power cut (HAL-6).
  */
-void cl_tfm_store_restart(cl_tfm_store *st);
+void cl_tfm_store_restart(cl_tfm_store *store);
 
 #endif

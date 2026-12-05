@@ -145,3 +145,16 @@ Each step ends with its checks passing, and is committed when the user asks.
 The figures are against the code before this step, and the speed against it too, back to back. C is the clearest, and within Q5 on the compilers that build for devices. B, the longer instructions in functions, compiles to the same code as C, because the compiler puts each function that's called once in line.
 - **The checks:** the full run, and on TF-M both firmwares with all of their checks. The partition used at most 1,504 of its 8,192 bytes of stack.
 - **MSVC** builds the host library on Windows, and doesn't put C's functions in line as clang does: the benchmark is 25% slower with it. Only the tests on Windows run on that library.
+
+**Step 7, 2026-12-05: done.** Each HAL is now five or six files and a header that they share, and the two follow each other file by file. All of them follow the rules, with one exception in each: `cl_hal_aead` has the 9 parameters that `cl_hal.h` gives it.
+
+- **A safety net first.** The natives check has a second row, `cvmj`, with the host HAL's storage and keys in the journal, so that both of its modes are compared with the Python VM. The HAL check compares the HAL on TF-M with the host HAL, section by section.
+- **The text-only part:** the fields, parameters and constants have names, in both HALs and in `cl_hal.h`. The machine code is the same on the host, and for every object file of both TF-M firmwares. `same_code.py` now numbers the names of the sections that GCC gives functions and tables, which change with a function's name.
+- **The structure:**
+  - The host HAL: `host_storage.c`, `host_keys.c`, `host_crypto.c`, `host_operations.c` and `host_random.c`, with `host_internal.h`.
+  - The HAL on TF-M: the same five as `tfm_*.c`, and `tfm_store.c` for the store, its flash and the install record, with `tfm_internal.h`.
+  - The long functions became steps: an AEAD call's body and its end, a cipher's run, a signature's end, and the scalar reduction's shift, comparison and subtraction.
+- **clang-tidy checks the HAL on TF-M now.** It's compiled with Mbed TLS's PSA headers and two small stand-ins for TF-M's own, in `tests/testdata/c-style/tfm/`.
+- **What it costs:** nothing. The HAL on TF-M is 6,268 bytes in the smallest firmware, 48 less than before, and 12,849 in the test build, 2,196 less. The VM's code hasn't changed.
+- **The checks:** the full run, and on TF-M both firmwares with all of their checks. The partition used at most 1,416 of its 8,192 bytes of stack.
+- **The public structs' fields** in `cl_hal.h` (`ptr`, `len`, `cap`, `ctx`) keep their names until step 8, with the bridge and the tests that use them.

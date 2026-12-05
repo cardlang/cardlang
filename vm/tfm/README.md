@@ -112,6 +112,8 @@ The HAL of `vm/hal.md`, for the applications in the partition:
 
 `tests/tfm_hal_check.py` runs the HAL check in the partition, through the bridge, and compares its report with the host HAL's, section by section.
 
+Its files follow the host HAL's (`vm/c/README.md`): `tfm_store.c` has the store, its flash through CARDLANG_FLASH and the install record, `tfm_storage.c` storage, `tfm_keys.c` the key map and the keys, `tfm_crypto.c` inputs, results and one-shot cryptography, `tfm_operations.c` multi-part cryptography, and `tfm_random.c` randomness and the test hooks.
+
 ## Figures
 
 Measured on 2026-12-03 for Cortex-M33, with Arm GNU Toolchain 14.3.rel1, the device vault, FIDO2 and PIV, and no test calls, optimised for size (`MinSizeRel`). Code is each object file's, with its constants, before linking.

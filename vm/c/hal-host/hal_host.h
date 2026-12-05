@@ -109,7 +109,7 @@ struct cl_hal {
 
 /*
  * The host's operation context (HAL-27) is a PSA hash or MAC operation and its bookkeeping. The build passes one
- * CL_HAL_OP_CTX_SIZE to the VM and the HAL; hal_host.c checks that it is large enough. This is its actual size.
+ * CL_HAL_OP_CTX_SIZE to the VM and the HAL; host_operations.c checks that it is large enough. This is its actual size.
  */
 uint32_t cl_host_op_size(void);
 

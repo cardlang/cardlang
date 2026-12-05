@@ -27,17 +27,12 @@ from cardlang.harness import cvm_backend
 
 # The files that still have to be converted, by their paths from vm/.
 NOT_YET = {
-    "c/hal-host/hal_host.c",
-    "c/include/cl_hal.h",
-    "c/include/cl_hal_test.h",
     "c/include/cl_vm.h",
     "c/src/header_check.c",
     "c/test/cvm.c",
     "c/test/hal_check.c",
     "c/test/hal_check.h",
     "c/test/hal_check_host.c",
-    "tfm/hal/hal_tfm.c",
-    "tfm/hal/hal_tfm.h",
     "tfm/include/cardlang_tfm.h",
     "tfm/ns/bridge.c",
     "tfm/partition/applets.h",
@@ -90,13 +85,24 @@ def mbedtls():
 
 
 def needs_mbedtls(name):
-    return name.startswith(("c/hal-host/", "c/test/"))
+    return name.startswith(("c/hal-host/", "c/test/", "tfm/hal/"))
 
 
-def compile_flags():
+# The TF-M files that clang-tidy can check here, with stand-ins for the headers that only TF-M has.
+TFM_CHECKED = ("tfm/hal/",)
+
+
+def compile_flags(path=None):
+    """The compiler's flags for a file. A TF-M file gets TF-M's headers, and stand-ins for those that only TF-M has. Its
+    PSA operations are Mbed TLS's here, which are larger than TF-M's handles, so it gets the host's context size."""
     include = [VM / "c" / d for d in ("include", "src", "journal", "hal-host", "test")]
-    return ["-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Wvla", "-DCL_TEST_CATALOG=1", "-DCL_HAL_OP_CTX_SIZE=416u",
-            *(f"-I{d}" for d in include), "-isystem", str(mbedtls())]
+    flags = ["-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Wvla", "-DCL_HAL_OP_CTX_SIZE=416u"]
+    if path is not None and (VM / "tfm") in pathlib.Path(path).resolve().parents:
+        include = [VM / "c" / "include", VM / "c" / "journal", VM / "tfm" / "include", VM / "tfm" / "hal", SAMPLES / "tfm"]
+        flags.append("-DCL_TFM_TEST_HOOKS=1")
+    else:
+        flags.append("-DCL_TEST_CATALOG=1")
+    return [*flags, *(f"-I{d}" for d in include), "-isystem", str(mbedtls())]
 
 
 # ------------------------------------------------------------------ the tools
@@ -123,7 +129,7 @@ def laid_out(path, text):
 def tidy(path):
     """clang-tidy's findings for one source file and the headers it includes: {(file, line, rule, message)}."""
     r = subprocess.run([program("clang-tidy"), "--quiet", f"--config-file={VM / '.clang-tidy'}", str(path), "--",
-                        *compile_flags()], capture_output=True, text=True, encoding="utf-8", errors="replace")
+                        *compile_flags(path)], capture_output=True, text=True, encoding="utf-8", errors="replace")
     found = set()
     lines = r.stdout.splitlines()
     for index, line in enumerate(lines):
@@ -307,11 +313,12 @@ def check_files(check, pool):
         check(f"{name} is laid out", is_laid_out, f"run tests/c_style.py . --fix-layout vm/{name}")
 
     have_mbedtls = mbedtls().exists()
-    checked = {n: p for n, p in files.items() if n.startswith("c/") and (have_mbedtls or not needs_mbedtls(n))}
+    checked = {n: p for n, p in files.items()
+               if n.startswith(("c/", *TFM_CHECKED)) and (have_mbedtls or not needs_mbedtls(n))}
     found = findings(list(checked.values()), pool)
     for name, path in files.items():
         if name not in checked:
-            if name.startswith("c/"):
+            if name.startswith(("c/", *TFM_CHECKED)):
                 print(f"SKIP {name} | it needs the headers of Mbed TLS: {cvm_backend.BUILD_HINT}")
             else:
                 check(f"{name} isn't converted yet", name in NOT_YET, "clang-tidy has no headers of TF-M here")

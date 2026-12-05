@@ -47,7 +47,7 @@ FetchContent_Declare(mbedtls URL ${MBEDTLS_ARCHIVE} URL_HASH SHA256=${MBEDTLS_SH
 FetchContent_MakeAvailable(mbedtls)
 
 # The host's operation context (HAL-27): a PSA hash or MAC operation with Mbed TLS's default configuration, 416
-# bytes on 64-bit hosts. hal_host.c checks that it fits.
+# bytes on 64-bit hosts. host_operations.c checks that it fits.
 set(CARDLANG_HOST_OP_CTX_SIZE 416)
 
 # The VM: loader, interpreter and native library. No dynamic allocation, no global state (vm/c/README.md).
@@ -75,7 +75,8 @@ target_include_directories(cardlang_journal PUBLIC journal)
 cardlang_warnings(cardlang_journal)
 
 # The host HAL for tests: storage in RAM or in the journal, keys, crypto through Mbed TLS, and the test hooks.
-add_library(cardlang_hal_host STATIC hal-host/hal_host.c)
+add_library(cardlang_hal_host STATIC
+    hal-host/host_storage.c hal-host/host_keys.c hal-host/host_crypto.c hal-host/host_operations.c hal-host/host_random.c)
 target_include_directories(cardlang_hal_host PUBLIC include hal-host)
 target_compile_definitions(cardlang_hal_host PUBLIC CL_HAL_OP_CTX_SIZE=${CARDLANG_HOST_OP_CTX_SIZE}u)
 target_link_libraries(cardlang_hal_host PUBLIC mbedcrypto cardlang_journal)

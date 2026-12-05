@@ -26,6 +26,16 @@ The product VM in portable C11, a host HAL, and a shared library through which t
 | `byte_source.c` | The bytes of a view one at a time, from memory or from persistent storage |
 | `header_check.c` | That the public headers compile, and have the values the interface documents |
 
+`hal-host/` holds the host HAL (`hal_host.h`), which the HAL on TF-M follows file by file:
+
+| File | What it has |
+|---|---|
+| `host_storage.c` | The partitions, in RAM or in the journal, with atomic updates and transactions |
+| `host_keys.c` | The key slots and the key calls |
+| `host_crypto.c` | Inputs and results, and one-shot cryptography |
+| `host_operations.c` | Multi-part cryptography |
+| `host_random.c` | The deterministic generator and the other test hooks |
+
 The code follows [`vm/c-style.md`](../c-style.md), or is on its way there.
 
 ## Building

@@ -142,6 +142,8 @@ The kernel's script `checkpatch` isn't used. It doesn't run on Windows, and it c
 
 clang-tidy reports a function from 9 parameters on, not from 6, because a cryptographic call needs up to 8. It also counts a local in each `TRY`, which a reader doesn't see. `tests/c_style.py` subtracts them, and reports a function only if it has too many locals without them.
 
+TF-M's checkout isn't there when the check runs, so the HAL on TF-M is compiled for clang-tidy with Mbed TLS's PSA headers and small stand-ins for TF-M's own, in `tests/testdata/c-style/tfm/`.
+
 Both tools come with `uv sync`, at fixed versions, because each version of clang-format lays code out a little differently. To lay a file out, run `uv run python -I tests/c_style.py . --fix-layout <file>`. An editor that uses clang-format finds the configuration by itself, but may have another version.
 
 ## 10. An example

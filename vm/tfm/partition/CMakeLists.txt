@@ -22,7 +22,12 @@ target_sources(tfm_app_rot_partition_cardlang
     PRIVATE
         cardlang_partition.c
         ${CARDLANG_GENERATED}/cardlang_applets.c
-        ../hal/hal_tfm.c
+        ../hal/tfm_store.c
+        ../hal/tfm_storage.c
+        ../hal/tfm_keys.c
+        ../hal/tfm_crypto.c
+        ../hal/tfm_operations.c
+        ../hal/tfm_random.c
         ${CARDLANG_VM}/src/vm.c
         ${CARDLANG_VM}/src/image.c
         ${CARDLANG_VM}/src/interpreter.c
