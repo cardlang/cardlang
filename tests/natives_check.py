@@ -1,10 +1,10 @@
 """The C VM's native library against the Python VM's, on random calls, run by tests/run_checks.py.
 
-The C VM's src/natives.c is a port of the Python VM's src/cardlang/pyvm/natives.py, check for check. A small program
-(testdata/natives/program.card) makes any card.* call of the Base Profile from the bytes of a request: which call, the
-identifiers, the enums, the lengths of up to three inputs, the output's capacity, and whether the views are in persistent
-storage. Random sessions of such calls run on both VMs, and every answer must be the same: the payload, the output's bytes,
-or the error.
+The C VM's native library, vm/c/src/natives.c and the files it names, is a port of the Python VM's
+src/cardlang/pyvm/natives.py, check for check. A small program (testdata/natives/program.card) makes any card.* call of
+the Base Profile from the bytes of a request: which call, the identifiers, the enums, the lengths of up to three inputs,
+the output's capacity, and whether the views are in persistent storage. Random sessions of such calls run on both VMs,
+and every answer must be the same: the payload, the output's bytes, or the error.
 
 The data is chosen so that many calls succeed: keys of the right sizes, and signatures, ciphertexts and public keys from
 earlier answers. Identifiers are small, so that keys and operations meet in the one identifier space (PLT-20). The same
