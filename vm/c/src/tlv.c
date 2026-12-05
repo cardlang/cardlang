@@ -44,10 +44,10 @@ static uint32_t read_big_endian(cl_byte_source *source, uint32_t position, uint3
 	return value;
 }
 
-/* Writes the lowest count bytes of value, big-endian. */
+/* Writes the lowest count bytes of value, big-endian. A value has at most 4, which GCC must be told. */
 static void write_big_endian(uint8_t *bytes, uint32_t count, uint32_t value)
 {
-	for (uint32_t i = 0; i < count; i++) {
+	for (uint32_t i = 0; i < count && i < sizeof value; i++) {
 		bytes[i] = (uint8_t)(value >> (BITS_PER_BYTE * (count - 1 - i)));
 	}
 }
