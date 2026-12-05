@@ -72,7 +72,7 @@ They apply to all C code of this repository: the VM, the HALs, the storage journ
 
 **CS-22 Functions, not macros.** Use a `static inline` function wherever one can do the job.
 
-**CS-23 `TRY` is the only hidden exit.** `TRY(call)` leaves the function if the call fails, and passes the failure on. It stands alone on its line. Each file that uses it defines it once, at the top, for its own type of result. No other macro contains a `return`, `goto`, `break` or `continue`, except the interpreter's `PUSH` and `POP`, which are `TRY` around a stack operation. A function that has something to undo on failure writes its checks out instead (CS-30).
+**CS-23 `TRY` is the only hidden exit.** `TRY(call)` leaves the function if the call fails, and passes the failure on. It stands alone on its line. It's defined once for each type of result: at the top of the file that uses it, or in the header that several files share. No other macro contains a `return`, `goto`, `break` or `continue`, except the interpreter's `PUSH` and `POP`, which are `TRY` around a stack operation. A function that has something to undo on failure writes its checks out instead (CS-30).
 
 ## 5. Types and errors
 

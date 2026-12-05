@@ -58,7 +58,16 @@ target_compile_definitions(cardlang_vm PUBLIC CL_HAL_OP_CTX_SIZE=${CARDLANG_HOST
 cardlang_warnings(cardlang_vm)
 
 # The storage journal (vm/journal.md): atomic updates, transactions and recovery on raw flash. No heap, no global state.
-add_library(cardlang_journal STATIC journal/cl_journal.c)
+add_library(cardlang_journal STATIC
+    journal/cl_journal.c
+    journal/journal_checkpoint.c
+    journal/journal_flash.c
+    journal/journal_index.c
+    journal/journal_layout.c
+    journal/journal_log.c
+    journal/journal_record.c
+    journal/journal_recovery.c
+    journal/journal_replay.c)
 target_include_directories(cardlang_journal PUBLIC journal)
 cardlang_warnings(cardlang_journal)
 

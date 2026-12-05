@@ -1,6 +1,6 @@
 # VM12 — C code quality: converting the C code to the coding rules
 
-Planned 2026-12-04. The rules are in `vm/c-style.md`, agreed with the user the same day. The user agreed to the plan the same day. Steps 1 and 2 are done (§8). Step 3, the pilot, waits for the user's review.
+Planned 2026-12-04. The rules are in `vm/c-style.md`, agreed with the user the same day. The user agreed to the plan the same day. Steps 1 to 4 are done (§8).
 
 ## 1. The goal
 
@@ -93,7 +93,7 @@ Each step ends with its checks passing, and is committed when the user asks.
 
 **Step 2, 2026-12-04: done.** Every C file of `vm/` has its layout, in one commit. The machine code is the same as before, according to `same_code.py`: for `vm/c` on Cortex-M4, Cortex-M0+ and the host, and for all of our object files in both TF-M firmwares, built with Arm's toolchain. The check's list now only excuses files from the rules, and the layout is checked everywhere. The code looks worse in some places, such as the opcode names that now stand after their `break`. The later steps clean those up.
 
-**Step 3, 2026-12-04: written, for the user to judge.**
+**Step 3, 2026-12-04: done. The user accepted the pilot's style by asking for step 4.**
 - **A safety net first.** `tests/cbor_check.py` compares every `card.cbor` call of the C VM with the Python reference, on about 64,000 random calls in 2 seconds. The old code passed it unchanged. 14 mistakes put into the new code, one at a time, were all caught.
 - **The text-only part** gave the CBOR code in `natives.c` its names and constants, with the same machine code.
 - **The structure:** `cbor.c`, `utf8.c` and `byte_source.c`, each with a header, and `native_result.h` for what the native library's functions return. `natives.c` went from 1,266 to 980 lines. None of the new files needs an exception from the rules.
@@ -101,3 +101,15 @@ Each step ends with its checks passing, and is committed when the user asks.
 - **What it costs:** nothing so far. The VM's code is 3.4% smaller on Cortex-M4 (16,402 bytes) and 2.4% on Cortex-M0+, with 40 bytes more read-only data for the table. The deepest stack is the same on Cortex-M4 and 24 bytes more on Cortex-M0+ (2.7%). The interpreter's machine code hasn't changed.
 - **The speed must be measured back to back.** The laptop's own speed differs far more from hour to hour than the code does.
 - **The calls of `card.cbor` in `natives.c`** only changed where they use the new files. They're converted with the rest of that file in step 5.
+
+**Step 4, 2026-12-04: done.** The journal is rewritten in nine files of 135 to 413 lines, and two headers. All of them follow the rules with no exception.
+
+- **The proof isn't the machine code here.** Nearly every function was split, so there was no separate commit for names. Instead, the old and the new code must do the same to the flash. `journal_check.py --trace` hashes every program and erase, with addresses and bytes, over runs with power cuts, cuts during recovery and failed read-backs. The old C code, the new one and the Python model agree.
+  - 21,179 runs with 5,198,464 flash operations: the same.
+  - The coverage showed what these runs don't reach: wrong calls, layouts that aren't allowed, and damaged regions. A differential fuzzer, kept outside the repository, gave both libraries the same of each. In 57,600 rounds with about 3 million calls, every status, every byte read and every flash operation was the same.
+- **One difference is known, and can't occur on a device.** If two log sectors have the same number, because one was copied over another, the old code could lose a committed transaction that the new one keeps. Numbers are never used twice.
+- **The fuzzer also found two faults in the first version of the new code,** which the power-cut tests had passed. Both only showed with a copied log sector. In one, open entries were removed by their tag alone, which took committed ones with them. Now nothing that works on an open transaction touches a committed entry.
+- **The stack:** the deepest, from `cl_journal_open`, went from 4,256 to 952 bytes on Cortex-M4, and from 4,368 to 1,072 on Cortex-M0+. Recovery gathers transactions in the index instead of in a table, picks each page's copy while it reads the headers, and keeps sets of log sectors as bits.
+- **The code** is 5.5% smaller on Cortex-M4 (10,392 bytes) and 11.2% on Cortex-M0+. The journal's state needs 576 bytes less, because it has no buffer for reading back any more. An update of 256 bytes is read back in 9 reads instead of 1. All the other counts of reads are the same.
+- **The public layout's fields** have whole names now (`partition_count`, `partition_sizes`, `staging_size`), and the HALs and the Python side changed with them.
+- **Dead code:** `exclude` and `has_exclude` in the journal's state were never set.

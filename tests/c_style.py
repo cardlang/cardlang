@@ -31,8 +31,6 @@ NOT_YET = {
     "c/include/cl_hal.h",
     "c/include/cl_hal_test.h",
     "c/include/cl_vm.h",
-    "c/journal/cl_journal.c",
-    "c/journal/cl_journal.h",
     "c/src/header_check.c",
     "c/src/natives.c",
     "c/src/vm.c",

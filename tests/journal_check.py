@@ -14,13 +14,17 @@ itself in one commit. Then:
   that state must stay put through more starts, some of them cut, while weak bits fade (JNL-25);
 - failing closed: a lost log, another layout, and a page with no copy must make the journal fail, not format (JNL-24).
 
-Usage: uv run python -I tests/journal_check.py [--seeds N] [--ops N] [--journal model|c] [--part I/N]
+Usage: uv run python -I tests/journal_check.py [--seeds N] [--ops N] [--journal model|c] [--part I/N] [--trace]
 
 `--journal c` checks the C journal (vm/c/journal/) instead of the Python model, through cffi; it needs the C VM's shared
 library built. `--part 2/4` does every fourth run of each layout, starting with the second, so that four processes can
 share the work: the four parts together do exactly the runs of the whole.
+
+`--trace` adds a hash of every program and erase that the runs of a layout made: the addresses, the bytes and their order. Two
+versions of the journal with the same hash did the same to the flash, power cuts and failures included. So a change that
+must not change what the journal does can be proven with it, and the C journal can be compared with the model.
 """
-import sys, random, argparse
+import sys, random, argparse, hashlib
 from cardlang.journal.flash import Flash, PowerCut
 from cardlang.journal.journal import Journal, Layout, Fatal, OK
 
@@ -39,6 +43,20 @@ LAYOUTS = {
 
 class Failure(Exception):
     pass
+
+class TracedFlash(Flash):
+    """A flash that adds every program and erase to one hash, for --trace."""
+    trace = hashlib.sha256()
+    operations = 0
+
+    def _record(self, *what):
+        TracedFlash.trace.update(repr(what).encode()); TracedFlash.operations += 1
+
+    def program(self, addr, data):
+        self._record("program", addr, bytes(data)); super().program(addr, data)
+
+    def erase(self, sector):
+        self._record("erase", sector); super().erase(sector)
 
 # ------------------------------------------------------------------ operations
 def segments_cost(lay, writes):
@@ -316,8 +334,12 @@ def main():
     ap.add_argument("--ops", type=int, default=20)
     ap.add_argument("--journal", choices=("model", "c"), default="model")
     ap.add_argument("--part", default="1/1", help="I/N: every N-th run, starting with the I-th")
+    ap.add_argument("--trace", action="store_true", help="show a hash of every flash operation of each layout")
     ap.add_argument("root", nargs="?", help="the repository root, as run_checks passes it")
     args = ap.parse_args()
+    if args.trace:
+        global Flash
+        Flash = TracedFlash
     try: part = tuple(int(x) for x in args.part.split("/"))
     except ValueError: part = ()
     if len(part) != 2 or not 1 <= part[0] <= part[1]: ap.error("--part takes I/N, with I from 1 to N")
@@ -329,10 +351,12 @@ def main():
     for name, cfg in LAYOUTS.items():
         lay = Layout(**cfg)
         LAYOUTS_BY_ID[id(lay)] = cfg
+        TracedFlash.trace, TracedFlash.operations = hashlib.sha256(), 0
         runs, failures, first = bench(lay, args.seeds, args.ops, journal_class=journal_class, part=part)
         good = failures == 0
         ok &= good
-        print(("PASS " if good else "FAIL ") + f"{name}: {runs} runs" + ("" if good else f", {failures} failed; first: {first}"))
+        trace = f", {TracedFlash.operations} flash operations, {TracedFlash.trace.hexdigest()[:24]}" if args.trace else ""
+        print(("PASS " if good else "FAIL ") + f"{name}: {runs} runs{trace}" + ("" if good else f", {failures} failed; first: {first}"))
     print("ALL PASS" if ok else "FAILURES")
     return ok
 

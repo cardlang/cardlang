@@ -134,15 +134,15 @@ cl_status cl_tfm_store_open(cl_tfm_store *st, const uint32_t *sizes, uint32_t ap
 		return CL_FATAL;
 	}
 	st->apps = apps;
-	st->layout.part_count = 2u * apps;
+	st->layout.partition_count = 2u * apps;
 	for (uint32_t a = 0; a < apps; a++) {
-		st->layout.part_sizes[2u * a] = sizes[a] ? sizes[a] : 1u;
-		st->layout.part_sizes[2u * a + 1u] = META_SIZE;
-		total += st->layout.part_sizes[2u * a] + META_SIZE;
+		st->layout.partition_sizes[2u * a] = sizes[a] ? sizes[a] : 1u;
+		st->layout.partition_sizes[2u * a + 1u] = META_SIZE;
+		total += st->layout.partition_sizes[2u * a] + META_SIZE;
 	}
 	st->layout.log_sectors = 8;
 	st->layout.spares = 1;
-	st->layout.staging = 256;
+	st->layout.staging_size = 256;
 	st->layout.index_entries = 128;
 	st->layout.allowance = 64;
 	st->layout.capacity = 0;
@@ -261,7 +261,7 @@ cl_status cl_tfm_hal_init(cl_hal *hal, cl_tfm_store *st, uint32_t app)
 	}
 	hal->store = st;
 	hal->app = app;
-	hal->size = st->layout.part_sizes[2u * app];
+	hal->size = st->layout.partition_sizes[2u * app];
 	hal->generation = st->generation;
 #ifdef CL_TFM_TEST_HOOKS
 	static const char seed[] = "cardlang-test-drbg"; /* the Python VM's default seed */

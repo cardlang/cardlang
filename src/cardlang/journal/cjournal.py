@@ -20,9 +20,9 @@ typedef struct {
     void *ctx;
 } cl_flash;
 typedef struct {
-    uint32_t part_count;
-    uint32_t part_sizes[16];
-    uint32_t log_sectors, spares, staging, index_entries, allowance, capacity;
+    uint32_t partition_count;
+    uint32_t partition_sizes[16];
+    uint32_t log_sectors, spares, staging_size, index_entries, allowance, capacity;
 } cl_journal_layout;
 uint32_t cvmj_size(void);
 int cvmj_open(void *j, const cl_flash *f, const cl_journal_layout *l);
@@ -67,7 +67,7 @@ class CJournal:
                                                  erase=self.callbacks[2], ctx=ffi.NULL))
         sizes = list(layout.parts) + [0] * (MAX_PARTS - len(layout.parts))
         self.layout = ffi.new("cl_journal_layout *", dict(
-            part_count=len(layout.parts), part_sizes=sizes, log_sectors=layout.L, spares=layout.k, staging=layout.Z,
+            partition_count=len(layout.parts), partition_sizes=sizes, log_sectors=layout.L, spares=layout.k, staging_size=layout.Z,
             index_entries=layout.N, allowance=layout.A, capacity=layout.T))
         self._call(self.L.cvmj_open(self.j, self.flash, self.layout))
         assert self.L.cvmj_atomic_capacity(self.j) == layout.atomic, "the C and Python layouts disagree"

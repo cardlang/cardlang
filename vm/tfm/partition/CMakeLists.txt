@@ -30,6 +30,14 @@ target_sources(tfm_app_rot_partition_cardlang
         ${CARDLANG_VM}/src/utf8.c
         ${CARDLANG_VM}/src/header_check.c
         ${CARDLANG_VM}/journal/cl_journal.c
+        ${CARDLANG_VM}/journal/journal_checkpoint.c
+        ${CARDLANG_VM}/journal/journal_flash.c
+        ${CARDLANG_VM}/journal/journal_index.c
+        ${CARDLANG_VM}/journal/journal_layout.c
+        ${CARDLANG_VM}/journal/journal_log.c
+        ${CARDLANG_VM}/journal/journal_record.c
+        ${CARDLANG_VM}/journal/journal_recovery.c
+        ${CARDLANG_VM}/journal/journal_replay.c
         $<$<BOOL:${CARDLANG_TFM_TEST}>:${CARDLANG_VM}/test/hal_check.c>
         ${CARDLANG_GENERATED}/auto_generated/intermedia_cardlang_partition.c
 )

@@ -122,10 +122,10 @@ void cl_host_use_journal(cl_hal *hal)
 	hal->flash.program = fl_program;
 	hal->flash.erase = fl_erase;
 	hal->flash.ctx = hal;
-	hal->layout.part_count = 2;
+	hal->layout.partition_count = 2;
 	hal->layout.log_sectors = 8;
 	hal->layout.spares = 1;
-	hal->layout.staging = 256;
+	hal->layout.staging_size = 256;
 	hal->layout.index_entries = 128;
 	hal->layout.allowance = 64;
 	hal->layout.capacity = 0;
@@ -218,8 +218,8 @@ static cl_status save_key(cl_hal *hal, unsigned i)
 static cl_status journal_format(cl_hal *hal, uint32_t size)
 {
 	uint32_t data = size ? size : 1, page = CL_HOST_FLASH_SECTOR - 32u - 16u;
-	hal->layout.part_sizes[0] = data;
-	hal->layout.part_sizes[1] = KEYMAP;
+	hal->layout.partition_sizes[0] = data;
+	hal->layout.partition_sizes[1] = KEYMAP;
 	hal->flash.sector_count = (data + KEYMAP + page - 1) / page + hal->layout.spares + hal->layout.log_sectors;
 	if (hal->flash.sector_count > CL_HOST_FLASH_SECTORS) {
 		hal->down = true;
