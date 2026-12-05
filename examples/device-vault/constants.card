@@ -1,5 +1,5 @@
-// The device vault: a service for the normal world of a TrustZone-M device. This file holds its constants, its errors
-// and its persistent state.
+// The device vault: a service for the normal world of a TrustZone-M device. This file holds its
+// constants, its errors and its persistent state.
 
 errors VaultError {
     Malformed = 1;
@@ -24,9 +24,15 @@ const DEVICE_KEY: u32 = 1;
 const SEAL_KEY: u32 = 2;
 const BACKEND_KEY: u32 = 3;
 const COMMAND_CHECK: u32 = 4;
-const DEVICE_KEY_SPEC: KeySpec = KeySpec { type: KeyType.EcP256Private, storage: KeyStorage.Persistent };
+const DEVICE_KEY_SPEC: KeySpec = KeySpec {
+    type: KeyType.EcP256Private,
+    storage: KeyStorage.Persistent,
+};
 const SEAL_KEY_SPEC: KeySpec = KeySpec { type: KeyType.Aes256, storage: KeyStorage.Persistent };
-const BACKEND_KEY_SPEC: KeySpec = KeySpec { type: KeyType.EcP256Public, storage: KeyStorage.Persistent };
+const BACKEND_KEY_SPEC: KeySpec = KeySpec {
+    type: KeyType.EcP256Public,
+    storage: KeyStorage.Persistent,
+};
 
 const VERSION: u8[14] = b"device-vault 1";
 const COUNTERS: u32 = 8;
@@ -37,19 +43,48 @@ const MAX_DATA: u32 = 1024;
 const POINT_LENGTH: u32 = 65;
 const DIGEST_LENGTH: u32 = 32;
 
+// Sizes of the device key's values: a coordinate or scalar, a raw signature r || s, and the
+// longest DER signature.
+const SCALAR_LENGTH: u32 = 32;
+const RAW_SIGNATURE_LENGTH: u32 = 64;
+const MIN_DER_SIGNATURE: u32 = 8;
+const MAX_DER_SIGNATURE: u32 = 72;
+// A scalar in DER may have a zero byte in front, so that it doesn't read as negative.
+const PADDED_SCALAR_LENGTH: u32 = SCALAR_LENGTH + 1;
+
+// The DER tags the vault reads and writes (X.690).
+const DER_INTEGER: u32 = 0x02;
+const DER_BIT_STRING: u32 = 0x03;
+const DER_UTF8_STRING: u32 = 0x0C;
+const DER_SEQUENCE: u32 = 0x30;
+const DER_SET: u32 = 0x31;
+
+// A 32-bit number, big-endian, as signed messages and blobs hold it.
+const NUMBER_LENGTH: u32 = 4;
+
 // Domain labels, so that a signature made for one purpose can never pass for another.
 const ATTEST_LABEL: u8[31] = b"CardLang device-vault attest v1";
 const COMMAND_LABEL: u8[32] = b"CardLang device-vault command v1";
 const READ_LABEL: u8[29] = b"CardLang device-vault read v1";
 
 // What an attested read reads: its kind follows the label in the message signed.
-const READ_COUNTER: u8 = 1;
-const READ_PCR: u8 = 2;
+const READ_KIND_COUNTER: u8 = 1;
+const READ_KIND_PCR: u8 = 2;
 const MIN_NONCE: u32 = 16;
 const MAX_NONCE: u32 = 64;
 
-// A sealed blob: a format byte, the counter number, the counter's value, the PCR selection and, when it selects any,
-// the PCRs' digest (all of it the associated data), the nonce, then the ciphertext and its tag.
+// The keys of a read's request, {1: counter or PCR, 2: nonce (optional)}, and of its answer,
+// {1: value} or {1: value, 2: the DER signature, 3: the signature count it signs}.
+const READ_NUMBER: u32 = 1;
+const READ_NONCE: u32 = 2;
+const READ_VALUE: u32 = 1;
+const READ_SIGNATURE: u32 = 2;
+const READ_COUNT: u32 = 3;
+const ATTESTED_READ_PAIRS: u32 = 3;
+
+// A sealed blob: a format byte, the counter number, the counter's value, the PCR selection and,
+// when it selects any, the PCRs' digest (all of it the associated data), the nonce, then the
+// ciphertext and its tag.
 const BLOB_FORMAT: u8 = 1;
 const HEADER_LENGTH: u32 = 7;
 const NONCE_LENGTH: u32 = 12;
@@ -59,12 +94,13 @@ const TAG_LENGTH: u32 = 16;
 persistent locked: bool;
 persistent has_backend_key: bool;
 persistent signatures: u32;
-persistent counters: u32[8];
+persistent counters: u32[COUNTERS];
 persistent last_sequence: u32;
 
-// The platform configuration registers, four SHA-256 values that start at zero with every session and can only be
-// extended. They record what booted, provided that a session starts only at boot.
-session pcrs: u8[128];
+// The platform configuration registers, four SHA-256 values that start at zero with every
+// session and can only be extended. They record what booted, provided that a session starts
+// only at boot.
+session pcrs: u8[PCRS * PCR_LENGTH];
 
 // Where a value lies in a message.
 struct Span {

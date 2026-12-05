@@ -1,6 +1,42 @@
-// Installation and the entry point. A request is a command byte, then optionally a CBOR map. Each command checks
-// the phase first (provisioning before the lock, use after it), then the map, then does its work.
+// Installation and the entry point. A request is a command byte, then optionally a CBOR map. Each
+// command checks the phase first (provisioning before the lock, use after it), then the map, then
+// does its work.
 
+// The commands: the first byte of a request.
+const COMMAND_GET_INFO: u8 = 0x01;
+const COMMAND_GET_PUBLIC_KEY: u8 = 0x02;
+const COMMAND_MAKE_CSR: u8 = 0x03;
+const COMMAND_SIGN: u8 = 0x04;
+const COMMAND_ATTEST: u8 = 0x05;
+const COMMAND_SEAL: u8 = 0x10;
+const COMMAND_UNSEAL: u8 = 0x11;
+const COMMAND_READ_COUNTER: u8 = 0x20;
+const COMMAND_INCREMENT_COUNTER: u8 = 0x21;
+const COMMAND_RAISE_COUNTER: u8 = 0x22;
+const COMMAND_SET_BACKEND_KEY: u8 = 0x30;
+const COMMAND_LOCK: u8 = 0x31;
+const COMMAND_VERIFY_COMMAND: u8 = 0x32;
+const COMMAND_READ_PCR: u8 = 0x40;
+const COMMAND_EXTEND_PCR: u8 = 0x41;
+
+// Bit k of a command's mask allows key k in its request map.
+const NO_KEYS: u32 = 0;
+const KEY_1: u32 = 0x02;
+const KEYS_1_2: u32 = 0x06;
+const KEYS_1_2_3: u32 = 0x0E;
+// The most keys a request map has, plus one, since key 0 is never used.
+const REQUEST_KEYS: u32 = 4;
+
+// The keys of getInfo's response, and the most it writes.
+const INFO_VERSION: u32 = 1;
+const INFO_LOCKED: u32 = 2;
+const INFO_SIGNATURES: u32 = 3;
+const INFO_COUNTERS: u32 = 4;
+const INFO_PCRS: u32 = 5;
+const INFO_PAIRS: u32 = 5;
+const INFO_RESPONSE_SIZE: u32 = 30;
+
+// At installation: the device key and the sealing key, generated inside the vault.
 function on_install() {
     transaction {
         attempt card.key.generate(DEVICE_KEY, DEVICE_KEY_SPEC);
@@ -9,11 +45,13 @@ function on_install() {
     return Ok();
 }
 
+// Fails unless the vault is still being provisioned.
 function provisioning() {
     require not locked else VaultError.Locked;
     return Ok();
 }
 
+// Fails unless the vault is locked, and so in use.
 function in_use() {
     require locked else VaultError.NotProvisioned;
     return Ok();
@@ -21,84 +59,99 @@ function in_use() {
 
 // getInfo: {1: version, 2: locked, 3: signature count, 4: number of counters, 5: number of PCRs}.
 function get_info(response: inout u8[]) -> u32 {
-    require response.length >= 30 else VaultError.ResponseTooSmall;
-    var at: u32 = attempt write_map(5, inout response[0..response.length]);
-    at += attempt card.cbor.write_head(CborMajor.Unsigned, 1, inout response[at..response.length]);
-    at += attempt card.cbor.write_string(CborMajor.Text, ref VERSION, inout response[at..response.length]);
-    at += attempt card.cbor.write_head(CborMajor.Unsigned, 2, inout response[at..response.length]);
-    at += attempt card.cbor.write_bool(locked, inout response[at..response.length]);
-    at += attempt write_unsigned(3, signatures, inout response[at..response.length]);
-    at += attempt write_unsigned(4, COUNTERS, inout response[at..response.length]);
-    at += attempt write_unsigned(5, PCRS, inout response[at..response.length]);
-    return Ok(at);
+    require response.length >= INFO_RESPONSE_SIZE else VaultError.ResponseTooSmall;
+    var written: u32 = attempt write_map(INFO_PAIRS, inout response[0..response.length]);
+    written += attempt card.cbor.write_head(
+        CborMajor.Unsigned,
+        INFO_VERSION,
+        inout response[written..response.length],
+    );
+    written += attempt card.cbor.write_string(
+        CborMajor.Text,
+        ref VERSION,
+        inout response[written..response.length],
+    );
+    written += attempt card.cbor.write_head(
+        CborMajor.Unsigned,
+        INFO_LOCKED,
+        inout response[written..response.length],
+    );
+    written += attempt card.cbor.write_bool(locked, inout response[written..response.length]);
+    written += attempt write_unsigned(
+        INFO_SIGNATURES,
+        signatures,
+        inout response[written..response.length],
+    );
+    written += attempt write_unsigned(
+        INFO_COUNTERS,
+        COUNTERS,
+        inout response[written..response.length],
+    );
+    written += attempt write_unsigned(INFO_PCRS, PCRS, inout response[written..response.length]);
+    return Ok(written);
 }
 
-// Bit k of a command's mask allows key k in its request map.
-const NO_KEYS: u32 = 0;
-const KEY_1: u32 = 0x02;
-const KEYS_1_2: u32 = 0x06;
-const KEYS_1_2_3: u32 = 0x0E;
-
+// Runs the command named by the request's first byte, with the keys its map may have.
 command process(request: ref u8[], response: inout u8[]) -> u32 {
     require request.length >= 1 else VaultError.Malformed;
     var code: u8 = request[0];
-    var positions: u32[4];
+    var positions: u32[REQUEST_KEYS];
     var pairs: u32 = 0;
-    if code == 0x01 {
+    if code == COMMAND_GET_INFO {
         pairs = attempt index_request(ref request, NO_KEYS, inout positions);
         return get_info(inout response);
-    } else if code == 0x02 {
+    } else if code == COMMAND_GET_PUBLIC_KEY {
         pairs = attempt index_request(ref request, NO_KEYS, inout positions);
         return get_public_key(inout response);
-    } else if code == 0x03 {
+    } else if code == COMMAND_MAKE_CSR {
         attempt provisioning();
         pairs = attempt index_request(ref request, KEY_1, inout positions);
         return make_csr(ref request, ref positions, inout response);
-    } else if code == 0x04 {
+    } else if code == COMMAND_SIGN {
         attempt in_use();
         pairs = attempt index_request(ref request, KEY_1, inout positions);
         return sign(ref request, ref positions, inout response);
-    } else if code == 0x05 {
+    } else if code == COMMAND_ATTEST {
         attempt in_use();
         pairs = attempt index_request(ref request, KEY_1, inout positions);
         return attest(ref request, ref positions, inout response);
-    } else if code == 0x10 {
+    } else if code == COMMAND_SEAL {
         attempt in_use();
         pairs = attempt index_request(ref request, KEYS_1_2_3, inout positions);
         return seal(ref request, ref positions, inout response);
-    } else if code == 0x11 {
+    } else if code == COMMAND_UNSEAL {
         attempt in_use();
         pairs = attempt index_request(ref request, KEY_1, inout positions);
         return unseal(ref request, ref positions, inout response);
-    } else if code == 0x20 {
+    } else if code == COMMAND_READ_COUNTER {
         attempt in_use();
         pairs = attempt index_request(ref request, KEYS_1_2, inout positions);
         return read_counter(ref request, ref positions, inout response);
-    } else if code == 0x21 {
+    } else if code == COMMAND_INCREMENT_COUNTER {
         attempt in_use();
         pairs = attempt index_request(ref request, KEY_1, inout positions);
         return increment_counter(ref request, ref positions, inout response);
-    } else if code == 0x22 {
+    } else if code == COMMAND_RAISE_COUNTER {
         attempt in_use();
         pairs = attempt index_request(ref request, KEYS_1_2, inout positions);
         return raise_counter(ref request, ref positions, inout response);
-    } else if code == 0x30 {
+    } else if code == COMMAND_SET_BACKEND_KEY {
         attempt provisioning();
         pairs = attempt index_request(ref request, KEY_1, inout positions);
         return set_backend_key(ref request, ref positions);
-    } else if code == 0x31 {
+    } else if code == COMMAND_LOCK {
         attempt provisioning();
         pairs = attempt index_request(ref request, NO_KEYS, inout positions);
         return lock();
-    } else if code == 0x32 {
+    } else if code == COMMAND_VERIFY_COMMAND {
         attempt in_use();
         pairs = attempt index_request(ref request, KEYS_1_2_3, inout positions);
         return verify_command(ref request, ref positions, inout response);
-    } else if code == 0x40 {
+    } else if code == COMMAND_READ_PCR {
         attempt in_use();
         pairs = attempt index_request(ref request, KEYS_1_2, inout positions);
         return read_pcr(ref request, ref positions, inout response);
-    } else if code == 0x41 {
+    } else if code == COMMAND_EXTEND_PCR {
         attempt in_use();
         pairs = attempt index_request(ref request, KEYS_1_2, inout positions);
         return extend_pcr(ref request, ref positions, inout response);
