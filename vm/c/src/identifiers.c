@@ -12,7 +12,7 @@
 int cl_find_operation(const cl_vm *vm, uint32_t id)
 {
 	for (int slot = 0; slot < (int)CL_OP_SLOTS; slot++) {
-		if (vm->op[slot].used && vm->op[slot].id == id) {
+		if (vm->operations[slot].used && vm->operations[slot].id == id) {
 			return slot;
 		}
 	}
@@ -73,21 +73,21 @@ int cl_require_operation(cl_vm *vm, uint32_t id, int *slot)
 
 void *cl_operation_context(cl_vm *vm, int slot)
 {
-	return vm->ops + (uint32_t)slot * CL_HAL_OP_CTX_SIZE;
+	return vm->operation_area + (uint32_t)slot * CL_HAL_OP_CTX_SIZE;
 }
 
 void cl_drop_operation(cl_vm *vm, int slot)
 {
 	/* The operation is gone either way. */
 	(void)cl_hal_op_abort(vm->hal, cl_operation_context(vm, slot));
-	memset(&vm->op[slot], 0, sizeof vm->op[slot]);
+	memset(&vm->operations[slot], 0, sizeof vm->operations[slot]);
 }
 
 /* Drops the operations whose lifetime is the command (VEX-48). */
 void cl_natives_end_command(cl_vm *vm)
 {
 	for (int slot = 0; slot < (int)CL_OP_SLOTS; slot++) {
-		if (vm->op[slot].used && vm->op[slot].lifetime == CL_LIFETIME_COMMAND) {
+		if (vm->operations[slot].used && vm->operations[slot].lifetime == CL_LIFETIME_COMMAND) {
 			cl_drop_operation(vm, slot);
 		}
 	}
@@ -96,7 +96,7 @@ void cl_natives_end_command(cl_vm *vm)
 void cl_natives_drop_session(cl_vm *vm)
 {
 	for (int slot = 0; slot < (int)CL_OP_SLOTS; slot++) {
-		if (vm->op[slot].used) {
+		if (vm->operations[slot].used) {
 			cl_drop_operation(vm, slot);
 		}
 	}

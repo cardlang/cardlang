@@ -47,7 +47,7 @@ static int begin(cl_vm *vm, uint32_t id, cl_op_purpose purpose, uint32_t key, ui
 
 	int slot = -1;
 	for (int i = 0; i < (int)CL_OP_SLOTS; i++) {
-		if (!vm->op[i].used) {
+		if (!vm->operations[i].used) {
 			slot = i;
 			break;
 		}
@@ -56,10 +56,10 @@ static int begin(cl_vm *vm, uint32_t id, cl_op_purpose purpose, uint32_t key, ui
 		return cl_error(CL_ERR_CAPACITY);
 	}
 	TRY(cl_status_result(cl_hal_op_begin(vm->hal, cl_operation_context(vm, slot), purpose, key, algorithm)));
-	vm->op[slot].used = 1;
-	vm->op[slot].id = id;
-	vm->op[slot].purpose = (uint8_t)purpose;
-	vm->op[slot].lifetime = (uint8_t)lifetime;
+	vm->operations[slot].used = 1;
+	vm->operations[slot].id = id;
+	vm->operations[slot].purpose = (uint8_t)purpose;
+	vm->operations[slot].lifetime = (uint8_t)lifetime;
 	return 0;
 }
 
@@ -113,15 +113,15 @@ static int finish(cl_vm *vm, cl_arguments *arguments, uint32_t *result)
 	finished.view = cl_take_view(arguments);
 	int slot;
 	TRY(cl_require_operation(vm, id, &slot));
-	if (vm->op[slot].purpose == CL_OP_VERIFY) {
+	if (vm->operations[slot].purpose == CL_OP_VERIFY) {
 		return cl_error(CL_ERR_INVALID_STATE);
 	}
-	uint32_t expected = vm->op[slot].purpose == CL_OP_SIGN ? ECDSA_SIGNATURE_SIZE : SHA256_SIZE;
+	uint32_t expected = vm->operations[slot].purpose == CL_OP_SIGN ? ECDSA_SIGNATURE_SIZE : SHA256_SIZE;
 	TRY(cl_open_output(vm, expected, &finished));
 	cl_status status = cl_hal_op_finish(vm->hal, cl_operation_context(vm, slot), &finished.descriptor, result);
 	TRY(cl_close_output(vm, &finished, status));
 	/* The finish erased the context (HAL-26). */
-	memset(&vm->op[slot], 0, sizeof vm->op[slot]);
+	memset(&vm->operations[slot], 0, sizeof vm->operations[slot]);
 	return 0;
 }
 
@@ -133,14 +133,14 @@ static int finish_verify(cl_vm *vm, cl_arguments *arguments, uint32_t *result)
 	int slot;
 	bool valid = false;
 	TRY(cl_require_operation(vm, id, &slot));
-	if (vm->op[slot].purpose != CL_OP_VERIFY) {
+	if (vm->operations[slot].purpose != CL_OP_VERIFY) {
 		return cl_error(CL_ERR_INVALID_STATE);
 	}
 	TRY(cl_open_input(vm, &signature));
 	TRY(cl_status_result(
 		cl_hal_op_finish_verify(vm->hal, cl_operation_context(vm, slot), &signature.descriptor, &valid)));
 	/* The finish erased the context (HAL-26). */
-	memset(&vm->op[slot], 0, sizeof vm->op[slot]);
+	memset(&vm->operations[slot], 0, sizeof vm->operations[slot]);
 	*result = valid;
 	return 0;
 }

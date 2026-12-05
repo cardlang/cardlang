@@ -2,7 +2,7 @@
 
 **Status: agreed on 2026-12-04.** `tests/c_style.py` checks them. All files have their layout. Those that don't follow the other rules yet are in a list there, and new files have to follow them.
 
-They apply to all C code of this repository: the VM, the HALs, the storage journal, the TF-M partitions and the C tests. Code from other projects isn't covered.
+They apply to all C code of this repository: the VM, the HALs, the storage journal and the TF-M partitions. The C tests in `vm/c/test/` only have their layout: their numbers are test data, and naming them wouldn't make the tests clearer. Code from other projects isn't covered.
 
 **The aim:** a C programmer who doesn't know the project can read a function from top to bottom once, and say what it does and how it fails. When a rule works against that aim in some place, the aim wins (CS-40).
 

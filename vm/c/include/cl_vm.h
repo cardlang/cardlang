@@ -19,47 +19,69 @@
 extern "C" {
 #endif
 
-/* ------------------------------------------------------------------ configuration (VEX-8) */
+/* Configuration (VEX-8). */
 
 typedef struct {
-	uint8_t *session; /* the SESSION area */
+	/* The SESSION area. */
+	uint8_t *session;
 	uint32_t session_size;
-	uint8_t *stack; /* the STACK area: frames and operand cells */
+	/* The STACK area: frames and operand cells. */
+	uint8_t *stack;
 	uint32_t stack_size;
-	uint32_t budget;   /* instructions per entry (VEX-42) */
-	uint8_t binding;   /* 1 ISO 7816, 2 raw (IMG-4) */
-	bool test_natives; /* a test build: the test-only catalog's natives from 0xF000 (V-33) */
-	void *ops;         /* the resource area: CL_OP_SLOTS operation contexts (HAL-27) */
-	uint32_t ops_size; /* at least CL_OP_SLOTS * CL_HAL_OP_CTX_SIZE, aligned to CL_HAL_OP_CTX_ALIGN */
+	/* Instructions per entry (VEX-42). */
+	uint32_t budget;
+	/* 1 ISO 7816, 2 raw (IMG-4). */
+	uint8_t binding;
+	/* A test build: the test-only catalog's natives from 0xF000 (V-33). */
+	bool test_natives;
+	/* The resource area: CL_OP_SLOTS operation contexts (HAL-27). */
+	void *ops;
+	/* At least CL_OP_SLOTS * CL_HAL_OP_CTX_SIZE, aligned to CL_HAL_OP_CTX_ALIGN. */
+	uint32_t ops_size;
 } cl_config;
 
-/* ------------------------------------------------------------------ loading (IMG-11) */
+/* Loading (IMG-11). */
 
 typedef enum {
 	CL_LOAD_OK = 0,
-	CL_LOAD_FORMAT,  /* magic or format version */
-	CL_LOAD_PROFILE, /* profile or binding */
-	CL_LOAD_LAYOUT,  /* image size, sections, entries or function table */
-	CL_LOAD_AREAS,   /* SESSION, STACK or the resource area too small */
-	CL_LOAD_STORAGE, /* PERSISTENT larger than the HAL's partition */
-	CL_LOAD_ATOMIC,  /* a static persistent destination above the atomic capacity */
-	CL_LOAD_NATIVE   /* an imported native the VM does not provide */
+	/* Magic or format version. */
+	CL_LOAD_FORMAT,
+	/* Profile or binding. */
+	CL_LOAD_PROFILE,
+	/* Image size, sections, entries or function table. */
+	CL_LOAD_LAYOUT,
+	/* SESSION, STACK or the resource area too small. */
+	CL_LOAD_AREAS,
+	/* PERSISTENT larger than the HAL's partition. */
+	CL_LOAD_STORAGE,
+	/* A static persistent destination above the atomic capacity. */
+	CL_LOAD_ATOMIC,
+	/* An imported native the VM does not provide. */
+	CL_LOAD_NATIVE
 } cl_load_status;
 
-/* ------------------------------------------------------------------ results (VEX-25) */
+/* Results (VEX-25). */
 
 typedef enum {
-	CL_RESULT_OK = 0, /* Ok; count is the payload, if has_count */
-	CL_RESULT_ERR,    /* Err; category and code */
-	CL_RESULT_TRAP,   /* a trap; code is the cl_trap kind (0 for an unavailable application, BP-55) */
-	CL_RESULT_NONE,   /* no result: a power loss or an uncontained failure (VEX-43) */
-	CL_RESULT_MISUSE  /* the platform called an entry in the wrong lifecycle state */
+	/* Ok; count is the payload, if has_count. */
+	CL_RESULT_OK = 0,
+	/* Err; category and code. */
+	CL_RESULT_ERR,
+	/* A trap; code is the cl_trap kind (0 for an unavailable application, BP-55). */
+	CL_RESULT_TRAP,
+	/* No result: a power loss or an uncontained failure (VEX-43). */
+	CL_RESULT_NONE,
+	/* The platform called an entry in the wrong lifecycle state. */
+	CL_RESULT_MISUSE
 } cl_result_kind;
 
 typedef struct {
-	uint8_t kind;     /* cl_result_kind */
-	uint8_t category; /* for Err: 1 application, 2 platform (BC-2) */
-	uint16_t code;    /* for Err: the error code; for a trap: the cl_trap kind */
+	/* A cl_result_kind. */
+	uint8_t kind;
+	/* For Err: 1 application, 2 platform (BC-2). */
+	uint8_t category;
+	/* For Err: the error code; for a trap: the cl_trap kind. */
+	uint16_t code;
 	bool has_count;
 	uint32_t count;
 } cl_result;
@@ -81,23 +103,34 @@ typedef enum {
 	CL_TRAP_VM
 } cl_trap;
 
-/* ------------------------------------------------------------------ the context (VEX-49) */
+/* The context (VEX-49). */
 
-#define CL_BOUNCE   128u /* the bounce buffer (V-22) */
-#define CL_OP_SLOTS 2u   /* multi-part operations at a time (BP-16) */
+/* The bounce buffer (V-22). */
+#define CL_BOUNCE   128u
+/* Multi-part operations at a time (BP-16). */
+#define CL_OP_SLOTS 2u
+/* The entry points: command, on_install, on_session_start, on_select. */
+#define CL_ENTRIES  4u
 
 /* One entry of the native library's operation table (HAL-26); its context is slot i of the resource area. */
 typedef struct {
 	uint32_t id;
-	uint8_t used, purpose, lifetime;
+	uint8_t used;
+	uint8_t purpose;
+	uint8_t lifetime;
 } cl_op;
 
 typedef struct cl_vm {
 	const uint8_t *image;
 	uint32_t image_size;
-	uint32_t code_off, code_size, const_off, const_size, func_off;
+	uint32_t code_off;
+	uint32_t code_size;
+	uint32_t const_off;
+	uint32_t const_size;
+	uint32_t func_off;
 	uint16_t func_count;
-	uint16_t entry[4]; /* command, on_install, on_session_start, on_select; 0xFFFF if absent */
+	/* The entry points' functions; 0xFFFF if absent. */
+	uint16_t entry[CL_ENTRIES];
 	uint8_t *session;
 	uint32_t session_size;
 	uint8_t *stack;
@@ -106,14 +139,20 @@ typedef struct cl_vm {
 	uint32_t request_len;
 	uint8_t *response;
 	uint32_t response_cap;
-	uint32_t pc, fp, sp;
+	uint32_t pc;
+	uint32_t fp;
+	uint32_t sp;
 	uint16_t out_code;
 	uint8_t out_cat;
-	uint8_t txn, atomic, state;
-	uint32_t budget, budget_cfg;
+	uint8_t txn;
+	uint8_t atomic;
+	uint8_t state;
+	uint32_t budget;
+	uint32_t budget_cfg;
 	cl_hal *hal;
-	uint8_t *ops; /* the resource area (HAL-27) */
-	cl_op op[CL_OP_SLOTS];
+	/* The resource area (HAL-27). */
+	uint8_t *operation_area;
+	cl_op operations[CL_OP_SLOTS];
 	uint8_t bounce[CL_BOUNCE];
 } cl_vm;
 
@@ -125,7 +164,7 @@ enum {
 	CL_STATE_UNAVAILABLE
 };
 
-/* ------------------------------------------------------------------ entry points (VEX-45) */
+/* Entry points (VEX-45). */
 
 /* The image's header (IMG-3): its size, and where the 32 bytes of the storage fingerprint are (IMG-14). */
 #define CL_IMAGE_HEADER      104u

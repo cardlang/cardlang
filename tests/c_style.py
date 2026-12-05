@@ -7,7 +7,8 @@
 3. The checks themselves: tests/testdata/c-style/good.c has no finding, and bad.c has those its functions are named after.
 
 A file that doesn't follow the rules yet is in NOT_YET, which excuses it from 2, not from 1. It's checked all the same: a
-file that has nothing left to fix must be taken off, so the list only gets shorter.
+file that has nothing left to fix must be taken off, so the list only gets shorter. The C tests, under LAYOUT_ONLY, are
+excused from 2 for good.
 
 Usage: uv run python -I tests/c_style.py . [--show FILE ...] [--fix-layout FILE ...]
 
@@ -26,14 +27,11 @@ from cardlang import layout
 from cardlang.harness import cvm_backend
 
 # The files that still have to be converted, by their paths from vm/.
-NOT_YET = {
-    "c/include/cl_vm.h",
-    "c/src/header_check.c",
-    "c/test/cvm.c",
-    "c/test/hal_check.c",
-    "c/test/hal_check.h",
-    "c/test/hal_check_host.c",
-}
+NOT_YET = set()
+
+# The C tests only have to be laid out (vm/c-style.md): their numbers are test data, and the rules wouldn't make them
+# clearer.
+LAYOUT_ONLY = ("c/test/",)
 
 # The rule behind each check of clang-tidy.
 TIDY_RULES = {
@@ -310,10 +308,13 @@ def check_files(check, pool):
 
     have_mbedtls = mbedtls().exists()
     checked = {n: p for n, p in files.items()
-               if n.startswith(("c/", *TFM_CHECKED)) and (have_mbedtls or not needs_mbedtls(n))}
+               if n.startswith(("c/", *TFM_CHECKED)) and not n.startswith(LAYOUT_ONLY)
+               and (have_mbedtls or not needs_mbedtls(n))}
     found = findings(list(checked.values()), pool)
     for name, path in files.items():
         if name not in checked:
+            if name.startswith(LAYOUT_ONLY):
+                continue
             if name.startswith(("c/", *TFM_CHECKED)):
                 print(f"SKIP {name} | it needs the headers of Mbed TLS: {cvm_backend.BUILD_HINT}")
             else:

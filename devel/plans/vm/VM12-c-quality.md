@@ -166,3 +166,10 @@ The figures are against the code before this step, and the speed against it too,
 - **clang-tidy checks all of TF-M's code now,** with stand-ins for the headers of TF-M, CMSIS's drivers and the platform.
 - **What it costs:** nothing. The three files are the same size in the smallest firmware, and 12 bytes smaller in the test build.
 - **The checks:** the quick run, and on TF-M both firmwares with all of their checks. The partition used at most 1,424 of its 8,192 bytes of stack.
+
+**Step 8, second half, 2026-12-05: done.** The user decided that the C tests only keep their layout: `hal_check.c` alone had about 390 findings, nearly all short names and the numbers of its test inputs, and naming those wouldn't make the check clearer. `c_style.py` excuses `vm/c/test/` from the rules for good (`LAYOUT_ONLY`), and `vm/c-style.md` says so. The fields `ptr`, `len`, `cap` and `ctx` of the HAL's views keep their names too, also by the user's decision: the rules accept them, and renaming them would touch about 20 files and the Python side.
+
+- **`cl_vm.h`:** its comments stand above their code, each struct member has its own line, and the four entry points are `CL_ENTRIES`. The operation table is `operations` and the resource area `operation_area`, in the VM's code too. `cl_vm_load`'s definition names its parameter `config`, as the header does.
+- **`header_check.c`** pins the values that the interface documents, so its numbers stay as they are, in a marked exception.
+- **The proof:** the machine code is the same on the host, Cortex-M4 and Cortex-M0+, and the full run passes.
+- **No file is in `NOT_YET` any more.** Step 9 removes the list.

@@ -209,21 +209,21 @@ static cl_load_status check_image(cl_vm *vm, const cl_config *cfg, const uint8_t
 	return has_ordered_functions(vm) ? CL_LOAD_OK : CL_LOAD_LAYOUT;
 }
 
-cl_load_status cl_vm_load(cl_vm *vm, const cl_config *cfg, const uint8_t *image, uint32_t size, cl_hal *hal)
+cl_load_status cl_vm_load(cl_vm *vm, const cl_config *config, const uint8_t *image, uint32_t size, cl_hal *hal)
 {
 	memset(vm, 0, sizeof *vm);
-	cl_load_status status = check_image(vm, cfg, image, size, hal);
+	cl_load_status status = check_image(vm, config, image, size, hal);
 	if (status != CL_LOAD_OK) {
 		return status;
 	}
-	vm->session = cfg->session;
+	vm->session = config->session;
 	vm->session_size = cl_get_le32(image + HEADER_SESSION_SIZE);
-	vm->stack = cfg->stack;
-	vm->stack_size = cfg->stack_size;
-	vm->budget_cfg = cfg->budget;
+	vm->stack = config->stack;
+	vm->stack_size = config->stack_size;
+	vm->budget_cfg = config->budget;
 	vm->hal = hal;
-	vm->ops = (uint8_t *)cfg->ops;
-	memset(vm->ops, 0, CL_OP_SLOTS * CL_HAL_OP_CTX_SIZE);
+	vm->operation_area = (uint8_t *)config->ops;
+	memset(vm->operation_area, 0, CL_OP_SLOTS * CL_HAL_OP_CTX_SIZE);
 	vm->state = CL_STATE_NOT_INSTALLED;
 	return CL_LOAD_OK;
 }
