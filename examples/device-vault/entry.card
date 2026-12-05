@@ -19,16 +19,17 @@ function in_use() {
     return Ok();
 }
 
-// getInfo: {1: version, 2: locked, 3: signature count, 4: number of counters}.
+// getInfo: {1: version, 2: locked, 3: signature count, 4: number of counters, 5: number of PCRs}.
 function get_info(response: inout u8[]) -> u32 {
-    require response.length >= 28 else VaultError.ResponseTooSmall;
-    var at: u32 = attempt write_map(4, inout response[0..response.length]);
+    require response.length >= 30 else VaultError.ResponseTooSmall;
+    var at: u32 = attempt write_map(5, inout response[0..response.length]);
     at += attempt card.cbor.write_head(CborMajor.Unsigned, 1, inout response[at..response.length]);
     at += attempt card.cbor.write_string(CborMajor.Text, ref VERSION, inout response[at..response.length]);
     at += attempt card.cbor.write_head(CborMajor.Unsigned, 2, inout response[at..response.length]);
     at += attempt card.cbor.write_bool(locked, inout response[at..response.length]);
     at += attempt write_unsigned(3, signatures, inout response[at..response.length]);
     at += attempt write_unsigned(4, COUNTERS, inout response[at..response.length]);
+    at += attempt write_unsigned(5, PCRS, inout response[at..response.length]);
     return Ok(at);
 }
 
@@ -63,7 +64,7 @@ command process(request: ref u8[], response: inout u8[]) -> u32 {
         return attest(ref request, ref positions, inout response);
     } else if code == 0x10 {
         attempt in_use();
-        pairs = attempt index_request(ref request, KEYS_1_2, inout positions);
+        pairs = attempt index_request(ref request, KEYS_1_2_3, inout positions);
         return seal(ref request, ref positions, inout response);
     } else if code == 0x11 {
         attempt in_use();
@@ -71,7 +72,7 @@ command process(request: ref u8[], response: inout u8[]) -> u32 {
         return unseal(ref request, ref positions, inout response);
     } else if code == 0x20 {
         attempt in_use();
-        pairs = attempt index_request(ref request, KEY_1, inout positions);
+        pairs = attempt index_request(ref request, KEYS_1_2, inout positions);
         return read_counter(ref request, ref positions, inout response);
     } else if code == 0x21 {
         attempt in_use();
@@ -93,6 +94,14 @@ command process(request: ref u8[], response: inout u8[]) -> u32 {
         attempt in_use();
         pairs = attempt index_request(ref request, KEYS_1_2_3, inout positions);
         return verify_command(ref request, ref positions, inout response);
+    } else if code == 0x40 {
+        attempt in_use();
+        pairs = attempt index_request(ref request, KEYS_1_2, inout positions);
+        return read_pcr(ref request, ref positions, inout response);
+    } else if code == 0x41 {
+        attempt in_use();
+        pairs = attempt index_request(ref request, KEYS_1_2, inout positions);
+        return extend_pcr(ref request, ref positions, inout response);
     }
     return Err(VaultError.UnsupportedCommand);
 }

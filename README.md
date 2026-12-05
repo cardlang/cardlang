@@ -82,7 +82,7 @@ Download `cardlang-<version>.vsix` from the [latest release of the extension](ht
 | [`examples/`](examples/README.md) | The example applets, each self-contained, with its sources, scenarios, its own checker and a README |
 | [`examples/fido2/`](examples/fido2/README.md) | a FIDO2 (CTAP 2.0) authenticator, with PIN protocols two and one |
 | [`examples/piv/`](examples/piv/README.md) | a PIV card application (NIST SP 800-73-5, contact-interface subset) |
-| [`examples/device-vault/`](examples/device-vault/README.md) | a device vault for a microcontroller's firmware: a device key, sealed storage, monotonic counters and signed commands |
+| [`examples/device-vault/`](examples/device-vault/README.md) | a device vault for a microcontroller's firmware: a device key, sealed storage, monotonic counters, measured boot, attested reads and signed commands |
 | [`src/cardlang/`](src/cardlang/README.md) | The Python toolchain, one package installed by `uv sync`: the reference checkers (the front end), the compiler, the reference interpreter, the Python VM, the harness, the virtual card that puts applets behind a smart card reader, the command line `clc`, the language server and the debug adapter |
 | [`tests/`](tests/README.md) | `run_checks.py`, and the checks of the tools and of the definition |
 | [`editors/`](editors/README.md) | The VS Code extension, in `editors/vscode/` |

@@ -119,7 +119,7 @@ function sign(request: ref u8[], positions: ref u32[], response: inout u8[]) -> 
 // attest {1: a nonce of 16 to 64 bytes}: {1: the DER signature, 2: the signature count it signs}. The message signed
 // is the attestation label, the nonce, and the count, so an attestation can't pass for a signature over a digest.
 function attest(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
-    var nonce: Span = attempt read_string(ref request, positions[1], CborMajor.Bytes, 16, 64);
+    var nonce: Span = attempt read_string(ref request, positions[1], CborMajor.Bytes, MIN_NONCE, MAX_NONCE);
     require response.length >= 82 else VaultError.ResponseTooSmall;
     var next: u32 = attempt next_signature();
     var message: u8[99];
@@ -135,5 +135,30 @@ function attest(request: ref u8[], positions: ref u32[], response: inout u8[]) -
     var at: u32 = attempt write_map(2, inout response[0..response.length]);
     at += attempt write_bytes(1, ref signature[0..length], inout response[at..response.length]);
     at += attempt write_unsigned(2, next, inout response[at..response.length]);
+    return Ok(at);
+}
+
+// The attestation of a read: writes `2: the DER signature, 3: the signature count it signs` to `out`, which the
+// caller has checked has room for 81 bytes. The message signed is the read label, the kind of value read, its
+// number, the value, the nonce and the count. Counted, like every signature.
+function read_attestation(kind: u8, number: u32, value: ref u8[], nonce: ref u8[], out: inout u8[]) -> u32 {
+    var next: u32 = attempt next_signature();
+    var message: u8[131];
+    message[0..29] = READ_LABEL;
+    message[29] = kind;
+    message[30] = truncate<u8>(number);
+    var end: u32 = 31 + value.length;
+    message[31..end] = value;
+    message[end..end + nonce.length] = nonce;
+    end += nonce.length;
+    message[end..end + 4] = encode_be(next);
+    end += 4;
+    var raw: u8[64];
+    var n: u32 = attempt card.crypto.sign(DEVICE_KEY, SignatureAlgorithm.EcdsaP256Sha256, ref message[0..end], inout raw);
+    var signature: u8[72];
+    var length: u32 = attempt der_signature(ref raw, inout signature);
+    signatures = next;
+    var at: u32 = attempt write_bytes(2, ref signature[0..length], inout out[0..out.length]);
+    at += attempt write_unsigned(3, next, inout out[at..out.length]);
     return Ok(at);
 }
