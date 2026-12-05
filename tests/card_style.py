@@ -24,10 +24,6 @@ SAMPLES = layout.at().tests / "testdata" / "card-style"
 
 # The files that still have to be converted, by their paths from examples/.
 NOT_YET = {
-    "device-vault/commands.card",
-    "device-vault/entry.card",
-    "device-vault/identity.card",
-    "device-vault/seal.card",
     "fido2/cbor.card",
     "fido2/constants.card",
     "fido2/credentials.card",

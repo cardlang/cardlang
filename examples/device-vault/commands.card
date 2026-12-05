@@ -76,6 +76,29 @@ function lock() -> u32 {
     return Ok(0);
 }
 
+// Fails unless `der` is the backend's signature of the command message for the payload and the
+// sequence number. The message is never copied into one buffer: it goes to the check in parts.
+function check_command_signature(payload: ref u8[], sequence: u32, der: ref u8[]) {
+    var raw: u8[RAW_SIGNATURE_LENGTH];
+    attempt raw_signature(ref der, inout raw);
+    var point: u8[POINT_LENGTH];
+    var point_length: u32 = attempt card.key.export_public(DEVICE_KEY, inout point);
+    var number: u8[NUMBER_LENGTH] = encode_be(sequence);
+    attempt card.crypto.begin_verify(
+        COMMAND_CHECK,
+        BACKEND_KEY,
+        SignatureAlgorithm.EcdsaP256Sha256,
+        OperationLifetime.Command,
+    );
+    attempt card.crypto.update(COMMAND_CHECK, ref COMMAND_LABEL);
+    attempt card.crypto.update(COMMAND_CHECK, ref point);
+    attempt card.crypto.update(COMMAND_CHECK, ref number);
+    attempt card.crypto.update(COMMAND_CHECK, ref payload);
+    var valid: bool = attempt card.crypto.finish_verify(COMMAND_CHECK, ref raw);
+    require valid else VaultError.BadSignature;
+    return Ok();
+}
+
 // verifyCommand {1: payload, 2: sequence number, 3: DER signature}: {1: SHA-256 of the payload}.
 function verify_command(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
     var payload: Span = attempt read_string(
@@ -94,26 +117,11 @@ function verify_command(request: ref u8[], positions: ref u32[], response: inout
         MAX_DER_SIGNATURE,
     );
     require response.length >= VERIFY_RESPONSE_SIZE else VaultError.ResponseTooSmall;
-    var raw: u8[RAW_SIGNATURE_LENGTH];
-    attempt raw_signature(ref request[der.start..der.start + der.length], inout raw);
-    var point: u8[POINT_LENGTH];
-    var point_length: u32 = attempt card.key.export_public(DEVICE_KEY, inout point);
-    var number: u8[NUMBER_LENGTH] = encode_be(sequence);
-    attempt card.crypto.begin_verify(
-        COMMAND_CHECK,
-        BACKEND_KEY,
-        SignatureAlgorithm.EcdsaP256Sha256,
-        OperationLifetime.Command,
-    );
-    attempt card.crypto.update(COMMAND_CHECK, ref COMMAND_LABEL);
-    attempt card.crypto.update(COMMAND_CHECK, ref point);
-    attempt card.crypto.update(COMMAND_CHECK, ref number);
-    attempt card.crypto.update(
-        COMMAND_CHECK,
+    attempt check_command_signature(
         ref request[payload.start..payload.start + payload.length],
+        sequence,
+        ref request[der.start..der.start + der.length],
     );
-    var valid: bool = attempt card.crypto.finish_verify(COMMAND_CHECK, ref raw);
-    require valid else VaultError.BadSignature;
     require sequence > last_sequence else VaultError.Replayed;
     last_sequence = sequence;
     var written: u32 = attempt write_map(1, inout response[0..response.length]);

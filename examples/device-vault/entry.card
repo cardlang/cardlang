@@ -91,10 +91,35 @@ function get_info(response: inout u8[]) -> u32 {
     return Ok(written);
 }
 
+// The groups of commands: the high four bits of a command's byte.
+const GROUP_SHIFT: u8 = 4;
+const GROUP_IDENTITY: u8 = 0x0;
+const GROUP_SEALING: u8 = 0x1;
+const GROUP_COUNTERS: u8 = 0x2;
+const GROUP_BACKEND: u8 = 0x3;
+const GROUP_PCRS: u8 = 0x4;
+
 // Runs the command named by the request's first byte, with the keys its map may have.
 command process(request: ref u8[], response: inout u8[]) -> u32 {
     require request.length >= 1 else VaultError.Malformed;
     var code: u8 = request[0];
+    var group: u8 = code >> GROUP_SHIFT;
+    if group == GROUP_IDENTITY {
+        return identity_command(code, ref request, inout response);
+    } else if group == GROUP_SEALING {
+        return sealing_command(code, ref request, inout response);
+    } else if group == GROUP_COUNTERS {
+        return counter_command(code, ref request, inout response);
+    } else if group == GROUP_BACKEND {
+        return backend_command(code, ref request, inout response);
+    } else if group == GROUP_PCRS {
+        return pcr_command(code, ref request, inout response);
+    }
+    return Err(VaultError.UnsupportedCommand);
+}
+
+// getInfo, getPublicKey, makeCsr, sign and attest.
+function identity_command(code: u8, request: ref u8[], response: inout u8[]) -> u32 {
     var positions: u32[REQUEST_KEYS];
     var pairs: u32 = 0;
     if code == COMMAND_GET_INFO {
@@ -115,7 +140,15 @@ command process(request: ref u8[], response: inout u8[]) -> u32 {
         attempt in_use();
         pairs = attempt index_request(ref request, KEY_1, inout positions);
         return attest(ref request, ref positions, inout response);
-    } else if code == COMMAND_SEAL {
+    }
+    return Err(VaultError.UnsupportedCommand);
+}
+
+// seal and unseal.
+function sealing_command(code: u8, request: ref u8[], response: inout u8[]) -> u32 {
+    var positions: u32[REQUEST_KEYS];
+    var pairs: u32 = 0;
+    if code == COMMAND_SEAL {
         attempt in_use();
         pairs = attempt index_request(ref request, KEYS_1_2_3, inout positions);
         return seal(ref request, ref positions, inout response);
@@ -123,7 +156,15 @@ command process(request: ref u8[], response: inout u8[]) -> u32 {
         attempt in_use();
         pairs = attempt index_request(ref request, KEY_1, inout positions);
         return unseal(ref request, ref positions, inout response);
-    } else if code == COMMAND_READ_COUNTER {
+    }
+    return Err(VaultError.UnsupportedCommand);
+}
+
+// readCounter, incrementCounter and raiseCounter.
+function counter_command(code: u8, request: ref u8[], response: inout u8[]) -> u32 {
+    var positions: u32[REQUEST_KEYS];
+    var pairs: u32 = 0;
+    if code == COMMAND_READ_COUNTER {
         attempt in_use();
         pairs = attempt index_request(ref request, KEYS_1_2, inout positions);
         return read_counter(ref request, ref positions, inout response);
@@ -135,7 +176,15 @@ command process(request: ref u8[], response: inout u8[]) -> u32 {
         attempt in_use();
         pairs = attempt index_request(ref request, KEYS_1_2, inout positions);
         return raise_counter(ref request, ref positions, inout response);
-    } else if code == COMMAND_SET_BACKEND_KEY {
+    }
+    return Err(VaultError.UnsupportedCommand);
+}
+
+// setBackendKey, lock and verifyCommand.
+function backend_command(code: u8, request: ref u8[], response: inout u8[]) -> u32 {
+    var positions: u32[REQUEST_KEYS];
+    var pairs: u32 = 0;
+    if code == COMMAND_SET_BACKEND_KEY {
         attempt provisioning();
         pairs = attempt index_request(ref request, KEY_1, inout positions);
         return set_backend_key(ref request, ref positions);
@@ -147,7 +196,15 @@ command process(request: ref u8[], response: inout u8[]) -> u32 {
         attempt in_use();
         pairs = attempt index_request(ref request, KEYS_1_2_3, inout positions);
         return verify_command(ref request, ref positions, inout response);
-    } else if code == COMMAND_READ_PCR {
+    }
+    return Err(VaultError.UnsupportedCommand);
+}
+
+// readPcr and extendPcr.
+function pcr_command(code: u8, request: ref u8[], response: inout u8[]) -> u32 {
+    var positions: u32[REQUEST_KEYS];
+    var pairs: u32 = 0;
+    if code == COMMAND_READ_PCR {
         attempt in_use();
         pairs = attempt index_request(ref request, KEYS_1_2, inout positions);
         return read_pcr(ref request, ref positions, inout response);

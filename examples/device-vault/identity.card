@@ -1,58 +1,9 @@
 // The device's identity: its P-256 key, generated at installation, which never leaves the vault.
-// The normal world gets its public key, a certificate signing request for it, signatures over
-// digests (a TLS client's handshake) and signed attestations of a server's nonce. Every signature
-// counts.
-
-// DER encodings the certificate signing request needs (RFC 2986, RFC 5480).
-const VERSION_ZERO_LENGTH: u32 = 3;
-const VERSION_ZERO: u8[VERSION_ZERO_LENGTH] = [0x02, 0x01, 0x00];
-const OID_COMMON_NAME_LENGTH: u32 = 5;
-const OID_COMMON_NAME: u8[OID_COMMON_NAME_LENGTH] = [0x06, 0x03, 0x55, 0x04, 0x03];
-const P256_ALGORITHM_LENGTH: u32 = 21;
-const P256_ALGORITHM: u8[P256_ALGORITHM_LENGTH] = [
-    0x30, 0x13, 0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01,
-    0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07,
-];
-const ECDSA_SHA256_LENGTH: u32 = 12;
-const ECDSA_SHA256: u8[ECDSA_SHA256_LENGTH] = [
-    0x30, 0x0A, 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02,
-];
-const NO_ATTRIBUTES_LENGTH: u32 = 2;
-const NO_ATTRIBUTES: u8[NO_ATTRIBUTES_LENGTH] = [0xA0, 0x00];
-const MAX_NAME: u32 = 64;
-// The first byte of a BIT STRING's content: no unused bits.
-const NO_UNUSED_BITS: u8 = 0x00;
-const UNUSED_BITS_LENGTH: u32 = 1;
-
-// The sizes of DER heads: two bytes for content of up to 127 bytes, three up to 255, four above.
-const SHORT_HEAD: u32 = 2;
-const LONG_HEAD: u32 = 3;
-const LONGER_HEAD: u32 = 4;
-const SHORT_LENGTH_MAX: u32 = 128;
-const LONG_LENGTH_MAX: u32 = 256;
-
-// The lengths of the CertificationRequestInfo's parts, less the common name's bytes. A name has at
-// most MAX_NAME bytes, so the heads inside the subject are short.
-// AttributeTypeAndValue: the OID and the name's UTF8String head.
-const ATTRIBUTE_FIXED: u32 = OID_COMMON_NAME_LENGTH + SHORT_HEAD;
-// RelativeDistinguishedName: the SET around it.
-const NAME_SET_FIXED: u32 = ATTRIBUTE_FIXED + SHORT_HEAD;
-// Name: the SEQUENCE around that.
-const SUBJECT_FIXED: u32 = NAME_SET_FIXED + SHORT_HEAD;
-// SubjectPublicKeyInfo's BIT STRING, and its whole content.
-const KEY_BITS_LENGTH: u32 = UNUSED_BITS_LENGTH + POINT_LENGTH;
-const KEY_INFO_LENGTH: u32 = P256_ALGORITHM_LENGTH + SHORT_HEAD + KEY_BITS_LENGTH;
-// The CertificationRequestInfo's content: version, subject, key and attributes.
-const INFO_FIXED: u32 = VERSION_ZERO_LENGTH + SHORT_HEAD + SUBJECT_FIXED + SHORT_HEAD
-    + KEY_INFO_LENGTH + NO_ATTRIBUTES_LENGTH;
-// The longest CertificationRequestInfo, with its head.
-const MAX_INFO_LENGTH: u32 = LONG_HEAD + INFO_FIXED + MAX_NAME;
-// The signature's BIT STRING head and its first byte.
-const SIGNATURE_BITS_FIXED: u32 = SHORT_HEAD + UNUSED_BITS_LENGTH;
+// The normal world gets its public key, a certificate signing request for it (csr.card),
+// signatures over digests (a TLS client's handshake) and signed attestations of a server's nonce.
+// Every signature counts.
 
 // The keys of the requests and answers.
-const CSR_NAME: u32 = 1;
-const CSR_VALUE: u32 = 1;
 const PUBLIC_POINT: u32 = 1;
 const SIGN_DIGEST: u32 = 1;
 const SIGN_SIGNATURE: u32 = 1;
@@ -79,42 +30,6 @@ const READ_NUMBER_AT: u32 = READ_KIND_AT + 1;
 const READ_VALUE_AT: u32 = READ_NUMBER_AT + 1;
 const MAX_READ_MESSAGE: u32 = READ_VALUE_AT + PCR_LENGTH + MAX_NONCE + NUMBER_LENGTH;
 
-// The size of a DER head for content of `length` bytes.
-function der_head_size(length: u32) -> u32 {
-    if length < SHORT_LENGTH_MAX {
-        return Ok(SHORT_HEAD);
-    } else if length < LONG_LENGTH_MAX {
-        return Ok(LONG_HEAD);
-    }
-    return Ok(LONGER_HEAD);
-}
-
-// Write the DER form of a raw ECDSA signature r || s (profile BP-45).
-function der_signature(raw: ref u8[], out: inout u8[]) -> u32 {
-    var r_size: u32 = attempt card.der.integer_size(ref raw[0..SCALAR_LENGTH]);
-    var s_size: u32 = attempt card.der.integer_size(ref raw[SCALAR_LENGTH..RAW_SIGNATURE_LENGTH]);
-    var written: u32 = attempt card.der.write_head(
-        DER_SEQUENCE,
-        r_size + s_size,
-        inout out[0..out.length],
-    );
-    written += attempt card.der.write_integer(
-        ref raw[0..SCALAR_LENGTH],
-        inout out[written..out.length],
-    );
-    written += attempt card.der.write_integer(
-        ref raw[SCALAR_LENGTH..RAW_SIGNATURE_LENGTH],
-        inout out[written..out.length],
-    );
-    return Ok(written);
-}
-
-// Count one more signature, without storing it yet: the caller stores it once the signature
-// exists.
-function next_signature() -> u32 {
-    return Ok(attempt checked_add(signatures, 1) else VaultError.CounterExhausted);
-}
-
 // getPublicKey: {1: the 65-byte point}.
 function get_public_key(response: inout u8[]) -> u32 {
     var point: u8[POINT_LENGTH];
@@ -126,121 +41,6 @@ function get_public_key(response: inout u8[]) -> u32 {
         ref point,
         inout response[written..response.length],
     );
-    return Ok(written);
-}
-
-// The CertificationRequestInfo of the device key with a subject of one common name, written to
-// `info`.
-function request_info(name: ref u8[], info: inout u8[]) -> u32 {
-    var name_length: u32 = name.length;
-    var written: u32 = attempt card.der.write_head(
-        DER_SEQUENCE,
-        INFO_FIXED + name_length,
-        inout info[0..info.length],
-    );
-    info[written..written + VERSION_ZERO_LENGTH] = VERSION_ZERO;
-    written += VERSION_ZERO_LENGTH;
-    written += attempt card.der.write_head(
-        DER_SEQUENCE,
-        SUBJECT_FIXED + name_length,
-        inout info[written..info.length],
-    );
-    written += attempt card.der.write_head(
-        DER_SET,
-        NAME_SET_FIXED + name_length,
-        inout info[written..info.length],
-    );
-    written += attempt card.der.write_head(
-        DER_SEQUENCE,
-        ATTRIBUTE_FIXED + name_length,
-        inout info[written..info.length],
-    );
-    info[written..written + OID_COMMON_NAME_LENGTH] = OID_COMMON_NAME;
-    written += OID_COMMON_NAME_LENGTH;
-    written += attempt card.der.write_head(
-        DER_UTF8_STRING,
-        name_length,
-        inout info[written..info.length],
-    );
-    info[written..written + name_length] = name;
-    written += name_length;
-    written += attempt card.der.write_head(
-        DER_SEQUENCE,
-        KEY_INFO_LENGTH,
-        inout info[written..info.length],
-    );
-    info[written..written + P256_ALGORITHM_LENGTH] = P256_ALGORITHM;
-    written += P256_ALGORITHM_LENGTH;
-    written += attempt card.der.write_head(
-        DER_BIT_STRING,
-        KEY_BITS_LENGTH,
-        inout info[written..info.length],
-    );
-    info[written] = NO_UNUSED_BITS;
-    written += 1;
-    written += attempt card.key.export_public(
-        DEVICE_KEY,
-        inout info[written..written + POINT_LENGTH],
-    );
-    info[written..written + NO_ATTRIBUTES_LENGTH] = NO_ATTRIBUTES;
-    written += NO_ATTRIBUTES_LENGTH;
-    return Ok(written);
-}
-
-// makeCsr {1: common name}: {1: a PKCS#10 certificate signing request for the device key, in DER}.
-function make_csr(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
-    var name: Span = attempt read_string(
-        ref request,
-        positions[CSR_NAME],
-        CborMajor.Text,
-        1,
-        MAX_NAME,
-    );
-    var info: u8[MAX_INFO_LENGTH];
-    var info_length: u32 = attempt request_info(
-        ref request[name.start..name.start + name.length],
-        inout info,
-    );
-    var raw: u8[RAW_SIGNATURE_LENGTH];
-    var raw_length: u32 = attempt card.crypto.sign(
-        DEVICE_KEY,
-        SignatureAlgorithm.EcdsaP256Sha256,
-        ref info[0..info_length],
-        inout raw,
-    );
-    var signature: u8[MAX_DER_SIGNATURE];
-    var signature_length: u32 = attempt der_signature(ref raw, inout signature);
-    var content: u32 =
-        (info_length + ECDSA_SHA256_LENGTH) + (signature_length + SIGNATURE_BITS_FIXED);
-    var head: u32 = attempt der_head_size(content);
-    var csr_length: u32 = head + content;
-    var cbor_head: u32 = attempt bytes_head_size(csr_length);
-    require response.length >= ((ANSWER_HEAD + cbor_head) + csr_length)
-        else VaultError.ResponseTooSmall;
-    var written: u32 = attempt write_map(1, inout response[0..response.length]);
-    written += attempt write_bytes_head(
-        CSR_VALUE,
-        csr_length,
-        inout response[written..response.length],
-    );
-    written += attempt card.der.write_head(
-        DER_SEQUENCE,
-        content,
-        inout response[written..response.length],
-    );
-    response[written..written + info_length] = info[0..info_length];
-    written += info_length;
-    response[written..written + ECDSA_SHA256_LENGTH] = ECDSA_SHA256;
-    written += ECDSA_SHA256_LENGTH;
-    written += attempt card.der.write_head(
-        DER_BIT_STRING,
-        signature_length + UNUSED_BITS_LENGTH,
-        inout response[written..response.length],
-    );
-    response[written] = NO_UNUSED_BITS;
-    written += 1;
-    response[written..written + signature_length] = signature[0..signature_length];
-    written += signature_length;
     return Ok(written);
 }
 
@@ -293,15 +93,8 @@ function attest(request: ref u8[], positions: ref u32[], response: inout u8[]) -
         request[nonce.start..nonce.start + nonce.length];
     var end: u32 = ATTEST_FIXED + nonce.length;
     message[ATTEST_LABEL_LENGTH + nonce.length..end] = encode_be(next);
-    var raw: u8[RAW_SIGNATURE_LENGTH];
-    var raw_length: u32 = attempt card.crypto.sign(
-        DEVICE_KEY,
-        SignatureAlgorithm.EcdsaP256Sha256,
-        ref message[0..end],
-        inout raw,
-    );
     var signature: u8[MAX_DER_SIGNATURE];
-    var length: u32 = attempt der_signature(ref raw, inout signature);
+    var length: u32 = attempt sign_der(ref message[0..end], inout signature);
     signatures = next;
     var written: u32 = attempt write_map(ATTEST_PAIRS, inout response[0..response.length]);
     written += attempt write_bytes(
@@ -335,15 +128,8 @@ function read_attestation(
     end += nonce.length;
     message[end..end + NUMBER_LENGTH] = encode_be(next);
     end += NUMBER_LENGTH;
-    var raw: u8[RAW_SIGNATURE_LENGTH];
-    var raw_length: u32 = attempt card.crypto.sign(
-        DEVICE_KEY,
-        SignatureAlgorithm.EcdsaP256Sha256,
-        ref message[0..end],
-        inout raw,
-    );
     var signature: u8[MAX_DER_SIGNATURE];
-    var length: u32 = attempt der_signature(ref raw, inout signature);
+    var length: u32 = attempt sign_der(ref message[0..end], inout signature);
     signatures = next;
     var written: u32 = attempt write_bytes(
         READ_SIGNATURE,
@@ -351,5 +137,43 @@ function read_attestation(
         inout out[0..out.length],
     );
     written += attempt write_unsigned(READ_COUNT, next, inout out[written..out.length]);
+    return Ok(written);
+}
+
+// Count one more signature, without storing it yet: the caller stores it once the signature
+// exists.
+function next_signature() -> u32 {
+    return Ok(attempt checked_add(signatures, 1) else VaultError.CounterExhausted);
+}
+
+// Signs a message with the device key, and writes the signature in DER to `out`; its length.
+function sign_der(message: ref u8[], out: inout u8[]) -> u32 {
+    var raw: u8[RAW_SIGNATURE_LENGTH];
+    var raw_length: u32 = attempt card.crypto.sign(
+        DEVICE_KEY,
+        SignatureAlgorithm.EcdsaP256Sha256,
+        ref message,
+        inout raw,
+    );
+    return der_signature(ref raw, inout out);
+}
+
+// Write the DER form of a raw ECDSA signature r || s (profile BP-45).
+function der_signature(raw: ref u8[], out: inout u8[]) -> u32 {
+    var r_size: u32 = attempt card.der.integer_size(ref raw[0..SCALAR_LENGTH]);
+    var s_size: u32 = attempt card.der.integer_size(ref raw[SCALAR_LENGTH..RAW_SIGNATURE_LENGTH]);
+    var written: u32 = attempt card.der.write_head(
+        DER_SEQUENCE,
+        r_size + s_size,
+        inout out[0..out.length],
+    );
+    written += attempt card.der.write_integer(
+        ref raw[0..SCALAR_LENGTH],
+        inout out[written..out.length],
+    );
+    written += attempt card.der.write_integer(
+        ref raw[SCALAR_LENGTH..RAW_SIGNATURE_LENGTH],
+        inout out[written..out.length],
+    );
     return Ok(written);
 }

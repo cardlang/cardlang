@@ -55,3 +55,15 @@ Each applet is two commits: names, constants, comments and layout, proven by the
 - **The samples:** `good.card` has no finding, with one exception excused; `bad.card` breaks each of the 16 rules the check knows. The comments of `bad.card` at first read as exceptions, `// AS-2: a body of…`, and excused what they described: they now say "Breaks AS-2".
 - **`devel/measure/same_image.py`** compares each applet's `--no-debug` image at a commit and in the working tree. Writing `0x9A + 0` for a constant leaves the image the same, and `0x9A + 1` is found.
 - **Left to the reader:** AS-1, 4, 10, 13, 16, 17 and 19 to 25, and most of AS-12, the spaces inside a line.
+
+**Step 2, the device vault, 2026-12-05: done, for the user to judge.** Every file follows the rules with no exception.
+- **The rename pass** gives the same image, byte for byte: the command bytes, the keys of every request and answer, the sizes of answers, the blob's offsets and the DER of the certificate request have names, and `at` and `n` became `written`, `offset` and names of what they hold. Long calls have one argument per line.
+- **Found on the way:** the compiler folds arithmetic between constants in a declaration, but not in an expression. `input[PCR_LENGTH..PCR_LENGTH + DIGEST_LENGTH]` made the image 4 bytes longer, so the sum became a constant of its own. Folding it in the compiler would be a small optimisation.
+- **The structure pass:**
+  - `process` dispatches on the command's high four bits to five groups of two to five commands.
+  - The certificate request is a file of its own, `csr.card`, in four functions.
+  - `sign_der` signs a message and writes the signature in DER, for the request, attest and attested reads, which each did it themselves.
+  - `verify_command`, `seal` and `unseal` each give a step to a function: the signature's check, the blob's header and its writing, and the header's check and the decryption.
+  - The language has no reference locals, so `unseal` passes the blob's slice to each step.
+- **What it costs:** code from 6,173 to 6,310 bytes (+2.2%), the image without debug information from 6,958 to 7,287 (+4.7%, 16 more functions in its table), and the stack from 588 to 685 bytes (+16%): the request is signed one frame deeper. The source went from 718 lines to 1,345: wrapped calls, named constants and a comment above each function.
+- **The checks:** the vault's 139 checks on all four backends, its scenario, and the full run.
