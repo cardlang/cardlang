@@ -31,10 +31,7 @@ NOT_YET = {
     "fido2/iso7816-entry.card",
     "fido2/pin.card",
     "piv/admin.card",
-    "piv/constants.card",
-    "piv/iso7816-entry.card",
     "piv/keys.card",
-    "piv/objects.card",
     "piv/pin.card",
 }
 
