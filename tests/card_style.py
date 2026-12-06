@@ -4,9 +4,6 @@ It reads every .card file of examples/ with the compiler's lexer, and the text f
 what section 9 of the rules lists. Two samples test the check itself: tests/testdata/card-style/good.card has no
 finding, and bad.card has a finding of every rule the check knows.
 
-A file that doesn't follow the rules yet is in NOT_YET. It's checked all the same: a file that has nothing left to fix
-must be taken off, so the list only gets shorter.
-
 Usage: uv run python -I tests/card_style.py . [--show FILE ...]
 
 --show prints every finding in the files named, listed or not.
@@ -21,9 +18,6 @@ from cardlang.front.lexcheck import LexError, lex
 
 EXAMPLES = layout.at().examples
 SAMPLES = layout.at().tests / "testdata" / "card-style"
-
-# The files that still have to be converted, by their paths from examples/.
-NOT_YET = set()
 
 # The guidelines of language/style.md.
 MAX_FILE_LINES = 250
@@ -327,14 +321,9 @@ def main():
           f"missing {sorted(known - bad_rules)}, unexpected {sorted(bad_rules - known)}")
 
     files = {p.relative_to(EXAMPLES).as_posix(): p for p in sorted(EXAMPLES.glob("*/*.card"))}
-    unknown = NOT_YET - set(files)
-    check("NOT_YET names files that exist", not unknown, ", ".join(sorted(unknown)))
     for name, path in files.items():
         found = findings(path)
-        if name in NOT_YET:
-            check(f"{name} isn't converted yet", found, "it has no finding: take it off NOT_YET")
-        else:
-            check(f"{name} follows the rules", not found, describe(found, 5))
+        check(f"{name} follows the rules", not found, describe(found, 5))
     print("ALL PASS" if ok else "FAILURES")
     return 0 if ok else 1
 

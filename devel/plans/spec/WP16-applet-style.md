@@ -1,6 +1,6 @@
 # WP16: the applets by the CardLang coding rules
 
-**Status: planned on 2026-12-05.** The rules, `language/style.md`, were agreed on the same day.
+**Status: done on 2026-12-06.** The rules, `language/style.md`, were agreed on 2026-12-05.
 
 ## 1. The goal
 
@@ -86,3 +86,8 @@ Each applet is two commits: names, constants, comments and layout, proven by the
 - **Two checks pointed at FIDO2's source:** the debug adapter's check set a breakpoint on line 30 of `ctap.card`, and now finds `get_info`'s first statement. The language server's check expects `client_pin` in `client-pin.card`.
 - **What it costs:** code from 6,761 to 7,132 bytes (+5.5%), the image without debug information from 7,478 to 8,101 (+8.3%, 21 more functions in its table), and the stack from 842 to 937 bytes (+11%).
 - **The checks:** FIDO2's 59 checks on all four backends, python-fido2's client against it on two, and the full run.
+
+**Step 5, 2026-12-06: done.** The list of files not converted is gone from `card_style.py`, and `language/style.md` says that all of the applets follow the rules.
+- **On TF-M,** both firmwares pass all of their checks with the converted applets: their scenarios in the partition, the suite with each applet's check, the build without test calls, and the restarts. The partition used at most 1,424 of its 8,192 bytes of stack, as before.
+- **The figures of `vm/tfm/README.md`:** the three images take 20,203 bytes in the firmware, 1,112 more than before the plan (+5.8%), and debug information would add 42,747. The applets use 2,404 bytes of the arena, 236 more, from their deeper stacks.
+- **What the plan cost, over the three applets:** code from 17,038 to 17,618 bytes (+3.4%), and the deepest stacks from 588, 842 and 344 bytes to 685, 937 and 388. The source went from 2,153 lines in 20 files to 3,720 in 25.

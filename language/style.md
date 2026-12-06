@@ -1,6 +1,6 @@
 # CardLang coding rules
 
-**Status: agreed on 2026-12-05.** `tests/card_style.py` checks them. The applets are converted step by step: those that don't follow the rules yet are in a list there.
+**Status: agreed on 2026-12-05, and followed by all of the applets since 2026-12-06.** `tests/card_style.py` checks them.
 
 They apply to the CardLang code of this repository's applets, in `examples/`. Tests that exist to exercise the language, the conformance corpus and `tests/testdata/`, aren't covered: their odd shapes are the point.
 
