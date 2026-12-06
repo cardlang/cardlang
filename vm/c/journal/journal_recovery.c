@@ -95,12 +95,13 @@ static cl_journal_status read_page_copy(cl_journal *journal, region *found, uint
 	return CL_JOURNAL_OK;
 }
 
-static void read_log_sector(cl_journal *journal, region *found, uint32_t sector, uint32_t number)
+static void read_log_sector(cl_journal *journal, region *found, uint32_t sector, const uint8_t *bytes, uint32_t number)
 {
 	if (sector >= journal->base_count) {
 		cl_journal_log_sector *log_sector = &journal->log[sector - journal->base_count];
 
 		log_sector->number = number;
+		log_sector->header_crc = cl_log_header_crc(bytes);
 		log_sector->is_valid = true;
 		found->has_log = true;
 	}
@@ -128,8 +129,102 @@ static cl_journal_status read_header(cl_journal *journal, region *found, uint32_
 	if (is_page) {
 		return read_page_copy(journal, found, sector, bytes, &header);
 	}
-	read_log_sector(journal, found, sector, number);
+	read_log_sector(journal, found, sector, bytes, number);
 	return CL_JOURNAL_OK;
+}
+
+/* The page that a base sector has a valid header for, and the version, or false if it has none. */
+static cl_journal_status read_copy_header(cl_journal *journal, uint32_t sector, cl_page_header *header, bool *has_copy)
+{
+	uint8_t bytes[CL_PAGE_HEADER_BYTES];
+	uint32_t layout_id = 0;
+
+	TRY(cl_flash_read(journal, cl_address(journal, sector, 0), bytes, sizeof bytes));
+	*has_copy = cl_decode_page_header(bytes, header, &layout_id) && header->page < journal->page_count;
+	return CL_JOURNAL_OK;
+}
+
+/*
+ * Retires the copies of a page other than the chosen one: those with a valid first confirmation, or those without one
+ * whose version is above the chosen copy's.
+ */
+static cl_journal_status retire_copies(cl_journal *journal, const region *found, uint32_t page, bool are_confirmed)
+{
+	const cl_journal_page *chosen = &journal->pages[page];
+
+	for (uint32_t i = 0; i < journal->base_count; i++) {
+		cl_page_header header = {0};
+		bool has_copy = false;
+
+		if (i != chosen->sector && found->is_confirmed[i] == are_confirmed) {
+			TRY(read_copy_header(journal, i, &header, &has_copy));
+		}
+		if (has_copy && header.page == page && (are_confirmed || header.version > chosen->version)) {
+			TRY(cl_retire(journal, i));
+		}
+	}
+	return CL_JOURNAL_OK;
+}
+
+/*
+ * Step 3 on overwrite memory, page by page: the other copies with a valid first confirmation are retired, as erase
+ * memory erases them, and then those above the chosen copy whose first confirmation doesn't read valid now, since it
+ * may at a later start (JNL-32, JNL-33).
+ */
+static cl_journal_status retire_other_copies(cl_journal *journal, const region *found)
+{
+	for (uint32_t page = 0; page < journal->page_count; page++) {
+		TRY(retire_copies(journal, found, page, true));
+		TRY(retire_copies(journal, found, page, false));
+	}
+	return CL_JOURNAL_OK;
+}
+
+/*
+ * Overwrite memory, after step 2: every log sector without a valid header gets one, as when it's opened, so that a
+ * header a cut left can't turn back into an old one at a later start (JNL-33). They're empty, and free.
+ */
+static cl_journal_status settle_log_headers(cl_journal *journal)
+{
+	uint8_t header[CL_PADDED(CL_LOG_HEADER_BYTES)];
+	uint32_t number = 0;
+
+	for (uint32_t i = 0; i < journal->layout.log_sectors; i++) {
+		if (journal->log[i].is_valid) {
+			number = cl_max(number, journal->log[i].number);
+		}
+	}
+	for (uint32_t i = 0; i < journal->layout.log_sectors; i++) {
+		cl_journal_log_sector *log_sector = &journal->log[i];
+
+		if (log_sector->is_valid) {
+			continue;
+		}
+		number++;
+
+		uint32_t size = cl_encode_log_header(journal, number, header);
+
+		TRY(cl_settle(journal, cl_address(journal, journal->base_count + i, 0), header, size));
+		log_sector->number = number;
+		log_sector->header_crc = cl_log_header_crc(header);
+		log_sector->is_valid = true;
+	}
+	return CL_JOURNAL_OK;
+}
+
+/* The log sector with the highest number, which was opened last. */
+static uint32_t find_last_opened(const cl_journal *journal)
+{
+	uint32_t last = CL_NO_SECTOR;
+
+	for (uint32_t i = 0; i < journal->layout.log_sectors; i++) {
+		bool is_later = last == CL_NO_SECTOR || journal->log[i].number > journal->log[last].number;
+
+		if (journal->log[i].is_valid && is_later) {
+			last = i;
+		}
+	}
+	return last;
 }
 
 /* The sector that a checkpoint wrote last: of the copies with the highest applied number, that of the highest page. */
@@ -160,7 +255,10 @@ static cl_journal_status choose_pages(cl_journal *journal, const region *found)
 		}
 		journal->is_spare[journal->pages[i].sector] = false;
 	}
-	for (uint32_t i = 0; i < journal->base_count; i++) {
+	if (cl_is_overwrite(journal)) {
+		TRY(retire_other_copies(journal, found));
+	}
+	for (uint32_t i = 0; i < journal->base_count && !cl_is_overwrite(journal); i++) {
 		if (journal->is_spare[i] && found->is_confirmed[i]) {
 			TRY(cl_flash_erase(journal, i));
 		}
@@ -171,11 +269,19 @@ static cl_journal_status choose_pages(cl_journal *journal, const region *found)
 }
 
 /* Whether something follows the last commit in its sector. Then its program was finished, and it will always read
- * right. */
+ * right. On overwrite memory, that's a valid record other than a stop, which recovery wrote (JNL-22 step 5). */
 static cl_journal_status is_followed(cl_journal *journal, const cl_last_commit *last, bool *followed)
 {
 	cl_log_place behind = {last->place.log_sector, last->place.position + last->size};
 	bool is_blank = true;
+
+	if (cl_is_overwrite(journal)) {
+		cl_record record;
+
+		TRY(cl_read_record(journal, behind, &record));
+		*followed = record.size > 0 && record.type != CL_RECORD_STOP;
+		return CL_JOURNAL_OK;
+	}
 
 	if (behind.position + journal->flash.program_unit <= journal->flash.sector_size) {
 		TRY(cl_flash_is_blank(journal, cl_log_address(journal, behind), &is_blank));
@@ -233,6 +339,7 @@ static cl_journal_status write_copy(cl_journal *journal, const cl_last_commit *l
 static cl_journal_status copy_last_commit(cl_journal *journal, const cl_last_commit *last)
 {
 	TRY(cl_flash_read(journal, cl_log_address(journal, last->place), journal->record, last->size));
+	cl_tie(journal->record, journal->log[last->place.log_sector].header_crc);
 
 	if (last->has_original) {
 		release_copies(journal, last);
@@ -291,8 +398,16 @@ cl_journal_status cl_recover(cl_journal *journal)
 		return found.is_new ? cl_format(journal) : CL_JOURNAL_FATAL;
 	}
 
+	uint32_t last_opened = find_last_opened(journal);
+
+	if (cl_is_overwrite(journal)) {
+		TRY(settle_log_headers(journal));
+	}
 	TRY(choose_pages(journal, &found));
 	TRY(cl_replay(journal, &last));
+	if (cl_is_overwrite(journal)) {
+		journal->last_opened = last_opened;
+	}
 
 	if (last.tag != CL_NO_TAG) {
 		TRY(is_followed(journal, &last, &is_safe));

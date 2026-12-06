@@ -212,6 +212,7 @@ cl_status cl_tfm_store_open(cl_tfm_store *store, const uint32_t *sizes, uint32_t
 	uint32_t page = sector_size - round_up(PAGE_HEADER, unit) - CONFIRMATIONS * round_up(CONFIRMATION, unit);
 	store->flash.sector_size = sector_size;
 	store->flash.program_unit = unit;
+	store->flash.kind = CL_ERASE_MEMORY;
 	store->flash.erase_value = FLASH_ERASED;
 	store->flash.sector_count = (total + page - 1u) / page + store->layout.spares + store->layout.log_sectors;
 	if (store->flash.sector_count > store->region_sectors) {

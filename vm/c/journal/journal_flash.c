@@ -1,12 +1,15 @@
 /*
- * journal_flash.c - the journal's access to the flash (JNL-1). Everything that only looks at the flash reads it in
- * small chunks, to keep the stack small.
+ * journal_flash.c - the journal's access to the flash or overwrite memory (JNL-1), and retiring (JNL-32). Everything
+ * that only looks at the memory reads it in small chunks, to keep the stack small.
  */
 #include <string.h>
 
 #include "journal_internal.h"
 
 #define CHUNK_SIZE 32U
+
+/* How often a write that has to take is made before the memory counts as failing (JNL-33). */
+#define SETTLE_ATTEMPTS 2U
 
 /* The result of a flash call. The first that fails stops the journal. */
 static cl_journal_status flash_result(cl_journal *journal, int result)
@@ -45,7 +48,7 @@ cl_journal_status cl_flash_erase(cl_journal *journal, uint32_t sector)
 {
 	const cl_flash *flash = &journal->flash;
 
-	if (journal->has_stopped) {
+	if (journal->has_stopped || cl_is_overwrite(journal)) {
 		return CL_JOURNAL_FATAL;
 	}
 	TRY(flash_result(journal, flash->erase(flash->ctx, sector)));
@@ -60,6 +63,42 @@ cl_journal_status cl_flash_erase(cl_journal *journal, uint32_t sector)
 	journal->log[log_sector].is_valid = false;
 	cl_log_release(journal, log_sector);
 	return CL_JOURNAL_OK;
+}
+
+cl_journal_status cl_settle(cl_journal *journal, uint32_t address, const uint8_t *src, uint32_t length)
+{
+	for (uint32_t i = 0; i < SETTLE_ATTEMPTS; i++) {
+		bool holds;
+
+		TRY(cl_flash_program_checked(journal, address, src, length, &holds));
+		if (holds) {
+			return CL_JOURNAL_OK;
+		}
+	}
+	return CL_JOURNAL_FATAL;
+}
+
+cl_journal_status cl_retire(cl_journal *journal, uint32_t sector)
+{
+	/* The chunk buffer is free here. It holds a page header, a confirmation or a log header, which are 32 bytes or
+	 * one program unit at most. */
+	const uint8_t *zeros = journal->chunk;
+
+	memset(journal->chunk, 0, sizeof journal->chunk);
+	if (sector >= journal->base_count) {
+		uint32_t log_sector = sector - journal->base_count;
+
+		journal->log[log_sector].is_valid = false;
+		cl_log_release(journal, log_sector);
+		return cl_settle(journal, cl_address(journal, sector, 0), zeros, journal->log_header_size);
+	}
+
+	uint32_t size = journal->confirmation_size;
+	uint32_t end = cl_address(journal, sector + 1, 0);
+
+	TRY(cl_settle(journal, end - 2 * size, zeros, size));
+	TRY(cl_settle(journal, end - size, zeros, size));
+	return cl_settle(journal, cl_address(journal, sector, 0), zeros, journal->page_header_size);
 }
 
 cl_journal_status cl_flash_holds(cl_journal *journal, uint32_t address, const uint8_t *bytes, uint32_t length,

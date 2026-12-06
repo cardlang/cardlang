@@ -1,19 +1,19 @@
 """The C storage journal (vm/c/journal/), with the interface of the Python model in journal.py, through cffi.
 
-The C journal reads, programs and erases through callbacks into the Python flash simulator (flash.py), so
+The C journal reads, programs and erases through callbacks into the Python memory simulators (flash.py), so
 tests/journal_check.py checks it exactly as it checks the model: `--journal c`. A power cut inside a callback stops
 the C journal, which returns CL_JOURNAL_FATAL, and this wrapper raises the PowerCut instead. It needs the C VM's
 shared library built (vm/c/README.md), which carries the journal.
 """
 from cffi import FFI
 from cardlang.journal.flash import PowerCut
-from cardlang.journal.journal import Fatal, OK, TXN_CAPACITY, COMMIT_FAILED
+from cardlang.journal.journal import Fatal, OK, TXN_CAPACITY, COMMIT_FAILED, OVERWRITE
 
 MAX_PARTS = 16                                           # CL_JOURNAL_MAX_PARTS in cl_journal.h
 CDEF = """
 typedef struct {
     uint32_t sector_size, sector_count, program_unit;
-    uint8_t erase_value;
+    uint8_t kind, erase_value;
     int (*read)(void *ctx, uint32_t addr, uint8_t *dst, uint32_t n);
     int (*program)(void *ctx, uint32_t addr, const uint8_t *src, uint32_t n);
     int (*erase)(void *ctx, uint32_t sector);
@@ -62,9 +62,11 @@ class CJournal:
         self.callbacks = (ffi.callback("int(void *, uint32_t, uint8_t *, uint32_t)", self._read),
                           ffi.callback("int(void *, uint32_t, const uint8_t *, uint32_t)", self._program),
                           ffi.callback("int(void *, uint32_t)", self._erase))
+        overwrite = layout.kind == OVERWRITE
         self.flash = ffi.new("cl_flash *", dict(sector_size=layout.S, sector_count=layout.sectors, program_unit=layout.U,
-                                                 erase_value=layout.E, read=self.callbacks[0], program=self.callbacks[1],
-                                                 erase=self.callbacks[2], ctx=ffi.NULL))
+                                                 kind=1 if overwrite else 0, erase_value=layout.E, read=self.callbacks[0],
+                                                 program=self.callbacks[1],
+                                                 erase=ffi.NULL if overwrite else self.callbacks[2], ctx=ffi.NULL))
         sizes = list(layout.parts) + [0] * (MAX_PARTS - len(layout.parts))
         self.layout = ffi.new("cl_journal_layout *", dict(
             partition_count=len(layout.parts), partition_sizes=sizes, log_sectors=layout.L, spares=layout.k, staging_size=layout.Z,

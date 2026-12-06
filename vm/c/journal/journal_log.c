@@ -67,14 +67,19 @@ uint32_t cl_log_count_free(const cl_journal *journal)
 	return count;
 }
 
-/* Erases a free log sector and gives it a header. If the header doesn't read back, its number is used up all the same.
- */
+/* Erases a free log sector, on erase memory, and gives it a header. On overwrite memory the header is written over the
+ * old one. If the header doesn't read back, its number is used up all the same. */
 static cl_journal_status start_sector(cl_journal *journal, uint32_t log_sector, bool *is_open)
 {
 	uint8_t header[CL_PADDED(CL_LOG_HEADER_BYTES)];
 	cl_log_place start = {log_sector, 0};
 
-	TRY(cl_flash_erase(journal, journal->base_count + log_sector));
+	if (cl_is_overwrite(journal)) {
+		journal->log[log_sector].is_valid = false;
+		cl_log_release(journal, log_sector);
+	} else {
+		TRY(cl_flash_erase(journal, journal->base_count + log_sector));
+	}
 
 	uint32_t number = journal->next_log_number++;
 	uint32_t size = cl_encode_log_header(journal, number, header);
@@ -82,6 +87,7 @@ static cl_journal_status start_sector(cl_journal *journal, uint32_t log_sector, 
 	TRY(cl_flash_program_checked(journal, cl_log_address(journal, start), header, size, is_open));
 	if (*is_open) {
 		journal->log[log_sector].number = number;
+		journal->log[log_sector].header_crc = cl_log_header_crc(header);
 		journal->log[log_sector].is_valid = true;
 		journal->current = log_sector;
 		journal->last_opened = log_sector;
@@ -134,7 +140,13 @@ cl_journal_status cl_log_write(cl_journal *journal, const cl_encoded *record, ui
 	journal->position += record->size;
 	cl_log_add_tag(journal, place->log_sector, record->tag);
 
-	TRY(cl_flash_program_checked(journal, cl_log_address(journal, *place), record->bytes, record->size, &holds));
+	uint32_t header_crc = journal->log[place->log_sector].header_crc;
+
+	cl_tie(record->bytes, header_crc);
+	cl_journal_status status =
+		cl_flash_program_checked(journal, cl_log_address(journal, *place), record->bytes, record->size, &holds);
+	cl_tie(record->bytes, header_crc);
+	TRY(status);
 	*result = holds ? CL_WRITE_OK : CL_WRITE_UNREADABLE;
 	if (!holds) {
 		journal->current = CL_NO_SECTOR;

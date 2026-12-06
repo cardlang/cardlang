@@ -165,6 +165,7 @@ void cl_host_use_journal(cl_hal *hal)
 	hal->uses_journal = true;
 	hal->flash.sector_size = CL_HOST_FLASH_SECTOR;
 	hal->flash.program_unit = FLASH_PROGRAM_UNIT;
+	hal->flash.kind = CL_ERASE_MEMORY;
 	hal->flash.erase_value = FLASH_ERASED;
 	hal->flash.read = flash_read;
 	hal->flash.program = flash_program;
