@@ -1,4 +1,4 @@
-"""A simulated NOR flash device for the storage journal (vm/journal.md, JNL-1 to JNL-3).
+"""Simulated memory for the storage journal (vm/journal.md, JNL-1 to JNL-3, JNL-31): NOR flash, and overwrite memory.
 
 It keeps its contents in memory, enforces the journal's rules about the flash, and can cut the power at any program or
 erase, leaving the worst JNL-3 allows. Bits only move towards the erase value (JNL-3):
@@ -150,6 +150,10 @@ class Flash:
         if cut:
             raise PowerCut()
 
+    def wipe(self, sector):
+        """Erase a sector for a test that destroys data, outside the journal's rules."""
+        self.erase(sector)
+
     def erase(self, sector):
         assert 0 <= sector < self.sector_count
         U, S = self.unit, self.sector_size
@@ -178,3 +182,82 @@ class Flash:
         for u in units:
             self._set(u, bytes([self.erase_value]) * U)
             self.used[u] = 0
+
+class OverwriteMemory(Flash):
+    """A simulated RRAM or MRAM for the journal on overwrite memory (vm/journal.md JNL-1, JNL-31).
+
+    It has no erase: any line can be written at any time, with any value, and a write always covers whole lines. Its
+    power cuts are as bad as JNL-31 allows, with no physics to lean on:
+    - a cut write leaves each line it covers old, new or random, and some of them change at later starts, from any of
+      those to any other, and sometimes back again;
+    - a write can also fail its read-back without a cut: its first line, and maybe others, read old or random now, and
+      may change at later starts, to the right value or to another wrong one;
+    - lines a write doesn't cover never change.
+
+    `script`, a pair such as ("old", "new"), makes a cut deterministic instead: every line the cut write covers reads
+    the first ("old", "new" or "random") at the next start, and the second from the start after that on.
+    """
+
+    def __init__(self, sector_size, sector_count, unit, seed=0, script=None):
+        super().__init__(sector_size, sector_count, unit, 0xFF, seed=seed)
+        self.script = script
+
+    def _unit(self, u):
+        a = u * self.unit
+        value = bytes(self.mem[a:a + self.unit])
+        for at, later in self.unstable.get(u, ()):
+            if self.start >= at:
+                value = later
+        return value
+
+    def _schedule(self, choices):
+        """One to three changes at later starts, each to one of `choices`."""
+        at, out = self.start, []
+        for _ in range(1 + self.rng.randrange(3)):
+            at += 1 + self.rng.randrange(3)
+            out.append((at, self.rng.choice(choices)))
+        return out
+
+    def program(self, addr, data):
+        U = self.unit
+        assert addr % U == 0 and len(data) % U == 0 and len(data) > 0, (addr, len(data))
+        units = range(addr // U, (addr + len(data)) // U)
+        cut = self._tick()
+        failing = self.ops in self.fail_at and not cut
+        for i, u in enumerate(units):
+            new, old = bytes(data[i * U:(i + 1) * U]), self._unit(u)
+            if cut and self.script:
+                v = {"old": old, "new": new, "random": self._garbage(U)}
+                self._set(u, v[self.script[0]])
+                self.unstable[u] = [(self.start + 2, v[self.script[1]])]
+            elif cut:
+                mode = self.rng.choice(("old", "new", "new", "random", "unstable", "unstable"))
+                if mode == "old":
+                    self._set(u, old)
+                elif mode == "new":
+                    self._set(u, new)
+                elif mode == "random":
+                    self._set(u, self._garbage(U))
+                else:
+                    self._set(u, self.rng.choice((old, new, self._garbage(U))))
+                    self.unstable[u] = self._schedule((old, new, self._garbage(U)))
+            elif failing and (i == 0 or self.rng.random() < 0.3):   # the first line always fails, so it's seen
+                now = self.rng.choice((old, self._garbage(U)))
+                if now == new:
+                    now = bytes(b ^ 0x01 for b in new)
+                self._set(u, now)
+                if self.rng.random() < 0.6:
+                    self.unstable[u] = self._schedule((new, self._garbage(U)))
+            else:
+                self._set(u, new)
+        if cut:
+            raise PowerCut()
+
+    def erase(self, sector):
+        raise FlashRuleBroken("overwrite memory has no erase (JNL-1)")
+
+    def wipe(self, sector):
+        """Overwrite a sector with random bytes, for a test that destroys data."""
+        U, S = self.unit, self.sector_size
+        for u in range(sector * S // U, (sector + 1) * S // U):
+            self._set(u, self._garbage(U))

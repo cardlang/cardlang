@@ -5,13 +5,17 @@ updates on their own and transactions, aborted updates and transactions, idle ch
 atomic capacity, writes out of order, the same bytes written twice in one update, and a range written again inside
 itself in one commit. Then:
 - every cut point: the sequence runs again with the power cut at its first program or erase, then its second, and so on
-  to the last. A cut program leaves its units old, new, garbage, or unstable; a cut erase leaves anything. Some runs cut
-  the power again during the recovery that follows, once or three times in a row;
+  to the last. A cut program leaves its units old, new, garbage, or unstable; a cut erase leaves anything. On overwrite
+  memory, a cut write leaves its lines old, new or random, some changing back and forth at later starts (JNL-31), and
+  each cut point runs again three more times with its lines scripted: old at the next start and new from the one after,
+  new then old, and random then new. Some runs cut the power again during the recovery that follows, once or three
+  times in a row;
 - failed read-backs: the sequence runs again with each program, in turn, reading back wrong, with no power cut, and
   some runs with a second failure soon after, or a power cut later. Some bits of a failed program don't take, and more
   may be lost by a later start (JNL-3);
 - after every recovery the partitions must equal the model just before the change that was cut, or just after it, and
-  that state must stay put through more starts, some of them cut, while weak bits fade (JNL-25);
+  that state must stay put through more starts, some of them cut, while weak bits fade (JNL-25). Two clean starts follow
+  each such recovery at once, before a checkpoint can fold away what a record that changes later would bring back;
 - failing closed: a lost log, another layout, and a page with no copy must make the journal fail, not format (JNL-24).
 
 Usage: uv run python -I tests/journal_check.py [--seeds N] [--ops N] [--journal model|c] [--part I/N] [--trace]
@@ -25,8 +29,8 @@ versions of the journal with the same hash did the same to the flash, power cuts
 must not change what the journal does can be proven with it, and the C journal can be compared with the model.
 """
 import sys, random, argparse, hashlib
-from cardlang.journal.flash import Flash, PowerCut
-from cardlang.journal.journal import Journal, Layout, Fatal, OK
+from cardlang.journal.flash import Flash, OverwriteMemory, PowerCut
+from cardlang.journal.journal import Journal, Layout, Fatal, OK, OVERWRITE
 
 LAYOUTS = {
     "small sectors, 8-byte units, one spare": dict(partitions=[24, 200, 40], sector_size=256, unit=8, log_sectors=4,
@@ -42,24 +46,41 @@ LAYOUTS = {
     # As on the MCX N947, whose flash driver programs 128-byte units: a record or a confirmation takes a whole unit.
     "128-byte units": dict(partitions=[200, 120], sector_size=1024, unit=128, log_sectors=4, spares=1,
                            staging=64, index_entries=16, allowance=8),
+    # Overwrite memory: RRAM as on the nRF54L15, with 16-byte lines, and a memory with smaller lines (JNL-31).
+    "overwrite memory, 16-byte lines": dict(partitions=[60, 150], sector_size=512, unit=16, log_sectors=4, spares=2,
+                                            staging=48, index_entries=16, allowance=8, kind=OVERWRITE),
+    "overwrite memory, 8-byte lines, three spares": dict(partitions=[100, 20, 40], sector_size=256, unit=8, log_sectors=5,
+                                                         spares=3, staging=32, index_entries=20, allowance=8, kind=OVERWRITE),
 }
 
 class Failure(Exception):
     pass
 
-class TracedFlash(Flash):
-    """A flash that adds every program and erase to one hash, for --trace."""
+class Traced:
+    """Adds every program and erase to one hash, for --trace."""
     trace = hashlib.sha256()
     operations = 0
 
     def _record(self, *what):
-        TracedFlash.trace.update(repr(what).encode()); TracedFlash.operations += 1
+        Traced.trace.update(repr(what).encode()); Traced.operations += 1
 
     def program(self, addr, data):
         self._record("program", addr, bytes(data)); super().program(addr, data)
 
     def erase(self, sector):
         self._record("erase", sector); super().erase(sector)
+
+class TracedFlash(Traced, Flash):
+    pass
+
+class TracedOverwrite(Traced, OverwriteMemory):
+    pass
+
+def memory(lay, seed, drift=True, script=None):
+    """A simulated memory of the layout's kind."""
+    if lay.kind == OVERWRITE:
+        return (TracedOverwrite if TRACE else OverwriteMemory)(lay.S, lay.sectors, lay.U, seed=seed, script=script)
+    return (TracedFlash if TRACE else Flash)(lay.S, lay.sectors, lay.U, lay.E, seed=seed, drift=drift)
 
 # ------------------------------------------------------------------ operations
 def segments_cost(lay, writes):
@@ -189,17 +210,17 @@ def start(f, lay, cuts, rng):
     raise Failure("recovery never finished")
 
 
-def run(lay, ops, seed, cut_at=None, recovery_cuts=0, fail_at=(), journal_class=Journal):
+def run(lay, ops, seed, cut_at=None, recovery_cuts=0, fail_at=(), journal_class=Journal, script=None):
     global Journal
     saved, Journal = Journal, journal_class
     try:
-        return _run(lay, ops, seed, cut_at, recovery_cuts, fail_at)
+        return _run(lay, ops, seed, cut_at, recovery_cuts, fail_at, script)
     finally:
         Journal = saved
 
-def _run(lay, ops, seed, cut_at, recovery_cuts, fail_at):
+def _run(lay, ops, seed, cut_at, recovery_cuts, fail_at, script=None):
     rng = random.Random(seed * 7919 + (cut_at or 0) * 31 + sum(fail_at))
-    f = Flash(lay.S, lay.sectors, lay.U, lay.E, seed=seed * 31 + (cut_at or 0) + 7 * sum(fail_at), drift=DRIFT)
+    f = memory(lay, seed * 31 + (cut_at or 0) + 7 * sum(fail_at), drift=DRIFT, script=script)
     f.cut_at, f.fail_at = cut_at, set(fail_at)
     zero = {p: bytearray(size) for p, size in enumerate(lay.parts)}
     try:
@@ -212,10 +233,17 @@ def _run(lay, ops, seed, cut_at, recovery_cuts, fail_at):
         if snapshot(j, lay) != zero: raise Failure("a format cut short didn't give zeros")
     model = zero
     trouble = False
-    aftermath = gen_ops(random.Random(seed + 77), lay, 6) + [("checkpoint",)] + gen_ops(random.Random(seed + 78), lay, 4)
+    aftermath = ([("restart",), ("restart",)] + gen_ops(random.Random(seed + 77), lay, 6) + [("restart",), ("checkpoint",)]
+                 + gen_ops(random.Random(seed + 78), lay, 4))
     k = 0
     while k < len(ops) + (len(aftermath) if trouble else 0):
         op = ops[k] if k < len(ops) else aftermath[k - len(ops)]
+        if op[0] == "restart":                           # a clean start: nothing may change (JNL-25)
+            j = start(f, lay, 0, rng)
+            if snapshot(j, lay) != model:
+                raise Failure(f"op {k}: the state changed at a restart")
+            k += 1
+            continue
         before, after = model, effect(model, op)
         try:
             sts = run_op(j, op)
@@ -263,7 +291,7 @@ def fail_closed(lay, ops, journal_class):
         except Fatal:
             pass
     def prepared():
-        f = Flash(lay.S, lay.sectors, lay.U, lay.E, seed=5)
+        f = memory(lay, 5)
         j = journal_class(f, lay)
         for op in ops[:12]:
             run_op(j, op)
@@ -271,19 +299,21 @@ def fail_closed(lay, ops, journal_class):
         run_op(j, ("update", (0, 0, 1, [(0, b"\x5a")])))
         return f
     f = prepared()
-    for s in lay.log: f.erase(s)
+    for s in lay.log: f.wipe(s)
     expect_fatal("a lost log", f, lay)
     f = prepared()
     cfg = {k: v for k, v in LAYOUTS_BY_ID[id(lay)].items()}
     cfg["staging"] = cfg["staging"] - 1
     expect_fatal("another layout", f, Layout(**cfg))
     f = prepared()
-    for s in lay.base: f.erase(s)
+    for s in lay.base: f.wipe(s)
     expect_fatal("no copy of a page", f, lay)
     return results
 
 LAYOUTS_BY_ID = {}
+SCRIPTS = (("old", "new"), ("new", "old"), ("random", "new"))
 DRIFT = True
+TRACE = False
 
 # ------------------------------------------------------------------ the bench
 def bench(lay, seeds, count, journal_class=Journal, stop_early=False, quiet=False, part=(1, 1)):
@@ -317,6 +347,9 @@ def bench(lay, seeds, count, journal_class=Journal, stop_early=False, quiet=Fals
             failures += 1; first = first or f"seed {seed}, no cut: {type(e).__name__}: {e}"; continue
         for cut in range(1, total + 1):
             attempt(f"cut at {cut}", cut_at=cut, recovery_cuts=3 if cut % 7 == 0 else 1 if cut % 3 == 0 else 0)
+            if lay.kind == OVERWRITE:                    # lines that read one way at the next start, another later
+                for script in SCRIPTS:
+                    attempt(f"cut at {cut}, lines {script[0]} then {script[1]}", cut_at=cut, script=script)
             if stop_early and failures: return runs, failures, first
         for bad in range(1, total + 1):
             attempt(f"read-back failure at {bad}", fail_at=(bad,))
@@ -341,8 +374,8 @@ def main():
     ap.add_argument("root", nargs="?", help="the repository root, as run_checks passes it")
     args = ap.parse_args()
     if args.trace:
-        global Flash
-        Flash = TracedFlash
+        global TRACE
+        TRACE = True
     try: part = tuple(int(x) for x in args.part.split("/"))
     except ValueError: part = ()
     if len(part) != 2 or not 1 <= part[0] <= part[1]: ap.error("--part takes I/N, with I from 1 to N")
@@ -354,11 +387,11 @@ def main():
     for name, cfg in LAYOUTS.items():
         lay = Layout(**cfg)
         LAYOUTS_BY_ID[id(lay)] = cfg
-        TracedFlash.trace, TracedFlash.operations = hashlib.sha256(), 0
+        Traced.trace, Traced.operations = hashlib.sha256(), 0
         runs, failures, first = bench(lay, args.seeds, args.ops, journal_class=journal_class, part=part)
         good = failures == 0
         ok &= good
-        trace = f", {TracedFlash.operations} flash operations, {TracedFlash.trace.hexdigest()[:24]}" if args.trace else ""
+        trace = f", {Traced.operations} flash operations, {Traced.trace.hexdigest()[:24]}" if args.trace else ""
         print(("PASS " if good else "FAIL ") + f"{name}: {runs} runs{trace}" + ("" if good else f", {failures} failed; first: {first}"))
     print("ALL PASS" if ok else "FAILURES")
     return ok
