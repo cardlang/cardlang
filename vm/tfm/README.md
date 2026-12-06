@@ -3,7 +3,7 @@
 The C VM as a secure partition of Trusted Firmware-M (TF-M), on Armv8-M with TrustZone (`vm/decisions.md` V-54). The first target is QEMU's MPS2 AN521, TF-M's reference platform. One partition holds several applets, built into the firmware, and the normal world calls them through one service.
 
 - `partition/`: the CARDLANG partition, an Application Root of Trust with one stateless service, built by TF-M as an out-of-tree partition. It runs at isolation level 2, with TF-M's IPC backend: `cardlang_partition.c`, with the applets built in (`applets.h`).
-- `partition/flash/`: the CARDLANG_FLASH partition, a PSA Root of Trust, which owns the flash region of the storage journal. At level 2 an Application RoT can't reach the flash, so this partition reads, programs and erases the region for CARDLANG alone (`vm/decisions.md` V-56). On AN521 the region is 32 sectors of 4 KiB, after the platform's own areas. Its code is `cardlang_flash.c`.
+- `partition/flash/`: the CARDLANG_FLASH partition, a PSA Root of Trust, which owns the flash region of the storage journal. At level 2 an Application RoT can't reach the flash, so this partition reads, programs and erases the region for CARDLANG alone (`vm/decisions.md` V-56). On AN521 the region is 32 sectors of 4 KiB, after the platform's own areas. It tells the journal what kind of memory the region is: flash, or overwrite memory in a build that asks for it (below). Its code is `cardlang_flash.c`.
 - `partition/applets.cmake`: makes the applet table from the images the build names, as constant arrays the VM reads in place.
 - `hal/`: the HAL on TF-M (`hal_tfm.h`), described below.
 - `ns/`: the non-secure image. TF-M's bare test application (`app_broker`, from tf-m-tests) runs the bridge as its thread. The bridge, `bridge.c`, reads request frames from the UART, makes each a call to the partition, and writes back the response.
@@ -31,6 +31,8 @@ TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> vm/tfm/build.sh <build
 ```
 
 `CARDLANG_TFM_IMAGES` names the applets built into the partition, as paths to their images separated by semicolons. Without it, the partition has none. The images must have no debug information, as `clc build --no-debug` makes them, and the build refuses one that has. `CARDLANG_TFM_BUILD_TYPE=MinSizeRel` makes the smallest firmware; the default is `Release`. Whatever the type, the script makes a panic in TF-M restart the device instead of halting it (`CONFIG_TFM_HALT_ON_CORE_PANIC`). On another board, keep it that way.
+
+`CARDLANG_TFM_OVERWRITE=ON` makes the journal's region act as overwrite memory, as RRAM and MRAM are (`vm/journal.md` JNL-31): written in 16-byte lines, over whatever is there, and never erased. The journal then runs in its overwrite mode. AN521's flash on QEMU is RAM, and its driver writes over anything, so this is how that mode is checked on TF-M; CI runs every check in both modes. On a board, the mode follows its memory, and the flash service needs that memory's own program and read paths.
 
 ### The test build
 
@@ -105,7 +107,7 @@ Each call is a `psa_call` whose type names the operation (`include/cardlang_tfm.
 
 The HAL of `vm/hal.md`, for the applications in the partition:
 
-- **Storage:** the storage journal (`vm/journal.md`) on CARDLANG_FLASH's region. Each application has two journal partitions: its data, and its key map followed by its install record. The record is a state byte, 7 reserved bytes and the 32 bytes that say what is installed.
+- **Storage:** the storage journal (`vm/journal.md`) on CARDLANG_FLASH's region, in the mode of its memory: flash, or overwrite memory. Each application has two journal partitions: its data, and its key map followed by its install record. The record is a state byte, 7 reserved bytes and the 32 bytes that say what is installed.
 - **Keys:** PSA keys of TF-M's crypto service, whose material never enters the partition. Persistent keys are PSA persistent keys, in a range of identifiers for each application, named by the key map (JNL-26), so that they join transactions; volatile and command keys are PSA volatile keys. Each key's policy allows every use the profile makes of its type: an AES key serves CBC and GCM, and a P-256 private key ECDSA and ECDH, through PSA's enrollment algorithm.
 - **Cryptography and randomness:** the crypto service, through the PSA Crypto API. Inputs go to it in chunks, so their size isn't bounded by its buffers.
 - **The test hooks,** in a test build: the host HAL's deterministic generator, which then also makes every key the HAL generates, so that the two HALs compute the same results, and the power cut at a commit.
@@ -121,26 +123,26 @@ Measured on 2026-12-06 for Cortex-M33, with Arm GNU Toolchain 14.3.rel1, the dev
 | Code | Bytes |
 |---|---|
 | The VM: interpreter and native library | 15,531 |
-| The storage journal | 8,950 |
-| The HAL on TF-M | 6,268 |
+| The storage journal | 10,138 |
+| The HAL on TF-M | 6,426 |
 | The partition's service | 1,865 |
-| CARDLANG_FLASH | 424 |
-| **Total** | **33,038** |
+| CARDLANG_FLASH | 420 |
+| **Total** | **34,380** |
 
-The three applets' images take 20,203 bytes more: 7,287 for the device vault, 8,101 for FIDO2 and 4,815 for PIV. Debug information would add 42,747, which is why the build refuses it. The whole secure image, with TF-M, its crypto service and the applets, takes 159 KB of flash and 110 KB of RAM.
+The three applets' images take 20,136 bytes more: 7,248 for the device vault, 8,079 for FIDO2 and 4,809 for PIV. Debug information would add 42,747, which is why the build refuses it. The whole secure image, with TF-M, its crypto service and the applets, takes 161 KB of flash and 110 KB of RAM.
 
 | RAM of the CARDLANG partition | Bytes |
 |---|---|
 | Four applet slots, of 5,928: a VM context (252), a HAL context (5,668, of which 4,096 hold one result) | 23,712 |
 | The arena: the applets' SESSION, STACK and operation areas | 16,384 |
-| The journal and its flash | 5,940 |
+| The journal and its flash | 6,132 |
 | A request and a response, of 3,080 | 6,160 |
 | The C stack | 8,192 |
-| **Total,** with 8 bytes of counters | **60,396** |
+| **Total,** with 8 bytes of counters | **60,588** |
 
 CARDLANG_FLASH adds 1,792, its stack included. These are choices, not needs: the slots, the arena, the message size and the result buffer are settings, and the three applets use 2,404 bytes of the arena.
 
-**The stack:** the partition used at most 1,424 of its 8,192 bytes, over the whole of `tests/tfm_suite.py`, which fills the stack with a pattern at the start and looks for the deepest byte changed. In a test that restarts the device, only what runs after the last restart counts. That's a test build, optimised for speed, and a measure of what the tests reach rather than a bound.
+**The stack:** the partition used at most 1,560 of its 8,192 bytes, over the whole of `tests/tfm_suite.py`, which fills the stack with a pattern at the start and looks for the deepest byte changed. In a test that restarts the device, only what runs after the last restart counts. That's a test build, optimised for speed, and a measure of what the tests reach rather than a bound.
 
 ## The bridge's frames
 
