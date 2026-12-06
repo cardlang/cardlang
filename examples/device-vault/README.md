@@ -73,7 +73,8 @@ In the order of `cardlang.json`:
 |---|---|
 | `constants.card` | The error set, key numbers, labels, and the persistent state |
 | `cbor.card` | Reading request maps and writing response maps |
-| `identity.card` | The device key: getPublicKey, makeCsr (the request's DER built by hand), sign, attest, and the signature of an attested read |
+| `identity.card` | The device key: getPublicKey, sign, attest, and the signature of an attested read |
+| `csr.card` | makeCsr: the certificate signing request, its DER built by hand |
 | `counters.card` | readCounter, incrementCounter and raiseCounter |
 | `pcrs.card` | readPcr and extendPcr, and the digest of selected PCRs that sealing uses |
 | `seal.card` | seal and unseal |
@@ -93,7 +94,7 @@ uv run clc run examples/device-vault/basic.scenario --backend pyvm
 uv run python -I examples/device-vault/check.py . --backend interp
 ```
 
-- `build` writes the image to `examples/device-vault/build/device-vault.clvm`. It's about 18 KB, with 6.2 KB of code, and the applet needs 588 bytes of stack, 42 bytes of persistent state and 128 bytes of session state.
+- `build` writes the image to `examples/device-vault/build/device-vault.clvm`. It's about 23 KB, with 6.3 KB of code, and the applet needs 685 bytes of stack, 42 bytes of persistent state and 128 bytes of session state.
 - `run` accepts `--backend interp`, `pyvm` or `cvm`, the C VM, once it is built (`vm/c/README.md`).
 - In VS Code, with the CardLang extension, open `basic.scenario` and use **CardLang: Run Scenario**, or **CardLang: Debug Scenario** to step through the applet.
 

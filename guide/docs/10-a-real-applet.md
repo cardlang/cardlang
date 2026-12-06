@@ -11,8 +11,12 @@ FIDO2 is the standard behind passkeys and security keys. A browser, through the 
 | `constants.card` | The constants, the error set, and the persistent and session state |
 | `cbor.card` | Reading and writing CTAP's messages, which are CBOR, with `card.cbor` |
 | `credentials.card` | Credentials: making and checking their IDs, and deriving their keys |
-| `pin.card` | The PIN protocols, and the `clientPIN` command |
-| `ctap.card` | The CTAP commands, and the dispatch between them |
+| `pin.card` | The PIN protocols: the token, the shared secret, and the checks of `pinUvAuthParam` |
+| `pin-store.card` | The PIN itself: its counters, its checks, and storing a new one |
+| `client-pin.card` | The `clientPIN` command and its subcommands |
+| `ctap.card` | The dispatch between the CTAP commands, `getInfo` and `reset` |
+| `make-credential.card` | The `makeCredential` command |
+| `get-assertion.card` | The `getAssertion` command |
 | `iso7816-entry.card` | The entry point: `on_select`, and `process` |
 
 When you read an applet someone else wrote, start at the entry point, where the host's bytes arrive. Then follow one command all the way through, and read the state it touches. The helper functions can wait until you need them.
@@ -24,18 +28,19 @@ CTAP has its own way of reporting status. Every answer starts with a one-byte CT
 <!-- check: excerpt examples/fido2/iso7816-entry.card -->
 ```cardlang
 command process(request: ref u8[], response: inout u8[]) -> u32 {
-    require request.length >= 4 else IsoError.WrongLength;
-    var ins: u8 = request[1];
-    if ins == 0x12 {
+    require request.length >= APDU_DATA else IsoError.WrongLength;
+    var ins: u8 = request[APDU_INS];
+    if ins == INS_CTAP_CONTROL {
         return Ok(0);
     }
-    require ins == 0x10 else IsoError.InsNotSupported;
-    match ctap(ref request[4..request.length], inout response) {
+    require ins == INS_CTAP_MESSAGE else IsoError.InsNotSupported;
+    match ctap(ref request[APDU_DATA..request.length], inout response) {
         Ok(count) => {
             return Ok(count);
         }
         Err(IsoError(code)) => {
-            // Every error ctap() returns is a Ctap* member, whose code is 0x91 followed by the CTAP status byte.
+            // Every error ctap() returns is a Ctap* member, whose code is 0x91 followed by the
+            // CTAP status byte.
             var ctap_status: u8 = truncate<u8>(code);
             return status(inout response, ctap_status);
         }
@@ -56,34 +61,66 @@ Everywhere else, the applet uses its errors as [chapter 5](05-outcomes.md) descr
 
 `getAssertion` is the command in which the authenticator proves it holds a credential. It checks the request, looks through the request's list for a credential that belongs to this website, counts the assertion, puts together the data to sign, and signs it:
 
-<!-- check: excerpt examples/fido2/ctap.card -->
+<!-- check: excerpt examples/fido2/get-assertion.card -->
 ```cardlang
+// authenticatorGetAssertion (0x02).
 function get_assertion(params: ref u8[], response: inout u8[]) -> u32 {
-    var p: u32[8];
-    var end: u32 = attempt index_map(ref params, 0, inout p);
-    require (p[1] != 0) and (p[2] != 0) else IsoError.CtapMissingParameter;
-    var rp_id: Span = attempt read_string(ref params, p[1], CborMajor.Text);
-    var client_hash: Span = attempt read_string(ref params, p[2], CborMajor.Bytes);
-    require client_hash.length == 32 else IsoError.CtapInvalidParameter;
-// ...
-    var rp_hash: u8[32];
-    var n: u32 = attempt card.crypto.digest(DigestAlgorithm.Sha256, ref params[rp_id.start..rp_id.start + rp_id.length], inout rp_hash);
-    require p[3] != 0 else IsoError.CtapNoCredentials;
-    var id_start: u32 = attempt first_valid(ref params, p[3], ref rp_hash);
-    require id_start != 0 else IsoError.CtapNoCredentials;
+    var positions: u32[GA_KEYS];
+    var end: u32 = attempt index_map(ref params, 0, inout positions);
+    require (positions[GA_RP_ID] != 0) and (positions[GA_CLIENT_DATA_HASH] != 0)
+        else IsoError.CtapMissingParameter;
+    var rp_id: Span = attempt read_string(ref params, positions[GA_RP_ID], CborMajor.Text);
+    var client_hash: Span = attempt read_string(
+        ref params,
+        positions[GA_CLIENT_DATA_HASH],
+        CborMajor.Bytes,
+    );
+    require client_hash.length == SHA256_LENGTH else IsoError.CtapInvalidParameter;
+    var flags: u8 = attempt assertion_flags(ref params, ref positions, client_hash);
+    var rp_hash: u8[SHA256_LENGTH];
+    var id_start: u32 = attempt find_credential(ref params, ref positions, rp_id, inout rp_hash);
 
     sign_count += 1;
+    return answer_assertion(
+        ref rp_hash,
+        flags,
+        ref params[client_hash.start..client_hash.start + SHA256_LENGTH],
+        ref params[id_start..id_start + CREDENTIAL_ID_LENGTH],
+        inout response,
+    );
+}
 // ...
-    var signed: u8[69];
-    signed[0..32] = rp_hash;
-    signed[32] = flags;
-    signed[33..37] = encode_be(sign_count);
-    signed[37..69] = params[client_hash.start..client_hash.start + 32];
-    var loaded: bool = attempt load_credential_key(ref rp_hash, ref params[id_start..id_start + 32]);
+// Signs the authenticator data (rpIdHash, flags, signCount) and clientDataHash with the
+// credential's key, and writes the answer.
+function answer_assertion(
+    rp_hash: ref u8[],
+    flags: u8,
+    client_hash: ref u8[],
+    credential_id: ref u8[],
+    response: inout u8[],
+) -> u32 {
+    var signed: u8[SIGNED_LENGTH];
+    signed[0..SHA256_LENGTH] = rp_hash;
+    signed[AUTH_FLAGS] = flags;
+    signed[AUTH_SIGN_COUNT..AUTH_AAGUID] = encode_be(sign_count);
+    signed[ASSERTION_AUTH_LENGTH..SIGNED_LENGTH] = client_hash;
+    var loaded: bool = attempt load_credential_key(ref rp_hash, ref credential_id[0..NONCE_LENGTH]);
     require loaded else IsoError.CtapOther;
-    var raw: u8[64];
-    n = attempt card.crypto.sign(TEMP_KEY, SignatureAlgorithm.EcdsaP256Sha256, ref signed, inout raw);
-// ...
+    var raw: u8[RAW_SIGNATURE_LENGTH];
+    var result_length: u32 = attempt card.crypto.sign(
+        TEMP_KEY,
+        SignatureAlgorithm.EcdsaP256Sha256,
+        ref signed,
+        inout raw,
+    );
+    var der: u8[MAX_DER_SIGNATURE];
+    var der_size: u32 = attempt der_signature(ref raw, inout der);
+    return write_assertion(
+        ref credential_id,
+        ref signed[0..ASSERTION_AUTH_LENGTH],
+        ref der[0..der_size],
+        inout response,
+    );
 }
 ```
 
@@ -91,7 +128,7 @@ The request is never copied. `index_map` records where each field of the request
 
 The counter goes up *before* the signature is made, the opposite of the vault in chapter 8, and for a reason. A website only needs the counter to keep increasing. If signing fails after the counter has gone up, one value is skipped, which does no harm, whereas a value used twice would. And because `+=` traps when the counter reaches its maximum, every assertion after that point fails, which for this counter is the safe way to stop.
 
-The signature is an ECDSA signature over the data, made with `card.crypto.sign`, which does the hashing itself. Its key is a credential key, loaded by the code at the next stop. The parts left out of the excerpt set the flags, convert the signature to the DER encoding CTAP expects, and write the CBOR response, with one `card.cbor.write_…` call per item.
+The signature is an ECDSA signature over the data, made with `card.crypto.sign`, which does the hashing itself. Its key is a credential key, loaded by the code at the next stop. `der_signature` converts the signature to the DER encoding CTAP expects. The functions left out of the excerpt read the options and the PIN into the flags (`assertion_flags`), look through the allowList (`find_credential`), and write the CBOR response, with one `card.cbor.write_…` call per item (`write_assertion`).
 
 ## Stop 3: credentials without storage
 
@@ -99,21 +136,32 @@ An authenticator can hold credentials for any number of websites. This one store
 
 <!-- check: excerpt examples/fido2/credentials.card -->
 ```cardlang
-// Non-resident credentials with derived keys. A credential ID is nonce (32 bytes) || tag (16 bytes):
+// Non-resident credentials with derived keys. A credential ID is nonce (32 bytes) || tag (16
+// bytes):
 //   tag = the first 16 bytes of HMAC(MAC_KEY, rpIdHash || nonce)
 //   d   = HMAC(DERIVE_KEY, rpIdHash || nonce), the credential's P-256 private key
-// Nothing is stored per credential. Both HMAC keys are persistent Hmac256 keys that never leave the platform.
+// Nothing is stored per credential. Both HMAC keys are persistent Hmac256 keys that never leave
+// the platform.
 ```
 
 <!-- check: excerpt examples/fido2/credentials.card -->
 ```cardlang
 function load_credential_key(rp_hash: ref u8[], nonce: ref u8[]) -> bool {
-    var material: u8[64];
-    material[0..32] = rp_hash;
-    material[32..64] = nonce;
-    var derived: u8[32];
-    var n: u32 = attempt card.crypto.mac(DERIVE_KEY, MacAlgorithm.HmacSha256, ref material, inout derived);
-    match card.key.import(TEMP_KEY, KeySpec { type: KeyType.EcP256Private, storage: KeyStorage.Command }, ref derived) {
+    var material: u8[MATERIAL_LENGTH];
+    material[0..SHA256_LENGTH] = rp_hash;
+    material[SHA256_LENGTH..MATERIAL_LENGTH] = nonce;
+    var derived: u8[SHA256_LENGTH];
+    var mac_length: u32 = attempt card.crypto.mac(
+        DERIVE_KEY,
+        MacAlgorithm.HmacSha256,
+        ref material,
+        inout derived,
+    );
+    match card.key.import(
+        TEMP_KEY,
+        KeySpec { type: KeyType.EcP256Private, storage: KeyStorage.Command },
+        ref derived,
+    ) {
         Ok() => {
             return Ok(true);
         }
@@ -135,17 +183,29 @@ A P-256 private key is a number `d` with 1 ≤ `d` < `n`, where `n`, the order o
 
 What happens next depends on the command. When it's making a credential, the authenticator picks the nonce itself, so it just draws another:
 
-<!-- check: excerpt examples/fido2/ctap.card -->
+<!-- check: excerpt examples/fido2/make-credential.card -->
 ```cardlang
-    var credential_id: u8[48];
+// The credential: a random nonce whose derived key is valid, its tag, and the key's public point.
+// A nonce is drawn again when its derived bytes are not a valid key (load_credential_key);
+// MAX_NONCE_DRAWS invalid draws in a row would mean a broken random generator, not bad luck.
+function new_credential(rp_hash: ref u8[], credential_id: inout u8[], point: inout u8[]) {
     var loaded: bool = false;
     var draws: u32 = 0;
+    var result_length: u32 = 0;
     while (not loaded) and (draws < MAX_NONCE_DRAWS) {
-        n = attempt card.random.fill(inout credential_id[0..32]);
-        loaded = attempt load_credential_key(ref rp_hash, ref credential_id[0..32]);
+        result_length = attempt card.random.fill(inout credential_id[0..NONCE_LENGTH]);
+        loaded = attempt load_credential_key(ref rp_hash, ref credential_id[0..NONCE_LENGTH]);
         draws += 1;
     }
     require loaded else IsoError.CtapOther;
+    attempt credential_tag(
+        ref rp_hash,
+        ref credential_id[0..NONCE_LENGTH],
+        inout credential_id[NONCE_LENGTH..CREDENTIAL_ID_LENGTH],
+    );
+    result_length = attempt card.key.export_public(TEMP_KEY, inout point);
+    return Ok();
+}
 ```
 
 The loop has a limit. An invalid draw happens about once in four billion tries, so four in a row would mean the random generator is broken, and the command fails rather than looping forever. Only nonces with valid keys are ever handed out, so in `getAssertion`, where the website sends the nonce back, deriving the key always works, and `require loaded` guards against something a genuine ID can't cause.
@@ -165,20 +225,24 @@ session pin_failures: u8;
 
 `pin_retries` has to survive power loss, so it's `persistent`. `pin_failures` has to be cleared by a power cycle, which is exactly what `session` state does, without a line of code ([chapter 6](06-state.md#four-kinds-of-storage)). The check itself follows chapter 6's rule, and its comment explains why:
 
-<!-- check: excerpt examples/fido2/pin.card -->
+<!-- check: excerpt examples/fido2/pin-store.card -->
 ```cardlang
-// Check pinHashEnc against the stored PIN. The retries counter is decremented first, as one atomic persistent
-// assignment (STA-11), so removing the card cannot save an attempt.
+// Check pinHashEnc against the stored PIN. The retries counter is decremented first, as one atomic
+// persistent assignment (STA-11), so removing the card cannot save an attempt.
 function check_pin_hash(protocol: u32, data: ref u8[], hash_at: u32) {
     var encrypted: Span = attempt read_string(ref data, hash_at, CborMajor.Bytes);
     pin_retries -= 1;
-    var hash: u8[16];
-    var length: u32 = attempt decrypt_secret(protocol, ref data[encrypted.start..encrypted.start + encrypted.length], inout hash);
-    require length == 16 else IsoError.CtapPinAuthInvalid;
+    var hash: u8[PIN_HASH_LENGTH];
+    var length: u32 = attempt decrypt_secret(
+        protocol,
+        ref data[encrypted.start..encrypted.start + encrypted.length],
+        inout hash,
+    );
+    require length == PIN_HASH_LENGTH else IsoError.CtapPinAuthInvalid;
     if not equal(ref hash, ref pin_hash) {
         attempt pin_mismatch();
     }
-    pin_retries = 8;
+    pin_retries = PIN_RETRIES;
     pin_failures = 0;
     return Ok();
 }
@@ -192,4 +256,4 @@ The example has two kinds of test. `getinfo.scenario` is a short scenario to run
 
 That second kind of test is worth copying for any applet that implements a real protocol. Scenarios check that the applet behaves as you designed it. An independent host checks it against the protocol itself, which catches the cases where the design was wrong in the first place.
 
-If you'd like to read further, `cbor.card` shows how `card.cbor` parses a message without allocating anything, using offsets into the request, and `client_pin` in `pin.card` follows the same patterns as the stops above, with more cryptography: ECDH, HKDF and AES. The [PIV example](https://github.com/cardlang/cardlang/tree/main/examples/piv) implements a smart-card standard in a different style, with status words, data objects, and `63CX` for the tries left.
+If you'd like to read further, `cbor.card` shows how `card.cbor` parses a message without allocating anything, using offsets into the request, and `client_pin` in `client-pin.card` follows the same patterns as the stops above, with more cryptography: ECDH, HKDF and AES. The [PIV example](https://github.com/cardlang/cardlang/tree/main/examples/piv) implements a smart-card standard in a different style, with status words, data objects, and `63CX` for the tries left.

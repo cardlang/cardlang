@@ -4,6 +4,7 @@
     "constants.card",
     "cbor.card",
     "identity.card",
+    "csr.card",
     "counters.card",
     "pcrs.card",
     "seal.card",

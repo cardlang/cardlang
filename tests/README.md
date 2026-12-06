@@ -57,6 +57,7 @@ It prints one line per run, with the number of tests that passed and the time it
 |---|---|
 | `poscheck.py` | Diagnostics: valid programs are clean, and every error has its code at a position |
 | `c_style.py` | The C code against [`vm/c-style.md`](../vm/c-style.md), with clang-format, clang-tidy and checks of its own, and those checks against two samples in `testdata/c-style/`. The C tests only have to be laid out. `--show FILE` prints every finding in a file, and `--fix-layout FILE` lays it out |
+| `card_style.py` | The applets of `examples/` against [`language/style.md`](../language/style.md), with the compiler's lexer and checks of its own, and those checks against two samples in `testdata/card-style/`. `--show FILE` prints every finding in a file |
 | `cbor_check.py` | The C VM's CBOR against the reference in `src/cardlang/platform/testcbor.py`: every `card.cbor` call on random items, whole and damaged, from the request and from persistent storage |
 | `interpreter_check.py` | The C VM's interpreter against the Python VM's: generated images with every instruction, operands at the edges and the traps that come from them. Every outcome, response and budget used must be the same, and so must the opcodes' names and numbers |
 | `natives_check.py` | The C VM's native library against the Python VM's: random sessions of `card.*` calls, made by `testdata/natives/program.card`, with keys, operations and earlier answers as data. Every payload, output and error must be the same |

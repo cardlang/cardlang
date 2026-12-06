@@ -1,86 +1,151 @@
-// The PIV Card Application Administration Key '9B' (Part 2, Appendix A.1 and A.2): AES-128 (algorithm '08'),
-// one block in ECB mode. ECB on one block is CBC with a zero IV, so the profile's AES-CBC serves.
+// The PIV Card Application Administration Key '9B' (Part 2, Appendix A.1 and A.2): AES-128
+// (algorithm '08'), one block in ECB mode. ECB on one block is CBC with a zero IV, so the profile's
+// AES-CBC serves.
 
-const ZERO_IV: u8[16] = fill(0);
+const ZERO_IV: u8[AES_BLOCK] = fill(0);
+
+// A dynamic authentication template of one block: 7C 12 <tag> 10 <block>, as bytes.
+const TEMPLATE_TAG: u8 = 0x7C;
+const TEMPLATE_CONTENT: u8 = 0x12;
+const BLOCK_LENGTH_BYTE: u8 = 0x10;
+const TEMPLATE_WITNESS: u8 = 0x80;
+const TEMPLATE_CHALLENGE: u8 = 0x81;
+const TEMPLATE_RESPONSE: u8 = 0x82;
+// Where its parts are, and its length.
+const TEMPLATE_CONTENT_AT: u32 = 1;
+const TEMPLATE_INNER_TAG_AT: u32 = 2;
+const TEMPLATE_VALUE_LENGTH_AT: u32 = 3;
+const TEMPLATE_VALUE_AT: u32 = 4;
+const TEMPLATE_LENGTH: u32 = 20;
 
 // The child with the given tag inside a template's value, such as 80, 81 or 82 inside 7C.
 function find_child(template: ref u8[], tag: u32) -> Child {
-    var at: u32 = 0;
-    while at < template.length {
-        var head: TlvHead = attempt card.tlv.head(ref template[at..template.length]) else Sw.WrongData;
+    var offset: u32 = 0;
+    while offset < template.length {
+        var head: TlvHead = attempt card.tlv.head(ref template[offset..template.length])
+            else StatusWord.WrongData;
         if head.tag == tag {
-            return Ok(Child { present: true, start: at + head.size, length: head.length });
+            return Ok(Child { present: true, start: offset + head.size, length: head.length });
         }
-        at += head.size + head.length;
+        offset += head.size + head.length;
     }
     return Ok(Child { present: false, start: 0, length: 0 });
 }
 
 // Write a dynamic authentication template holding one 16-byte value: 7C 12 <tag> 10 <value>.
 function template16(tag: u8, value: ref u8[], response: inout u8[]) -> u32 {
-    response[0] = 0x7C;
-    response[1] = 0x12;
-    response[2] = tag;
-    response[3] = 0x10;
-    response[4..20] = value;
-    return Ok(20);
+    response[0] = TEMPLATE_TAG;
+    response[TEMPLATE_CONTENT_AT] = TEMPLATE_CONTENT;
+    response[TEMPLATE_INNER_TAG_AT] = tag;
+    response[TEMPLATE_VALUE_LENGTH_AT] = BLOCK_LENGTH_BYTE;
+    response[TEMPLATE_VALUE_AT..TEMPLATE_LENGTH] = value;
+    return Ok(TEMPLATE_LENGTH);
 }
 
-// Forget a pending protocol step, and the administrator's status if the step failed (Part 2 §2.4.2).
+// Forget a pending protocol step, and the administrator's status if the step failed (Part 2
+// §2.4.2).
 function admin_fail() {
     admin_ok = false;
-    admin_step = 0;
+    admin_step = STEP_NONE;
     wipe admin_nonce;
     return Ok();
 }
 
-// GENERAL AUTHENTICATE with the administration key: `template` is the value of 7C.
+// The administrator is authenticated, and the step is over.
+function admin_succeed() {
+    admin_ok = true;
+    admin_step = STEP_NONE;
+    wipe admin_nonce;
+    return Ok();
+}
+
+// GENERAL AUTHENTICATE with the administration key: `template` is the value of 7C. Each step of
+// the two protocols (A.1, A.2) is told by which children are present, and how long they are.
 function admin_authenticate(algorithm: u8, template: ref u8[], response: inout u8[]) -> u32 {
-    require algorithm == ALG_AES128 else Sw.WrongP1P2;
-    var witness: Child = attempt find_child(ref template, 0x80);
-    var challenge: Child = attempt find_child(ref template, 0x81);
-    var reply: Child = attempt find_child(ref template, 0x82);
-    var block: u8[16];
+    require algorithm == ALG_AES128 else StatusWord.WrongP1P2;
+    var witness: Child = attempt find_child(ref template, TAG_WITNESS);
+    var challenge: Child = attempt find_child(ref template, TAG_CHALLENGE);
+    var reply: Child = attempt find_child(ref template, TAG_RESPONSE);
     if witness.present and (witness.length == 0) {
-        // A.2, first step: a witness, the encryption of a fresh random block.
-        var n: u32 = attempt card.random.fill(inout admin_nonce);
-        n = attempt card.crypto.encrypt(KEY_ADMIN, CipherAlgorithm.AesCbcNoPadding, ref ZERO_IV, ref admin_nonce, inout block);
-        admin_step = 2;
-        return template16(0x80, ref block, inout response);
+        return issue_witness(inout response);
     }
     if challenge.present and (challenge.length == 0) {
-        // A.1, first step: a challenge in the clear.
-        var n: u32 = attempt card.random.fill(inout admin_nonce);
-        admin_step = 1;
-        return template16(0x81, ref admin_nonce, inout response);
+        return issue_challenge(inout response);
     }
-    if reply.present and (reply.length == 16) and (admin_step == 1) {
-        // A.1, second step: the client encrypted the challenge; decrypt it and compare.
-        var n: u32 = attempt card.crypto.decrypt(KEY_ADMIN, CipherAlgorithm.AesCbcNoPadding, ref ZERO_IV, ref template[reply.start..reply.start + 16], inout block);
-        var matches: bool = equal(ref block, ref admin_nonce);
-        wipe block;
-        if not matches {
-            attempt admin_fail();
-            return Err(Sw.SecurityNotSatisfied);
-        }
-        admin_ok = true;
-        admin_step = 0;
-        wipe admin_nonce;
-        return Ok(0);
+    if reply.present and (reply.length == AES_BLOCK) and (admin_step == STEP_CHALLENGE) {
+        return check_reply(ref template[reply.start..reply.start + AES_BLOCK]);
     }
-    if witness.present and (witness.length == 16) and (admin_step == 2) and challenge.present and (challenge.length == 16) {
-        // A.2, second step: the client decrypted the witness and sends a challenge of its own.
-        var matches: bool = equal(ref template[witness.start..witness.start + 16], ref admin_nonce);
-        if not matches {
-            attempt admin_fail();
-            return Err(Sw.SecurityNotSatisfied);
-        }
-        admin_ok = true;
-        admin_step = 0;
-        wipe admin_nonce;
-        var n: u32 = attempt card.crypto.encrypt(KEY_ADMIN, CipherAlgorithm.AesCbcNoPadding, ref ZERO_IV, ref template[challenge.start..challenge.start + 16], inout block);
-        return template16(0x82, ref block, inout response);
+    var witness_back: bool =
+        (witness.present and (witness.length == AES_BLOCK)) and (admin_step == STEP_WITNESS);
+    if witness_back and challenge.present and (challenge.length == AES_BLOCK) {
+        return answer_challenge(
+            ref template[witness.start..witness.start + AES_BLOCK],
+            ref template[challenge.start..challenge.start + AES_BLOCK],
+            inout response,
+        );
     }
     attempt admin_fail();
-    return Err(Sw.WrongData);
+    return Err(StatusWord.WrongData);
+}
+
+// A.2, first step: a witness, the encryption of a fresh random block.
+function issue_witness(response: inout u8[]) -> u32 {
+    var block: u8[AES_BLOCK];
+    var filled: u32 = attempt card.random.fill(inout admin_nonce);
+    filled = attempt card.crypto.encrypt(
+        KEY_ADMIN,
+        CipherAlgorithm.AesCbcNoPadding,
+        ref ZERO_IV,
+        ref admin_nonce,
+        inout block,
+    );
+    admin_step = STEP_WITNESS;
+    return template16(TEMPLATE_WITNESS, ref block, inout response);
+}
+
+// A.1, first step: a challenge in the clear.
+function issue_challenge(response: inout u8[]) -> u32 {
+    var filled: u32 = attempt card.random.fill(inout admin_nonce);
+    admin_step = STEP_CHALLENGE;
+    return template16(TEMPLATE_CHALLENGE, ref admin_nonce, inout response);
+}
+
+// A.1, second step: the client encrypted the challenge; decrypt it and compare.
+function check_reply(reply: ref u8[]) -> u32 {
+    var block: u8[AES_BLOCK];
+    var decrypted: u32 = attempt card.crypto.decrypt(
+        KEY_ADMIN,
+        CipherAlgorithm.AesCbcNoPadding,
+        ref ZERO_IV,
+        ref reply,
+        inout block,
+    );
+    var matches: bool = equal(ref block, ref admin_nonce);
+    wipe block;
+    if not matches {
+        attempt admin_fail();
+        return Err(StatusWord.SecurityNotSatisfied);
+    }
+    attempt admin_succeed();
+    return Ok(0);
+}
+
+// A.2, second step: the client decrypted the witness and sends a challenge of its own, which the
+// card encrypts.
+function answer_challenge(witness: ref u8[], challenge: ref u8[], response: inout u8[]) -> u32 {
+    var matches: bool = equal(ref witness, ref admin_nonce);
+    if not matches {
+        attempt admin_fail();
+        return Err(StatusWord.SecurityNotSatisfied);
+    }
+    attempt admin_succeed();
+    var block: u8[AES_BLOCK];
+    var encrypted: u32 = attempt card.crypto.encrypt(
+        KEY_ADMIN,
+        CipherAlgorithm.AesCbcNoPadding,
+        ref ZERO_IV,
+        ref challenge,
+        inout block,
+    );
+    return template16(TEMPLATE_RESPONSE, ref block, inout response);
 }

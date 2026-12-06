@@ -136,7 +136,7 @@ def main(repo):
     ctap = str(app / "ctap.card"); cl = texts[ctap].splitlines()
     ln = next(i for i, l in enumerate(cl) if "client_pin(" in l and "function" not in l)
     d = semantic.definition(ctap, texts, ln, cl[ln].index("client_pin"))
-    check("go to definition across files", len(d) == 1 and pathlib.Path(d[0][0]).name == "pin.card"
+    check("go to definition across files", len(d) == 1 and pathlib.Path(d[0][0]).name == "client-pin.card"
           and "function client_pin" in texts[d[0][0]].splitlines()[d[0][1]], str(d))
     from cardlang.lsp import complete
     def comp(src, extra=None):

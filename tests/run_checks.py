@@ -57,6 +57,7 @@ RUNS = [
     ("tests/semantic_check.py", None, "semantic colouring: every identifier has a kind; a pinned sample", QUICK),
     ("tests/dap_check.py", None, "debug adapter: breakpoints, stepping, stack, variables, traps"),
     ("tests/c_style.py", None, "the C code against vm/c-style.md: layout, names, length, nesting, comments", QUICK),
+    ("tests/card_style.py", None, "the applets against language/style.md: layout, names, numbers, length, comments", QUICK),
     ("editors/vscode/check_extension.py", None, "VS Code extension: grammars, keywords and steps match the language", QUICK),
     ("tests/guidecheck.py", None, "the guide: every example compiles, fails as it says, or passes its scenario"),
     ("tests/guide_reference.py", "--check", "the guide's platform reference matches the catalog, the types, CardError and RTF-4", QUICK),

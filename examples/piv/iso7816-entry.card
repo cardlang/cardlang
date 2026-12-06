@@ -1,8 +1,18 @@
-// The ISO 7816 binding entry point (profile §11.1) of the PIV Card Application (SP 800-73-5 Part 2 §3).
+// The ISO 7816 binding entry point (profile §11.1) of the PIV Card Application (SP 800-73-5 Part 2
+// §3).
+
+// The instructions (Part 2 §3).
+const INS_GET_DATA: u8 = 0xCB;
+const INS_PUT_DATA: u8 = 0xDB;
+const INS_GENERAL_AUTHENTICATE: u8 = 0x87;
+const INS_VERIFY: u8 = 0x20;
+const INS_CHANGE_REFERENCE: u8 = 0x24;
+const INS_RESET_RETRY_COUNTER: u8 = 0x2C;
+const INS_GENERATE_KEY_PAIR: u8 = 0x47;
 
 // Test defaults, set once at installation.
 function on_install() {
-    attempt card.key.import(KEY_ADMIN, KeySpec { type: KeyType.Aes128, storage: KeyStorage.Persistent }, ref DEFAULT_ADMIN_KEY);
+    attempt card.key.import(KEY_ADMIN, ADMIN_KEY_SPEC, ref DEFAULT_ADMIN_KEY);
     pin = DEFAULT_PIN;
     puk = DEFAULT_PUK;
     pin_retries = PIN_TRIES;
@@ -10,45 +20,57 @@ function on_install() {
     return Ok();
 }
 
-// SELECT returns the application property template (Part 2 §3.1.1). The platform matches the full or right-truncated
-// AID (BP-50); a SELECT after a deselection starts a new session, so the security status is reset (BP-56).
+// SELECT returns the application property template (Part 2 §3.1.1). The platform matches the full
+// or right-truncated AID (BP-50); a SELECT after a deselection starts a new session, so the
+// security status is reset (BP-56).
 function on_select(response: inout u8[]) -> u32 {
-    response[0..49] = APT;
-    return Ok(49);
+    response[0..APT_LENGTH] = APT;
+    return Ok(APT_LENGTH);
 }
 
 // GENERAL AUTHENTICATE (Part 2 §3.2.4): CLA 87 <algorithm> <key>, data 7C L {...}.
 function general_authenticate(request: ref u8[], response: inout u8[]) -> u32 {
-    var outer: TlvHead = attempt card.tlv.head(ref request[4..request.length]) else Sw.WrongData;
-    require outer.tag == 0x7C else Sw.WrongData;
-    var start: u32 = 4 + outer.size;
-    var key: u32 = convert<u32>(request[3]);
+    var outer: TlvHead = attempt card.tlv.head(ref request[APDU_DATA..request.length])
+        else StatusWord.WrongData;
+    require outer.tag == TAG_AUTHENTICATION else StatusWord.WrongData;
+    var start: u32 = APDU_DATA + outer.size;
+    var key: u32 = convert<u32>(request[APDU_P2]);
     if key == KEY_ADMIN {
-        return admin_authenticate(request[2], ref request[start..start + outer.length], inout response);
+        return admin_authenticate(
+            request[APDU_P1],
+            ref request[start..start + outer.length],
+            inout response,
+        );
     }
     var supported: bool = attempt asymmetric(key);
-    require supported else Sw.RefNotFound;
-    return asymmetric_authenticate(request[2], key, ref request[start..start + outer.length], inout response);
+    require supported else StatusWord.RefNotFound;
+    return asymmetric_authenticate(
+        request[APDU_P1],
+        key,
+        ref request[start..start + outer.length],
+        inout response,
+    );
 }
 
-// request: CLA INS P1 P2, then the reassembled data field (BP-50).
+// Runs the instruction in the request's INS byte. request: CLA INS P1 P2, then the reassembled
+// data field (BP-50).
 command process(request: ref u8[], response: inout u8[]) -> u32 {
-    require request.length >= 4 else Sw.WrongLength;
-    var ins: u8 = request[1];
-    if ins == 0xCB {
+    require request.length >= APDU_DATA else StatusWord.WrongLength;
+    var ins: u8 = request[APDU_INS];
+    if ins == INS_GET_DATA {
         return get_data(ref request, inout response);
-    } else if ins == 0xDB {
+    } else if ins == INS_PUT_DATA {
         return put_data(ref request, inout response);
-    } else if ins == 0x87 {
+    } else if ins == INS_GENERAL_AUTHENTICATE {
         return general_authenticate(ref request, inout response);
-    } else if ins == 0x20 {
+    } else if ins == INS_VERIFY {
         return verify(ref request, inout response);
-    } else if ins == 0x24 {
+    } else if ins == INS_CHANGE_REFERENCE {
         return change_reference(ref request, inout response);
-    } else if ins == 0x2C {
+    } else if ins == INS_RESET_RETRY_COUNTER {
         return reset_retry_counter(ref request, inout response);
-    } else if ins == 0x47 {
+    } else if ins == INS_GENERATE_KEY_PAIR {
         return generate_key_pair(ref request, inout response);
     }
-    return Err(Sw.InsNotSupported);
+    return Err(StatusWord.InsNotSupported);
 }

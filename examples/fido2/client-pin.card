@@ -1,0 +1,178 @@
+// authenticatorClientPIN (0x06, CTAP 2.1 §6.5.5): getPINRetries, getKeyAgreement, setPIN,
+// changePIN and getPinToken. The protocols' cryptography is in pin.card, and the PIN itself in
+// pin-store.card.
+
+// changePIN authenticates newPinEnc || pinHashEnc.
+const MAX_CHANGE_MESSAGE: u32 = 112;
+// getPinToken's answer: the token, encrypted, with protocol two's IV.
+const MAX_ENCRYPTED_TOKEN: u32 = 48;
+
+// clientPIN's parameters, its subcommands, and its answers' keys.
+const CP_PROTOCOL: u32 = 1;
+const CP_SUBCOMMAND: u32 = 2;
+const CP_KEY_AGREEMENT: u32 = 3;
+const CP_PIN_AUTH: u32 = 4;
+const CP_NEW_PIN_ENC: u32 = 5;
+const CP_PIN_HASH_ENC: u32 = 6;
+const CP_KEYS: u32 = 11;
+const GET_PIN_RETRIES: u32 = 1;
+const GET_KEY_AGREEMENT: u32 = 2;
+const SET_PIN: u32 = 3;
+const CHANGE_PIN: u32 = 4;
+const GET_PIN_TOKEN: u32 = 5;
+const ANSWER_KEY_AGREEMENT: i32 = 1;
+const ANSWER_PIN_TOKEN: i32 = 2;
+const ANSWER_RETRIES: i32 = 3;
+
+// authenticatorClientPIN (0x06): the protocol and the subcommand, then the subcommand's work.
+function client_pin(params: ref u8[], response: inout u8[]) -> u32 {
+    var positions: u32[CP_KEYS];
+    var end: u32 = attempt index_map(ref params, 0, inout positions);
+    require (positions[CP_PROTOCOL] != 0) and (positions[CP_SUBCOMMAND] != 0)
+        else IsoError.CtapMissingParameter;
+    var protocol: u32 = attempt read_protocol(ref params, positions[CP_PROTOCOL]);
+    var sub_head: CborHead =
+        attempt card.cbor.head(ref params[positions[CP_SUBCOMMAND]..params.length]);
+    require sub_head.major == CborMajor.Unsigned else IsoError.CtapUnexpectedType;
+    var sub: u32 = sub_head.argument;
+    response[0] = CTAP_SUCCESS;
+    if sub == GET_PIN_RETRIES {
+        return get_pin_retries(inout response);
+    } else if sub == GET_KEY_AGREEMENT {
+        return get_key_agreement(inout response);
+    } else if sub == SET_PIN {
+        return set_pin(protocol, ref params, ref positions);
+    } else if sub == CHANGE_PIN {
+        return change_pin(protocol, ref params, ref positions);
+    } else if sub == GET_PIN_TOKEN {
+        return get_pin_token(protocol, ref params, ref positions, inout response);
+    }
+    return Err(IsoError.CtapInvalidSubcommand);
+}
+
+// getPINRetries: {3: pinRetries}.
+function get_pin_retries(response: inout u8[]) -> u32 {
+    var retries: i32 = convert<i32>(pin_retries);
+    var written: u32 = CTAP_BODY;
+    written += attempt card.cbor.write_head(
+        CborMajor.Map,
+        1,
+        inout response[written..response.length],
+    );
+    written += attempt card.cbor.write_int(
+        ANSWER_RETRIES,
+        inout response[written..response.length],
+    );
+    written += attempt card.cbor.write_int(retries, inout response[written..response.length]);
+    return Ok(written);
+}
+
+// getKeyAgreement: {1: the key-agreement public key, alg -25}.
+function get_key_agreement(response: inout u8[]) -> u32 {
+    var point: u8[POINT_LENGTH];
+    var result_length: u32 = attempt card.key.export_public(KA_KEY, inout point);
+    var written: u32 = CTAP_BODY;
+    written += attempt card.cbor.write_head(
+        CborMajor.Map,
+        1,
+        inout response[written..response.length],
+    );
+    written += attempt card.cbor.write_int(
+        ANSWER_KEY_AGREEMENT,
+        inout response[written..response.length],
+    );
+    written += attempt write_cose_key(
+        ref point,
+        COSE_ECDH_ES_HKDF_256,
+        inout response[written..response.length],
+    );
+    return Ok(written);
+}
+
+// setPIN: pinUvAuthParam authenticates newPinEnc.
+function set_pin(protocol: u32, params: ref u8[], positions: ref u32[]) -> u32 {
+    require (positions[CP_KEY_AGREEMENT] != 0) and (positions[CP_PIN_AUTH] != 0)
+        and (positions[CP_NEW_PIN_ENC] != 0)
+        else IsoError.CtapMissingParameter;
+    require not pin_set else IsoError.CtapPinAuthInvalid;
+    attempt derive_shared_secret(protocol, ref params, positions[CP_KEY_AGREEMENT]);
+    var new_enc: Span = attempt read_string(ref params, positions[CP_NEW_PIN_ENC], CborMajor.Bytes);
+    var param: Span = attempt read_string(ref params, positions[CP_PIN_AUTH], CborMajor.Bytes);
+    var valid: bool = attempt verify_param(
+        protocol,
+        SS_HMAC_KEY,
+        ref params[new_enc.start..new_enc.start + new_enc.length],
+        ref params[param.start..param.start + param.length],
+    );
+    require valid else IsoError.CtapPinAuthInvalid;
+    attempt store_new_pin(protocol, ref params[new_enc.start..new_enc.start + new_enc.length]);
+    return Ok(CTAP_BODY);
+}
+
+// changePIN: pinUvAuthParam authenticates newPinEnc || pinHashEnc.
+function change_pin(protocol: u32, params: ref u8[], positions: ref u32[]) -> u32 {
+    require (positions[CP_KEY_AGREEMENT] != 0) and (positions[CP_PIN_AUTH] != 0)
+        else IsoError.CtapMissingParameter;
+    require (positions[CP_NEW_PIN_ENC] != 0) and (positions[CP_PIN_HASH_ENC] != 0)
+        else IsoError.CtapMissingParameter;
+    attempt check_pin_state();
+    attempt derive_shared_secret(protocol, ref params, positions[CP_KEY_AGREEMENT]);
+    var new_enc: Span = attempt read_string(ref params, positions[CP_NEW_PIN_ENC], CborMajor.Bytes);
+    var hash_enc: Span = attempt read_string(
+        ref params,
+        positions[CP_PIN_HASH_ENC],
+        CborMajor.Bytes,
+    );
+    var param: Span = attempt read_string(ref params, positions[CP_PIN_AUTH], CborMajor.Bytes);
+    var total: u32 = new_enc.length + hash_enc.length;
+    require total <= MAX_CHANGE_MESSAGE else IsoError.CtapInvalidParameter;
+    var message: u8[MAX_CHANGE_MESSAGE];
+    message[0..new_enc.length] = params[new_enc.start..new_enc.start + new_enc.length];
+    message[new_enc.length..total] = params[hash_enc.start..hash_enc.start + hash_enc.length];
+    var valid: bool = attempt verify_param(
+        protocol,
+        SS_HMAC_KEY,
+        ref message[0..total],
+        ref params[param.start..param.start + param.length],
+    );
+    require valid else IsoError.CtapPinAuthInvalid;
+    attempt check_pin_hash(protocol, ref params, positions[CP_PIN_HASH_ENC]);
+    transaction {
+        pin_set = false;
+    }
+    attempt store_new_pin(protocol, ref params[new_enc.start..new_enc.start + new_enc.length]);
+    attempt new_token();
+    return Ok(CTAP_BODY);
+}
+
+// getPinToken: {2: the encrypted pinUvAuthToken}.
+function get_pin_token(
+    protocol: u32,
+    params: ref u8[],
+    positions: ref u32[],
+    response: inout u8[],
+) -> u32 {
+    require (positions[CP_KEY_AGREEMENT] != 0) and (positions[CP_PIN_HASH_ENC] != 0)
+        else IsoError.CtapMissingParameter;
+    attempt check_pin_state();
+    attempt derive_shared_secret(protocol, ref params, positions[CP_KEY_AGREEMENT]);
+    attempt check_pin_hash(protocol, ref params, positions[CP_PIN_HASH_ENC]);
+    var encrypted: u8[MAX_ENCRYPTED_TOKEN];
+    var size: u32 = attempt encrypt_secret(protocol, ref token, inout encrypted);
+    var written: u32 = CTAP_BODY;
+    written += attempt card.cbor.write_head(
+        CborMajor.Map,
+        1,
+        inout response[written..response.length],
+    );
+    written += attempt card.cbor.write_int(
+        ANSWER_PIN_TOKEN,
+        inout response[written..response.length],
+    );
+    written += attempt card.cbor.write_string(
+        CborMajor.Bytes,
+        ref encrypted[0..size],
+        inout response[written..response.length],
+    );
+    return Ok(written);
+}

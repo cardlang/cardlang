@@ -1,11 +1,35 @@
-// Reading and writing the CTAP CBOR structures (profile §9). Every message is validated once, in ctap(),
-// before these functions walk it, so they read with attempt and treat a wrong type as a CTAP error.
+// Reading and writing the CTAP CBOR structures (profile §9). Every message is validated once, in
+// ctap(), before these functions walk it, so they read with attempt and treat a wrong type as a
+// CTAP error.
 
-// Record where the value of each small unsigned key of the map at `at` starts: positions[k], or 0 if absent.
-function index_map(data: ref u8[], at: u32, positions: inout u32[]) -> u32 {
-    var map: CborHead = attempt card.cbor.head(ref data[at..data.length]);
+// The CBOR simple values false and true.
+const CBOR_FALSE: u32 = 20;
+const CBOR_TRUE: u32 = 21;
+// ES256 (-7) as a CBOR negative integer's argument: -1 - 6.
+const ES256_ARGUMENT: u32 = 6;
+
+// A COSE_Key of a P-256 point (RFC 9053): kty EC2, alg, crv P-256, x and y.
+const COSE_KEY_PAIRS: u32 = 5;
+const COSE_KTY: i32 = 1;
+const COSE_KTY_EC2: i32 = 2;
+const COSE_ALG: i32 = 3;
+const COSE_CRV: i32 = -1;
+const COSE_CRV_P256: i32 = 1;
+const COSE_X: i32 = -2;
+const COSE_Y: i32 = -3;
+// Where x and y are in an uncompressed point, after its first byte, 04.
+const POINT_X: u32 = 1;
+const POINT_Y: u32 = POINT_X + COORDINATE_LENGTH;
+
+// DER (X.690): a SEQUENCE.
+const DER_SEQUENCE: u32 = 0x30;
+
+// Record where the value of each small unsigned key of the map at `offset` starts: positions[k],
+// or 0 if absent.
+function index_map(data: ref u8[], offset: u32, positions: inout u32[]) -> u32 {
+    var map: CborHead = attempt card.cbor.head(ref data[offset..data.length]);
     require map.major == CborMajor.Map else IsoError.CtapUnexpectedType;
-    var cursor: u32 = at + map.size;
+    var cursor: u32 = offset + map.size;
     for pair: u32 in 0..map.argument {
         var key: CborHead = attempt card.cbor.head(ref data[cursor..data.length]);
         require key.major == CborMajor.Unsigned else IsoError.CtapUnexpectedType;
@@ -19,11 +43,12 @@ function index_map(data: ref u8[], at: u32, positions: inout u32[]) -> u32 {
     return Ok(cursor);
 }
 
-// The offset of the value of text key `name` in the map at `at`, or 0 if the map has no such key.
-function find_text_key(data: ref u8[], at: u32, name: ref u8[]) -> u32 {
-    var map: CborHead = attempt card.cbor.head(ref data[at..data.length]);
+// The offset of the value of text key `name` in the map at `offset`, or 0 if the map has no such
+// key.
+function find_text_key(data: ref u8[], offset: u32, name: ref u8[]) -> u32 {
+    var map: CborHead = attempt card.cbor.head(ref data[offset..data.length]);
     require map.major == CborMajor.Map else IsoError.CtapUnexpectedType;
-    var cursor: u32 = at + map.size;
+    var cursor: u32 = offset + map.size;
     var found: u32 = 0;
     for pair: u32 in 0..map.argument {
         var key: CborHead = attempt card.cbor.head(ref data[cursor..data.length]);
@@ -43,45 +68,46 @@ function find_text_key(data: ref u8[], at: u32, name: ref u8[]) -> u32 {
     return Ok(found);
 }
 
-// The content of the string of the given major type (Bytes or Text) at `at`.
-function read_string(data: ref u8[], at: u32, major: CborMajor) -> Span {
-    var head: CborHead = attempt card.cbor.head(ref data[at..data.length]);
+// The content of the string of the given major type (Bytes or Text) at `offset`.
+function read_string(data: ref u8[], offset: u32, major: CborMajor) -> Span {
+    var head: CborHead = attempt card.cbor.head(ref data[offset..data.length]);
     require head.major == major else IsoError.CtapUnexpectedType;
-    return Ok(Span { start: at + head.size, length: head.argument });
+    return Ok(Span { start: offset + head.size, length: head.argument });
 }
 
-// The Boolean at `at`.
-function read_bool(data: ref u8[], at: u32) -> bool {
-    var head: CborHead = attempt card.cbor.head(ref data[at..data.length]);
+// The Boolean at `offset`.
+function read_bool(data: ref u8[], offset: u32) -> bool {
+    var head: CborHead = attempt card.cbor.head(ref data[offset..data.length]);
     require head.major == CborMajor.Simple else IsoError.CtapUnexpectedType;
-    require (head.argument == 20) or (head.argument == 21) else IsoError.CtapUnexpectedType;
-    return Ok(head.argument == 21);
+    require (head.argument == CBOR_FALSE) or (head.argument == CBOR_TRUE)
+        else IsoError.CtapUnexpectedType;
+    return Ok(head.argument == CBOR_TRUE);
 }
 
-// The options map at `at`, or the defaults when `at` is 0 (the parameter is absent).
-function read_options(data: ref u8[], at: u32) -> Options {
+// The options map at `offset`, or the defaults when `offset` is 0 (the parameter is absent).
+function read_options(data: ref u8[], offset: u32) -> Options {
     var options: Options = Options { rk: false, up: true, uv: false };
-    if at == 0 {
+    if offset == 0 {
         return Ok(options);
     }
-    var rk_at: u32 = attempt find_text_key(ref data, at, ref KEY_RK);
+    var rk_at: u32 = attempt find_text_key(ref data, offset, ref KEY_RK);
     if rk_at != 0 {
         options.rk = attempt read_bool(ref data, rk_at);
     }
-    var up_at: u32 = attempt find_text_key(ref data, at, ref KEY_UP);
+    var up_at: u32 = attempt find_text_key(ref data, offset, ref KEY_UP);
     if up_at != 0 {
         options.up = attempt read_bool(ref data, up_at);
     }
-    var uv_at: u32 = attempt find_text_key(ref data, at, ref KEY_UV);
+    var uv_at: u32 = attempt find_text_key(ref data, offset, ref KEY_UV);
     if uv_at != 0 {
         options.uv = attempt read_bool(ref data, uv_at);
     }
     return Ok(options);
 }
 
-// Whether the map at `at` has "type": "public-key".
-function has_public_key_type(data: ref u8[], at: u32) -> bool {
-    var type_at: u32 = attempt find_text_key(ref data, at, ref KEY_TYPE);
+// Whether the map at `offset` has "type": "public-key".
+function has_public_key_type(data: ref u8[], offset: u32) -> bool {
+    var type_at: u32 = attempt find_text_key(ref data, offset, ref KEY_TYPE);
     if type_at == 0 {
         return Ok(false);
     }
@@ -89,20 +115,16 @@ function has_public_key_type(data: ref u8[], at: u32) -> bool {
     return Ok(equal(ref data[name.start..name.start + name.length], ref PUBLIC_KEY));
 }
 
-// Whether the pubKeyCredParams array at `at` offers ES256: {"alg": -7, "type": "public-key"}.
-function supports_es256(data: ref u8[], at: u32) -> bool {
-    var list: CborHead = attempt card.cbor.head(ref data[at..data.length]);
+// Whether the pubKeyCredParams array at `offset` offers ES256: {"alg": -7, "type": "public-key"}.
+function supports_es256(data: ref u8[], offset: u32) -> bool {
+    var list: CborHead = attempt card.cbor.head(ref data[offset..data.length]);
     require list.major == CborMajor.Array else IsoError.CtapUnexpectedType;
-    var cursor: u32 = at + list.size;
+    var cursor: u32 = offset + list.size;
     var found: bool = false;
     for item: u32 in 0..list.argument {
-        var alg_at: u32 = attempt find_text_key(ref data, cursor, ref KEY_ALG);
-        var type_ok: bool = attempt has_public_key_type(ref data, cursor);
-        if (alg_at != 0) and type_ok {
-            var alg: CborHead = attempt card.cbor.head(ref data[alg_at..data.length]);
-            if (alg.major == CborMajor.Negative) and (alg.argument == 6) {
-                found = true;
-            }
+        var offered: bool = attempt offers_es256(ref data, cursor);
+        if offered {
+            found = true;
         }
         var item_size: u32 = attempt card.cbor.skip(ref data[cursor..data.length]);
         cursor += item_size;
@@ -110,28 +132,63 @@ function supports_es256(data: ref u8[], at: u32) -> bool {
     return Ok(found);
 }
 
-// Write the COSE key of a P-256 public point (65-byte SEC 1 form): {1: 2, 3: alg, -1: 1, -2: x, -3: y}.
+// Whether the PublicKeyCredentialParameters map at `offset` is {"alg": -7, "type": "public-key"}.
+function offers_es256(data: ref u8[], offset: u32) -> bool {
+    var alg_at: u32 = attempt find_text_key(ref data, offset, ref KEY_ALG);
+    var type_ok: bool = attempt has_public_key_type(ref data, offset);
+    if (alg_at == 0) or (not type_ok) {
+        return Ok(false);
+    }
+    var alg: CborHead = attempt card.cbor.head(ref data[alg_at..data.length]);
+    return Ok((alg.major == CborMajor.Negative) and (alg.argument == ES256_ARGUMENT));
+}
+
+// Write the COSE key of a P-256 public point (65-byte SEC 1 form): {1: 2, 3: alg, -1: 1, -2: x,
+// -3: y}.
 function write_cose_key(point: ref u8[], alg: i32, out: inout u8[]) -> u32 {
-    var at: u32 = attempt card.cbor.write_head(CborMajor.Map, 5, inout out[0..out.length]);
-    at += attempt card.cbor.write_int(1, inout out[at..out.length]);
-    at += attempt card.cbor.write_int(2, inout out[at..out.length]);
-    at += attempt card.cbor.write_int(3, inout out[at..out.length]);
-    at += attempt card.cbor.write_int(alg, inout out[at..out.length]);
-    at += attempt card.cbor.write_int(-1, inout out[at..out.length]);
-    at += attempt card.cbor.write_int(1, inout out[at..out.length]);
-    at += attempt card.cbor.write_int(-2, inout out[at..out.length]);
-    at += attempt card.cbor.write_string(CborMajor.Bytes, ref point[1..33], inout out[at..out.length]);
-    at += attempt card.cbor.write_int(-3, inout out[at..out.length]);
-    at += attempt card.cbor.write_string(CborMajor.Bytes, ref point[33..65], inout out[at..out.length]);
-    return Ok(at);
+    var written: u32 = attempt card.cbor.write_head(
+        CborMajor.Map,
+        COSE_KEY_PAIRS,
+        inout out[0..out.length],
+    );
+    written += attempt card.cbor.write_int(COSE_KTY, inout out[written..out.length]);
+    written += attempt card.cbor.write_int(COSE_KTY_EC2, inout out[written..out.length]);
+    written += attempt card.cbor.write_int(COSE_ALG, inout out[written..out.length]);
+    written += attempt card.cbor.write_int(alg, inout out[written..out.length]);
+    written += attempt card.cbor.write_int(COSE_CRV, inout out[written..out.length]);
+    written += attempt card.cbor.write_int(COSE_CRV_P256, inout out[written..out.length]);
+    written += attempt card.cbor.write_int(COSE_X, inout out[written..out.length]);
+    written += attempt card.cbor.write_string(
+        CborMajor.Bytes,
+        ref point[POINT_X..POINT_Y],
+        inout out[written..out.length],
+    );
+    written += attempt card.cbor.write_int(COSE_Y, inout out[written..out.length]);
+    written += attempt card.cbor.write_string(
+        CborMajor.Bytes,
+        ref point[POINT_Y..POINT_LENGTH],
+        inout out[written..out.length],
+    );
+    return Ok(written);
 }
 
 // Write the DER form of a raw ECDSA signature r || s (profile BP-45).
 function der_signature(raw: ref u8[], out: inout u8[]) -> u32 {
-    var r_size: u32 = attempt card.der.integer_size(ref raw[0..32]);
-    var s_size: u32 = attempt card.der.integer_size(ref raw[32..64]);
-    var at: u32 = attempt card.der.write_head(0x30, r_size + s_size, inout out[0..out.length]);
-    at += attempt card.der.write_integer(ref raw[0..32], inout out[at..out.length]);
-    at += attempt card.der.write_integer(ref raw[32..64], inout out[at..out.length]);
-    return Ok(at);
+    var r_size: u32 = attempt card.der.integer_size(ref raw[0..COORDINATE_LENGTH]);
+    var s_size: u32 =
+        attempt card.der.integer_size(ref raw[COORDINATE_LENGTH..RAW_SIGNATURE_LENGTH]);
+    var written: u32 = attempt card.der.write_head(
+        DER_SEQUENCE,
+        r_size + s_size,
+        inout out[0..out.length],
+    );
+    written += attempt card.der.write_integer(
+        ref raw[0..COORDINATE_LENGTH],
+        inout out[written..out.length],
+    );
+    written += attempt card.der.write_integer(
+        ref raw[COORDINATE_LENGTH..RAW_SIGNATURE_LENGTH],
+        inout out[written..out.length],
+    );
+    return Ok(written);
 }

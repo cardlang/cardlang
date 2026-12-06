@@ -1,41 +1,69 @@
-// The backend's key, the lock that ends provisioning, and commands signed by the backend. A signed command's
-// message is the command label, the device's public key (so a command is for one device only), the sequence number
-// (big-endian) and the payload. Its sequence number must be above the last one accepted, so it can't be replayed.
+// The backend's key, the lock that ends provisioning, and commands signed by the backend. A signed
+// command's message is the command label, the device's public key (so a command is for one device
+// only), the sequence number (big-endian) and the payload. Its sequence number must be above the
+// last one accepted, so it can't be replayed.
 
-// Copy the DER INTEGER at `at` into the 32 bytes of `out`, left-padded; the position after it.
-function copy_integer(der: ref u8[], at: u32, out: inout u8[]) -> u32 {
-    var head: TlvHead = attempt card.tlv.head(ref der[at..der.length]) else VaultError.BadSignature;
-    require (head.tag == 0x02) and ((head.length >= 1) and (head.length <= 33)) else VaultError.BadSignature;
-    var start: u32 = at + head.size;
+// The key of setBackendKey's request: the backend's point.
+const BACKEND_POINT: u32 = 1;
+
+// The keys of verifyCommand's request, and of its answer.
+const SIGNED_PAYLOAD: u32 = 1;
+const SIGNED_SEQUENCE: u32 = 2;
+const SIGNED_SIGNATURE: u32 = 3;
+const SIGNED_DIGEST: u32 = 1;
+
+// The most verifyCommand's answer writes.
+const VERIFY_RESPONSE_SIZE: u32 = 35;
+
+// Copy the DER INTEGER at `offset` into the 32 bytes of `out`, left-padded; the position after
+// it.
+function copy_integer(der: ref u8[], offset: u32, out: inout u8[]) -> u32 {
+    var head: TlvHead = attempt card.tlv.head(ref der[offset..der.length])
+        else VaultError.BadSignature;
+    require (head.tag == DER_INTEGER)
+        and ((head.length >= 1) and (head.length <= PADDED_SCALAR_LENGTH))
+        else VaultError.BadSignature;
+    var start: u32 = offset + head.size;
     var end: u32 = start + head.length;
     require end <= der.length else VaultError.BadSignature;
-    if head.length == 33 {
+    if head.length == PADDED_SCALAR_LENGTH {
         require der[start] == 0 else VaultError.BadSignature;
         start += 1;
     }
     var length: u32 = end - start;
-    out[32 - length..32] = der[start..end];
+    out[SCALAR_LENGTH - length..SCALAR_LENGTH] = der[start..end];
     return Ok(end);
 }
 
 // The raw r || s of a DER ECDSA signature.
 function raw_signature(der: ref u8[], raw: inout u8[]) {
     var outer: TlvHead = attempt card.tlv.head(ref der) else VaultError.BadSignature;
-    require (outer.tag == 0x30) and ((outer.size + outer.length) == der.length) else VaultError.BadSignature;
-    var at: u32 = attempt copy_integer(ref der, outer.size, inout raw[0..32]);
-    at = attempt copy_integer(ref der, at, inout raw[32..64]);
-    require at == der.length else VaultError.BadSignature;
+    require (outer.tag == DER_SEQUENCE) and ((outer.size + outer.length) == der.length)
+        else VaultError.BadSignature;
+    var offset: u32 = attempt copy_integer(ref der, outer.size, inout raw[0..SCALAR_LENGTH]);
+    offset = attempt copy_integer(ref der, offset, inout raw[SCALAR_LENGTH..RAW_SIGNATURE_LENGTH]);
+    require offset == der.length else VaultError.BadSignature;
     return Ok();
 }
 
 // setBackendKey {1: the backend's 65-byte point}. It replaces a key set before.
 function set_backend_key(request: ref u8[], positions: ref u32[]) -> u32 {
-    var point: Span = attempt read_string(ref request, positions[1], CborMajor.Bytes, POINT_LENGTH, POINT_LENGTH);
+    var point: Span = attempt read_string(
+        ref request,
+        positions[BACKEND_POINT],
+        CborMajor.Bytes,
+        POINT_LENGTH,
+        POINT_LENGTH,
+    );
     transaction {
         if has_backend_key {
             attempt card.key.delete(BACKEND_KEY);
         }
-        attempt card.key.import(BACKEND_KEY, BACKEND_KEY_SPEC, ref request[point.start..point.start + POINT_LENGTH]) else VaultError.Malformed;
+        attempt card.key.import(
+            BACKEND_KEY,
+            BACKEND_KEY_SPEC,
+            ref request[point.start..point.start + POINT_LENGTH],
+        ) else VaultError.Malformed;
         has_backend_key = true;
     }
     return Ok(0);
@@ -48,28 +76,64 @@ function lock() -> u32 {
     return Ok(0);
 }
 
-// verifyCommand {1: payload, 2: sequence number, 3: DER signature}: {1: SHA-256 of the payload}.
-function verify_command(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
-    var payload: Span = attempt read_string(ref request, positions[1], CborMajor.Bytes, 0, MAX_DATA);
-    var sequence: u32 = attempt read_unsigned(ref request, positions[2]);
-    var der: Span = attempt read_string(ref request, positions[3], CborMajor.Bytes, 8, 72);
-    require response.length >= 35 else VaultError.ResponseTooSmall;
-    var raw: u8[64];
-    attempt raw_signature(ref request[der.start..der.start + der.length], inout raw);
-    var point: u8[65];
-    var n: u32 = attempt card.key.export_public(DEVICE_KEY, inout point);
-    var number: u8[4] = encode_be(sequence);
-    attempt card.crypto.begin_verify(COMMAND_CHECK, BACKEND_KEY, SignatureAlgorithm.EcdsaP256Sha256, OperationLifetime.Command);
+// Fails unless `der` is the backend's signature of the command message for the payload and the
+// sequence number. The message is never copied into one buffer: it goes to the check in parts.
+function check_command_signature(payload: ref u8[], sequence: u32, der: ref u8[]) {
+    var raw: u8[RAW_SIGNATURE_LENGTH];
+    attempt raw_signature(ref der, inout raw);
+    var point: u8[POINT_LENGTH];
+    var point_length: u32 = attempt card.key.export_public(DEVICE_KEY, inout point);
+    var number: u8[NUMBER_LENGTH] = encode_be(sequence);
+    attempt card.crypto.begin_verify(
+        COMMAND_CHECK,
+        BACKEND_KEY,
+        SignatureAlgorithm.EcdsaP256Sha256,
+        OperationLifetime.Command,
+    );
     attempt card.crypto.update(COMMAND_CHECK, ref COMMAND_LABEL);
     attempt card.crypto.update(COMMAND_CHECK, ref point);
     attempt card.crypto.update(COMMAND_CHECK, ref number);
-    attempt card.crypto.update(COMMAND_CHECK, ref request[payload.start..payload.start + payload.length]);
+    attempt card.crypto.update(COMMAND_CHECK, ref payload);
     var valid: bool = attempt card.crypto.finish_verify(COMMAND_CHECK, ref raw);
     require valid else VaultError.BadSignature;
+    return Ok();
+}
+
+// verifyCommand {1: payload, 2: sequence number, 3: DER signature}: {1: SHA-256 of the payload}.
+function verify_command(request: ref u8[], positions: ref u32[], response: inout u8[]) -> u32 {
+    var payload: Span = attempt read_string(
+        ref request,
+        positions[SIGNED_PAYLOAD],
+        CborMajor.Bytes,
+        0,
+        MAX_DATA,
+    );
+    var sequence: u32 = attempt read_unsigned(ref request, positions[SIGNED_SEQUENCE]);
+    var der: Span = attempt read_string(
+        ref request,
+        positions[SIGNED_SIGNATURE],
+        CborMajor.Bytes,
+        MIN_DER_SIGNATURE,
+        MAX_DER_SIGNATURE,
+    );
+    require response.length >= VERIFY_RESPONSE_SIZE else VaultError.ResponseTooSmall;
+    attempt check_command_signature(
+        ref request[payload.start..payload.start + payload.length],
+        sequence,
+        ref request[der.start..der.start + der.length],
+    );
     require sequence > last_sequence else VaultError.Replayed;
     last_sequence = sequence;
-    var at: u32 = attempt write_map(1, inout response[0..response.length]);
-    at += attempt write_bytes_head(1, DIGEST_LENGTH, inout response[at..response.length]);
-    at += attempt card.crypto.digest(DigestAlgorithm.Sha256, ref request[payload.start..payload.start + payload.length], inout response[at..at + DIGEST_LENGTH]);
-    return Ok(at);
+    var written: u32 = attempt write_map(1, inout response[0..response.length]);
+    written += attempt write_bytes_head(
+        SIGNED_DIGEST,
+        DIGEST_LENGTH,
+        inout response[written..response.length],
+    );
+    written += attempt card.crypto.digest(
+        DigestAlgorithm.Sha256,
+        ref request[payload.start..payload.start + payload.length],
+        inout response[written..written + DIGEST_LENGTH],
+    );
+    return Ok(written);
 }
