@@ -64,6 +64,7 @@ Each row is one decision about the VM. The requirements in the `vm/` documents c
 | V-58 | **A new version of an application takes over the stored data if it has the same shape.** The compiler puts a fingerprint of the persistent globals in the image: their names, types and offsets. With another fingerprint, the application doesn't start, and its data stays. A hash of the whole image would have stopped an application after any fix (user) | 2026-12-03 | IMG-14, VEX-43 |
 | V-59 | **On TF-M, installing an installed application is refused,** with no effect. Nothing then removes an application's data on a device; a factory reset is a separate decision (user) | 2026-12-03 | `vm/tfm/README.md` |
 | V-60 | **On TF-M, a fatal failure restarts the chip,** through `psa_panic()`, rather than being cleaned up by a partition whose memory may be what is wrong. The normal world's reset call ends every application's session in place, without a restart (user) | 2026-12-03 | `vm/tfm/README.md` |
+| V-61 | **The journal runs on overwrite memory too,** such as RRAM and MRAM, as a mode of its own rather than over an emulated erase: nothing is erased, a record's CRC is tied to its log sector's header, and recovery writes over what a power cut left before anything runs, since a line cut mid-write there may read differently at a later start. An emulated erase would cost each line several writes per use, against an endurance of about 10,000 writes per line on the nRF54L15 (user) | 2026-12-06 | JNL-1, JNL-31 to JNL-33 |
 
 ## Open questions
 

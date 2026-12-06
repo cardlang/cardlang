@@ -5,6 +5,8 @@
  * entries, until its commit is read. There is room for them, because there was when they were written. If the next
  * record is of another commit, the transaction never committed, and its entries are removed.
  */
+#include <string.h>
+
 #include "journal_internal.h"
 
 /* What a retry record says about the record behind it, which is a copy: where the original is. */
@@ -42,17 +44,33 @@ static uint32_t next_in_order(const cl_journal *journal, uint32_t done)
 	return next;
 }
 
-static uint32_t find_number(const cl_journal *journal, uint32_t number)
+/* Whether the records at two places are the same record: equal but for their CRC fields, which are tied to their
+ * sectors (JNL-9). */
+static cl_journal_status is_same_record(cl_journal *journal, cl_log_place first, cl_log_place second, uint32_t size,
+					bool *is_same)
 {
-	for (uint32_t i = 0; i < journal->layout.log_sectors; i++) {
-		if (journal->log[i].is_valid && journal->log[i].number == number) {
-			return i;
-		}
+	uint8_t first_head[CL_SEGMENT_HEADER];
+	uint8_t second_head[CL_SEGMENT_HEADER];
+	uint32_t head = cl_min(size, CL_SEGMENT_HEADER);
+
+	TRY(cl_flash_read(journal, cl_log_address(journal, first), first_head, head));
+	TRY(cl_flash_read(journal, cl_log_address(journal, second), second_head, head));
+	cl_tie(first_head, journal->log[first.log_sector].header_crc);
+	cl_tie(second_head, journal->log[second.log_sector].header_crc);
+
+	*is_same = memcmp(first_head, second_head, head) == 0;
+	if (*is_same && size > head) {
+		TRY(cl_flash_ranges_equal(journal, cl_log_address(journal, first) + head,
+					  cl_log_address(journal, second) + head, size - head, is_same));
 	}
-	return CL_NO_SECTOR;
+	return CL_JOURNAL_OK;
 }
 
-/* Finds out whether the original of a copy can still be read. Then it's as live as the copy (JNL-8). */
+/*
+ * Finds out whether the original of a copy can still be read. Then it's as live as the copy (JNL-8). Two log sectors
+ * may have the copy's number, if a header that a cut left reads valid only at a later start (JNL-8), so the original
+ * is looked for in each of them.
+ */
 static cl_journal_status check_original(cl_journal *journal, cl_log_place copy, const cl_record *record,
 					original *source)
 {
@@ -60,14 +78,13 @@ static cl_journal_status check_original(cl_journal *journal, cl_log_place copy, 
 		return CL_JOURNAL_OK;
 	}
 
-	source->place.log_sector = find_number(journal, source->number);
 	source->place.position = source->position;
-	if (source->place.log_sector == CL_NO_SECTOR) {
-		return CL_JOURNAL_OK;
+	for (uint32_t i = 0; i < journal->layout.log_sectors && !source->is_readable; i++) {
+		if (journal->log[i].is_valid && journal->log[i].number == source->number) {
+			source->place.log_sector = i;
+			TRY(is_same_record(journal, source->place, copy, record->size, &source->is_readable));
+		}
 	}
-
-	TRY(cl_flash_ranges_equal(journal, cl_log_address(journal, source->place), cl_log_address(journal, copy),
-				  record->size, &source->is_readable));
 	if (source->is_readable) {
 		cl_log_add_tag(journal, source->place.log_sector, record->tag);
 	}
@@ -238,14 +255,30 @@ static cl_journal_status replay_record(cl_journal *journal, replay *state, cl_lo
 	}
 }
 
-/* Reads a sector's records, up to the first place that has none. */
+/*
+ * On overwrite memory, a record that a cut tore may read valid at a later start, after the applications have run
+ * without it. A stop written where the sector's log ends makes sure it never does (JNL-33).
+ */
+static cl_journal_status stop_log(cl_journal *journal, cl_log_place place)
+{
+	uint8_t bytes[CL_PADDED(CL_SMALL_RECORD_BYTES)];
+	uint32_t size = cl_encode_stop(journal, bytes);
+
+	if (place.position + size > journal->flash.sector_size) {
+		return CL_JOURNAL_OK;
+	}
+	cl_tie(bytes, journal->log[place.log_sector].header_crc);
+	return cl_settle(journal, cl_log_address(journal, place), bytes, size);
+}
+
+/* Reads a sector's records, up to the first place that has none, or a stop. */
 static cl_journal_status replay_sector(cl_journal *journal, replay *state, uint32_t log_sector)
 {
 	cl_log_place place = {log_sector, journal->log_header_size};
 	cl_record record;
 
 	TRY(cl_read_record(journal, place, &record));
-	while (record.size > 0) {
+	while (record.size > 0 && record.type != CL_RECORD_STOP) {
 		TRY(replay_record(journal, state, place, &record));
 		place.position += record.size;
 		TRY(cl_read_record(journal, place, &record));
@@ -253,6 +286,9 @@ static cl_journal_status replay_sector(cl_journal *journal, replay *state, uint3
 
 	/* A retry record without a record behind it changes nothing. */
 	state->next = (original){0};
+	if (cl_is_overwrite(journal) && record.size == 0) {
+		TRY(stop_log(journal, place));
+	}
 	return CL_JOURNAL_OK;
 }
 

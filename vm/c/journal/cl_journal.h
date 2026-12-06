@@ -1,5 +1,6 @@
 /*
- * cl_journal.h - the storage journal of vm/journal.md: atomic updates, transactions and recovery on raw NOR flash.
+ * cl_journal.h - the storage journal of vm/journal.md: atomic updates, transactions and recovery on raw flash, or on
+ * memory written over in place, such as RRAM and MRAM.
  *
  * A port of the working model in src/cardlang/journal/journal.py. tests/journal_check.py checks both against a power
  * cut at every flash operation. There is no heap and no global state: every table has a fixed maximum, below, and a
@@ -49,17 +50,30 @@ extern "C" {
 /* Pages are written in chunks of one program unit, or of as many units as fit into 32 bytes. */
 #define CL_JOURNAL_MAX_CHUNK (CL_JOURNAL_MAX_UNIT > 32U ? CL_JOURNAL_MAX_UNIT : 32U)
 
+/** The kinds of memory (JNL-1). */
+typedef enum {
+	/* Flash: erased a sector at a time, and each program unit programmed once between erases. */
+	CL_ERASE_MEMORY = 0,
+	/* Memory such as RRAM and MRAM: never erased, and written over in place, a line at a time (JNL-31). */
+	CL_OVERWRITE_MEMORY = 1
+} cl_memory_kind;
+
 /**
- * The flash (JNL-1). Each call returns 0, or anything else if the device stopped, such as on a power cut. The journal
+ * The memory (JNL-1). Each call returns 0, or anything else if the device stopped, such as on a power cut. The journal
  * then stops too, and reports CL_JOURNAL_FATAL.
  */
 typedef struct {
 	uint32_t sector_size;
 	uint32_t sector_count;
+	/* On overwrite memory, the line. */
 	uint32_t program_unit;
+	/* A cl_memory_kind. */
+	uint8_t kind;
+	/* On overwrite memory, 0xFF, what the journal fills padding with. */
 	uint8_t erase_value;
 	int (*read)(void *ctx, uint32_t address, uint8_t *dst, uint32_t length);
 	int (*program)(void *ctx, uint32_t address, const uint8_t *src, uint32_t length);
+	/* NULL on overwrite memory. */
 	int (*erase)(void *ctx, uint32_t sector);
 	void *ctx;
 } cl_flash;
@@ -123,6 +137,8 @@ typedef struct {
 	/* The range of the tags of its records. The lowest is above the highest if it has none. */
 	uint32_t lowest_tag;
 	uint32_t highest_tag;
+	/* The CRC of its header, which its records are tied to (JNL-9). */
+	uint32_t header_crc;
 	/* Whether it has a valid header, and number means something. */
 	bool is_valid;
 } cl_journal_log_sector;

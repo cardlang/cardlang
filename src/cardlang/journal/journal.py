@@ -5,6 +5,9 @@ document rule by rule, so that tests/journal_check.py can cut the power at every
 The C module (vm/c/journal/) is to do the same, and pass the same checks.
 
 Sizes are the layout's (JNL-28, JNL-29). Statuses are strings: OK, TXN_CAPACITY, COMMIT_FAILED. `Fatal` is CL_FATAL.
+
+The memory is of either kind (JNL-1): erase memory, flash, or overwrite memory, such as RRAM and MRAM, which is never
+erased (JNL-31 to JNL-33).
 """
 import struct, zlib
 from collections import defaultdict
@@ -14,11 +17,20 @@ OK, TXN_CAPACITY, COMMIT_FAILED = "ok", "txn_capacity", "commit_failed"
 class Fatal(Exception):
     """CL_FATAL: the journal can't go on (JNL-10, JNL-19, JNL-22, JNL-24)."""
 
-T_SEG, T_COMMIT, T_CANCEL, T_RETRY, T_SEAL = 0x5E, 0xC0, 0xCA, 0xA9, 0x5A
+T_SEG, T_COMMIT, T_CANCEL, T_RETRY, T_SEAL, T_STOP = 0x5E, 0xC0, 0xCA, 0xA9, 0x5A, 0xE0
+ERASE, OVERWRITE = "erase", "overwrite"
 NONE32 = 0xFFFFFFFF
 
 def crc(b):
     return zlib.crc32(b) & 0xFFFFFFFF
+
+def tie(rec, hc):
+    """A record with its CRC field XORed with a log header's CRC: tied to that sector, or untied again (JNL-9)."""
+    at = 16 if rec[0] == T_SEG else 12
+    (c,) = struct.unpack_from("<I", rec, at)
+    out = bytearray(rec)
+    struct.pack_into("<I", out, at, c ^ hc)
+    return bytes(out)
 
 def ceil_div(a, b):
     return -(-a // b)
@@ -26,9 +38,11 @@ def ceil_div(a, b):
 class Layout:
     """A build's choices (JNL-28) and what follows from them (JNL-29)."""
     def __init__(self, partitions, sector_size, unit, log_sectors, spares, staging, index_entries, allowance,
-                 capacity=None, erase_value=0xFF):
+                 capacity=None, erase_value=0xFF, kind=ERASE):
         self.parts = list(partitions)
-        self.S, self.U, self.E = sector_size, unit, erase_value
+        assert kind in (ERASE, OVERWRITE)
+        self.kind = kind
+        self.S, self.U, self.E = sector_size, unit, erase_value if kind == ERASE else 0xFF
         self.L, self.k, self.Z, self.N, self.A = log_sectors, spares, staging, index_entries, allowance
         assert self.L >= 4 and self.k >= 1 and 1 <= self.Z <= 65535 and self.A <= min(self.N, 65535)
         assert self.S <= 65536 and self.S % self.U == 0
@@ -51,7 +65,7 @@ class Layout:
         assert 0 < self.T <= (self.L - 3) * self.u
         self.reserve = ceil_div(self.T, self.u) + 1
         self.atomic = self._atomic()
-        self.id = crc(struct.pack("<IIIIIII", self.S, self.U, self.E, self.L, self.k, self.Z, len(self.parts))
+        self.id = crc(struct.pack("<IIIIIIII", kind == OVERWRITE, self.S, self.U, self.E, self.L, self.k, self.Z, len(self.parts))
                       + b"".join(struct.pack("<I", p) for p in self.parts))
 
     def rup(self, n):
@@ -71,12 +85,14 @@ class Layout:
 class Journal:
     def __init__(self, flash, layout):
         self.f, self.lay = flash, layout
+        self.ow = layout.kind == OVERWRITE
         assert flash.sector_size == layout.S and flash.unit == layout.U and flash.sector_count == layout.sectors
         self.pages = {}            # page -> [sector, version, applied]
         self.spares = set()
         self.erased_self = set()   # base sectors this run erased itself (JNL-19 step 2.1)
         self.last_written = None
         self.log_lsn = {}          # log sector -> log sector number, for valid headers
+        self.log_hc = {}           # log sector -> its header's CRC, which its records are tied to (JNL-9)
         self.cur, self.pos, self.last_opened = None, 0, layout.log[-1]
         self.next_lsn, self.next_seq = 1, 1
         self.tag_sectors = defaultdict(set)
@@ -109,6 +125,9 @@ class Journal:
         c = crc(h + data)
         return self._pad(h + struct.pack("<I", c) + data), c
 
+    def _stop_rec(self):
+        return self._small(T_STOP, 0xFFFF, NONE32, NONE32)
+
     def _small(self, typ, a, b, c):
         h = struct.pack("<BBHII", typ, 0xFF, a, b, c)
         return self._pad(h + struct.pack("<I", crc(h)))
@@ -134,13 +153,37 @@ class Journal:
     def _page_bytes(self, p):
         return bytearray(self.f.read(self._addr(self.pages[p][0], self.lay.page_hdr), self.lay.page_size))
 
-    def _erase(self, s):
-        self.f.erase(s)
+    def _forget(self, s):
+        """Sector s no longer holds what it held: its records, and its log header."""
         for secs in self.tag_sectors.values():
             secs.discard(s)
         self.log_lsn.pop(s, None)
+        self.log_hc.pop(s, None)
+
+    def _erase(self, s):
+        assert not self.ow
+        self.f.erase(s)
+        self._forget(s)
         if s in self.lay.base:
             self.erased_self.add(s)
+
+    def _settle(self, addr, data):
+        """A write on overwrite memory that must take: read back, made once more, or CL_FATAL (JNL-33)."""
+        for attempt in range(2):
+            self.f.program(addr, data)
+            if self.f.read(addr, len(data)) == data:
+                return
+        raise Fatal("the memory is failing")
+
+    def _retire(self, s):
+        """JNL-32: zeros over a base sector's confirmations and page header, or over a log sector's header."""
+        lay = self.lay
+        self._forget(s)
+        if s in lay.base:
+            for at, n in ((lay.S - 2 * lay.conf, lay.conf), (lay.S - lay.conf, lay.conf), (0, lay.page_hdr)):
+                self._settle(self._addr(s, at), bytes(n))
+        else:
+            self._settle(self._addr(s), bytes(lay.log_hdr))
 
     # ------------------------------------------------------------------ liveness and free sectors (JNL-8)
     def _live_tags(self, exclude=()):
@@ -173,19 +216,20 @@ class Journal:
             s = log[(start + i) % len(log)]
             if s == old or not self._free(s, live):
                 continue
-            self._erase(s)
+            if self.ow: self._forget(s)                  # the new header is written over the old one
+            else: self._erase(s)
             lsn, self.next_lsn = self.next_lsn, self.next_lsn + 1
             hdr = self._log_header(lsn)
             self.f.program(self._addr(s), hdr)
             if self.f.read(self._addr(s), len(hdr)) != hdr:
                 continue                                 # dirty, its number used up
-            self.log_lsn[s] = lsn
+            self.log_lsn[s], self.log_hc[s] = lsn, crc(hdr[:12])
             self.cur, self.pos, self.last_opened = s, self.lay.log_hdr, s
             return True
         return False
 
     def _write(self, rec, tag, room=0):
-        """Program one record at the end of the current sector, opening one if needed. Returns ("ok", sector, off),
+        """Program one record, untied, tied to its sector (JNL-9), at the end of the current sector, opening one if needed. Returns ("ok", sector, off),
         ("bad", sector, off) when it doesn't read back (the sector is then closed), or None if no sector is free."""
         if self.cur is None or self.pos + len(rec) + room > self.lay.S:
             if not self._open():
@@ -193,6 +237,7 @@ class Journal:
         s, o = self.cur, self.pos
         self.pos += len(rec)
         self.tag_sectors[tag].add(s)
+        rec = tie(rec, self.log_hc[s])
         self.f.program(self._addr(s, o), rec)
         if self.f.read(self._addr(s, o), len(rec)) == rec:
             return ("ok", s, o)
@@ -431,19 +476,22 @@ class Journal:
                         content[la % ps] = self.f.read(e["addr"] + j, 1)[0]
             for attempt in range(2):
                 s = self._next_spare()
-                if s not in self.erased_self:
-                    self._erase(s)
-                self.erased_self.discard(s)
+                if not self.ow:                          # overwrite memory writes a spare as it is (JNL-32)
+                    if s not in self.erased_self:
+                        self._erase(s)
+                    self.erased_self.discard(s)
                 if self._program_page(s, p, ver + 1, S, content):
                     break
-                self._erase(s)                           # a failed copy is erased before the next spare is tried
+                if self.ow: self._retire(s)              # a failed copy stops counting before the next spare is tried
+                else: self._erase(s)
                 self.last_written = s                    # so the next try takes another spare
             else:
                 raise Fatal("a page can't be written")
             self.pages[p] = [s, ver + 1, S]
             self.spares.discard(s)
             self.last_written = s
-            self._erase(sec)
+            if self.ow: self._retire(sec)                # the old copy stops counting (JNL-32)
+            else: self._erase(sec)
             self.spares.add(sec)
         fold = set(map(id, folded))
         self.index = [e for e in self.index if id(e) not in fold]
@@ -457,13 +505,15 @@ class Journal:
     def _format(self):
         lay = self.lay
         for s in range(lay.sectors):
-            self.f.erase(s)
+            if self.ow: self._retire(s)
+            else: self.f.erase(s)
         self.pages, self.spares, self.erased_self = {}, set(lay.base[lay.P:]), set(lay.base[lay.P:])
-        self.log_lsn, self.tag_sectors, self.index = {}, defaultdict(set), []
+        self.log_lsn, self.log_hc, self.tag_sectors, self.index = {}, {}, defaultdict(set), []
         zero = bytes(lay.page_size)
         for p in range(lay.P):
             if not self._program_page(p, p, 1, 0, zero):
-                self.f.erase(p)
+                if self.ow: self._retire(p)
+                else: self.f.erase(p)
                 if not self._program_page(p, p, 1, 0, zero):
                     raise Fatal("formatting failed")
             self.pages[p] = [p, 1, 0]
@@ -474,43 +524,49 @@ class Journal:
 
     # ------------------------------------------------------------------ recovery (JNL-22)
     def _parse(self, s, lsn):
-        """The records of log sector s, up to the first that is erased or fails its CRC."""
+        """The records of log sector s, up to the first that isn't valid (JNL-9), and where they end: an offset, or
+        None when the log ends at the sector's end or in a stop."""
         lay, out = self.lay, []
+        hc = self.log_hc[s]
         off = lay.log_hdr
+        end = None
         erased = bytes([lay.E]) * lay.U
         while off + lay.U <= lay.S:
             first = self.f.read(self._addr(s, off), lay.U)
             if first == erased:
+                end = off
                 break
             typ = first[0]
             if typ == T_SEG:
-                if off + 20 > lay.S: break
+                if off + 20 > lay.S: end = off; break
                 h = self.f.read(self._addr(s, off), 20)
                 _, flags, part, tag, roff, n, upd = struct.unpack("<BBHIIHH", h[:16])
-                (c,) = struct.unpack("<I", h[16:20])
                 size = lay.rup(20 + n)
-                if n > lay.Z or off + size > lay.S or part >= len(lay.parts): break
-                raw = self.f.read(self._addr(s, off), size)
-                if crc(raw[:16] + raw[20:20 + n]) != c: break
+                if n > lay.Z or off + size > lay.S or part >= len(lay.parts): end = off; break
+                raw = tie(self.f.read(self._addr(s, off), size), hc)
+                (c,) = struct.unpack("<I", raw[16:20])
+                if crc(raw[:16] + raw[20:20 + n]) != c: end = off; break
                 r = dict(kind="seg", flags=flags, part=part, tag=tag, off=roff, n=n, upd=upd, crc=c,
                          data_addr=self._addr(s, off + 20))
-            elif typ in (T_COMMIT, T_CANCEL, T_RETRY, T_SEAL):
+            elif typ in (T_COMMIT, T_CANCEL, T_RETRY, T_SEAL, T_STOP):
                 size = lay.rup(16)
-                if off + size > lay.S: break
-                raw = self.f.read(self._addr(s, off), size)
+                if off + size > lay.S: end = off; break
+                raw = tie(self.f.read(self._addr(s, off), size), hc)
                 h = raw[:12]
-                if crc(h) != struct.unpack("<I", raw[12:16])[0]: break
+                if crc(h) != struct.unpack("<I", raw[12:16])[0]: end = off; break
+                if typ == T_STOP: break                  # recovery settled the end here (JNL-33)
                 _, _, a, b, c = struct.unpack("<BBHII", h)
                 if typ == T_COMMIT: r = dict(kind="commit", count=a, tag=b, rcrc=c)
                 elif typ == T_CANCEL: r = dict(kind="cancel", upd=a, tag=b)
                 elif typ == T_SEAL: r = dict(kind="seal", tag=b)
                 else: r = dict(kind="retry", roff=a, rlsn=b)
             else:
+                end = off
                 break
-            r.update(sector=s, lsn=lsn, at=off, end=off + size, raw=raw)
+            r.update(sector=s, lsn=lsn, at=off, end=off + size, raw=raw)   # raw is untied: the same in any sector
             out.append(r)
             off += size
-        return out
+        return out, end
 
     def _recover(self):
         lay, f = self.lay, self.f
@@ -536,6 +592,7 @@ class Journal:
                 any_valid = True
                 if s in lay.log:
                     log_hdrs[s] = lsn
+                    self.log_hc[s] = crc(raw[:12])
         # step 2
         if not any_valid:
             return self._format()
@@ -543,6 +600,14 @@ class Journal:
             if all(v == 1 and a == 0 for (_, _, v, a, _, _) in page_copies):
                 return self._format()
             raise Fatal("the log was lost")
+        if self.ow:                                      # JNL-33 1: a header a cut left can't turn back into the old one
+            last_found = max(log_hdrs, key=lambda s: log_hdrs[s])
+            nxt = max(log_hdrs.values()) + 1
+            for s in lay.log:
+                if s not in log_hdrs:
+                    hdr = self._log_header(nxt)
+                    self._settle(self._addr(s), hdr)
+                    log_hdrs[s], self.log_hc[s], nxt = nxt, crc(hdr[:12]), nxt + 1
         # step 3
         others = []
         for p in range(lay.P):
@@ -554,18 +619,24 @@ class Journal:
             if sum(1 for c in cands if c[2] == best[2]) > 1: raise Fatal("two confirmed copies with the same version")
             self.pages[p] = [best[0], best[2], best[3]]
             others += [c[0] for c in first if c is not best]
+            if self.ow:                                  # and those above the chosen one, confirmed or not (JNL-33 2)
+                others += [c[0] for c in page_copies if c[1] == p and c[2] > best[2] and c[0] not in others]
         used = {v[0] for v in self.pages.values()}
         self.spares = {s for s in lay.base if s not in used}
         self.erased_self = set()
         for s in others:                                 # before the log is touched, so no start can go back to them
-            self._erase(s)
+            if self.ow: self._retire(s)
+            else: self._erase(s)
         self.last_written = max(self.pages.items(), key=lambda kv: (kv[1][2], kv[0]))[1][0]
         # step 4
         self.log_lsn = dict(log_hdrs)
         order = sorted(log_hdrs, key=lambda s: log_hdrs[s])
         recs = []
         for s in order:
-            recs.extend(self._parse(s, log_hdrs[s]))
+            found, end = self._parse(s, log_hdrs[s])
+            recs.extend(found)
+            if self.ow and end is not None and end + lay.rup(16) <= lay.S:
+                self._settle(self._addr(s, end), tie(self._stop_rec(), self.log_hc[s]))   # JNL-33 3
         where = {(r["lsn"], r["at"]): r for r in recs}
         prev = None
         for i, r in enumerate(recs):
@@ -580,7 +651,7 @@ class Journal:
             r["tag"], r["copy"] = nxt["tag"], nxt
             nxt["orig"] = (r["rlsn"], r["roff"])         # a copy always names the original record
             named = where.get(nxt["orig"])
-            if named is not None and named is not nxt and named["raw"] == nxt["raw"]:
+            if named is not None and named is not nxt and named["raw"] == nxt["raw"]:   # the same record (JNL-9)
                 named["superseded"] = True
                 nxt["orig_valid"] = True                 # the original still reads right, so it's an instance too
         # of several copies of one original, only the newest counts (JNL-22 step 4)
@@ -621,14 +692,17 @@ class Journal:
             self._drop_covered(tag, new)
         self.next_seq = max(tags + [v[2] for v in self.pages.values()]) + 1
         self.next_lsn = max(log_hdrs.values()) + 1
-        self.last_opened = order[-1]
+        self.last_opened = last_found if self.ow else order[-1]
         self.cur = None
         # step 5: make the last commit safe
         if valid:
             tag = valid[-1]
             last = closing[tag]
             end = last["end"]
-            follows = end + lay.U <= lay.S and f.read(self._addr(last["sector"], end), lay.U) != bytes([lay.E]) * lay.U
+            if self.ow:                                  # a valid record, not a stop: old lines aren't erased here
+                follows = any(r["sector"] == last["sector"] and r["at"] == end for r in recs)
+            else:
+                follows = end + lay.U <= lay.S and f.read(self._addr(last["sector"], end), lay.U) != bytes([lay.E]) * lay.U
             if not follows:
                 raw = last["raw"]
                 olsn, ooff = last.get("orig", (last["lsn"], last["at"]))

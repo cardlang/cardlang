@@ -11,6 +11,7 @@ set(CARDLANG_VM ${CMAKE_CURRENT_SOURCE_DIR}/../../c)
 set(CARDLANG_GENERATED ${CMAKE_BINARY_DIR}/generated/partitions/cardlang)
 set(CARDLANG_TFM_IMAGES "" CACHE STRING "The applets' images built into the CARDLANG partition, separated by ;")
 option(CARDLANG_TFM_TEST "A build for the test harness, with calls that a product must not have" OFF)
+option(CARDLANG_TFM_OVERWRITE "The journal's region acts as overwrite memory, as RRAM and MRAM (flash/)" OFF)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/applets.cmake)
 cardlang_applet_table(${CARDLANG_GENERATED}/cardlang_applets.c)

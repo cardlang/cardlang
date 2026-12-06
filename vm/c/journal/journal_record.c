@@ -151,6 +151,18 @@ uint32_t cl_encode_confirmation(const cl_journal *journal, const uint8_t *page_h
 	return pad(journal, out, CL_CONFIRMATION_BYTES);
 }
 
+uint32_t cl_log_header_crc(const uint8_t *bytes)
+{
+	return get_le32(bytes + LOG_CRC);
+}
+
+void cl_tie(uint8_t *record, uint32_t header_crc)
+{
+	uint8_t *field = record + (record[0] == CL_RECORD_SEGMENT ? SEGMENT_CRC : SMALL_CRC);
+
+	put_le32(field, get_le32(field) ^ header_crc);
+}
+
 uint32_t cl_encode_log_header(const cl_journal *journal, uint32_t number, uint8_t *out)
 {
 	memcpy(out, LOG_MAGIC, MAGIC_BYTES);
@@ -225,6 +237,17 @@ uint32_t cl_encode_seal(const cl_journal *journal, uint32_t tag, uint8_t *out)
 	return encode_small(journal, CL_RECORD_SEAL, RESERVED_16, tag, RESERVED_32, out);
 }
 
+uint32_t cl_encode_stop(const cl_journal *journal, uint8_t *out)
+{
+	return encode_small(journal, CL_RECORD_STOP, RESERVED_16, RESERVED_32, RESERVED_32, out);
+}
+
+/* The CRC that the records of a log sector are tied to. */
+static uint32_t tied_to(const cl_journal *journal, cl_log_place place)
+{
+	return journal->log[place.log_sector].header_crc;
+}
+
 /* Whether size bytes from a place are still in its sector. */
 static bool fits(const cl_journal *journal, cl_log_place place, uint32_t size)
 {
@@ -245,7 +268,7 @@ static cl_journal_status read_segment(cl_journal *journal, cl_log_place place, c
 	}
 
 	TRY(cl_flash_crc(journal, cl_log_address(journal, place) + CL_SEGMENT_HEADER, length, &crc));
-	if (crc != get_le32(header + SEGMENT_CRC)) {
+	if (crc != (get_le32(header + SEGMENT_CRC) ^ tied_to(journal, place))) {
 		return CL_JOURNAL_OK;
 	}
 
@@ -265,7 +288,7 @@ static void decode_small(const cl_journal *journal, cl_log_place place, const ui
 	uint32_t first = get_le32(bytes + SMALL_FIRST);
 
 	if (!fits(journal, place, journal->small_record_size) ||
-	    cl_crc32(0, bytes, SMALL_CRC) != get_le32(bytes + SMALL_CRC)) {
+	    cl_crc32(0, bytes, SMALL_CRC) != (get_le32(bytes + SMALL_CRC) ^ tied_to(journal, place))) {
 		return;
 	}
 
@@ -285,6 +308,8 @@ static void decode_small(const cl_journal *journal, cl_log_place place, const ui
 		break;
 	case CL_RECORD_SEAL:
 		record->tag = first;
+		break;
+	case CL_RECORD_STOP:
 		break;
 	default:
 		return;

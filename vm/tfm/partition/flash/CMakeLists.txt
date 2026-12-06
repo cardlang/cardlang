@@ -29,6 +29,11 @@ target_include_directories(tfm_partitions
         ${CARDLANG_FLASH_GENERATED}
 )
 
+target_compile_definitions(tfm_psa_rot_partition_cardlang_flash
+    PRIVATE
+        $<$<BOOL:${CARDLANG_TFM_OVERWRITE}>:CARDLANG_FLASH_OVERWRITE>
+)
+
 target_link_libraries(tfm_psa_rot_partition_cardlang_flash
     PRIVATE
         tfm_sprt

@@ -44,6 +44,11 @@ typedef struct {
 	uint32_t position;
 } cl_log_place;
 
+static inline bool cl_is_overwrite(const cl_journal *journal)
+{
+	return journal->flash.kind == CL_OVERWRITE_MEMORY;
+}
+
 static inline uint32_t cl_min(uint32_t first, uint32_t second)
 {
 	return first < second ? first : second;
@@ -91,8 +96,15 @@ bool cl_set_layout(cl_journal *journal, const cl_flash *flash, const cl_journal_
 cl_journal_status cl_flash_read(cl_journal *journal, uint32_t address, uint8_t *dst, uint32_t length);
 cl_journal_status cl_flash_program(cl_journal *journal, uint32_t address, const uint8_t *src, uint32_t length);
 
-/* Erases a sector, and notes that it's erased. A log sector then has no header and no records. */
+/* Erases a sector, and notes that it's erased. A log sector then has no header and no records. Erase memory only. */
 cl_journal_status cl_flash_erase(cl_journal *journal, uint32_t sector);
+
+/* A write on overwrite memory that has to take: made once more if it doesn't read back, and then the memory is failing
+ * (JNL-33). */
+cl_journal_status cl_settle(cl_journal *journal, uint32_t address, const uint8_t *src, uint32_t length);
+
+/* Overwrite memory: zeros over a base sector's confirmations and page header, or a log sector's header (JNL-32). */
+cl_journal_status cl_retire(cl_journal *journal, uint32_t sector);
 
 /* Whether the flash has these bytes at the address. */
 cl_journal_status cl_flash_holds(cl_journal *journal, uint32_t address, const uint8_t *bytes, uint32_t length,
@@ -140,7 +152,9 @@ typedef enum {
 	CL_RECORD_COMMIT = 0xC0,
 	CL_RECORD_CANCEL = 0xCA,
 	CL_RECORD_RETRY = 0xA9,
-	CL_RECORD_SEAL = 0x5A
+	CL_RECORD_SEAL = 0x5A,
+	/* Ends a sector's log, where recovery settled it on overwrite memory (JNL-33). */
+	CL_RECORD_STOP = 0xE0
 } cl_record_type;
 
 /* A record of the log, decoded. Which fields it has depends on its type. */
@@ -179,6 +193,11 @@ uint32_t cl_encode_confirmation(const cl_journal *journal, const uint8_t *page_h
 
 uint32_t cl_encode_log_header(const cl_journal *journal, uint32_t number, uint8_t *out);
 bool cl_decode_log_header(const uint8_t *bytes, uint32_t *number, uint32_t *layout_id);
+/* The CRC of a log header, which the records of its sector are tied to. */
+uint32_t cl_log_header_crc(const uint8_t *bytes);
+
+/* XORs an encoded record's CRC field with a log header's CRC: ties the record to that sector, or unties it (JNL-9). */
+void cl_tie(uint8_t *record, uint32_t header_crc);
 
 /* Encodes a segment, with its header and data. Sets its CRC in the record. */
 uint32_t cl_encode_segment(const cl_journal *journal, cl_record *segment, const uint8_t *data, uint8_t *out);
@@ -186,8 +205,9 @@ uint32_t cl_encode_commit(const cl_journal *journal, uint32_t tag, uint32_t coun
 uint32_t cl_encode_cancel(const cl_journal *journal, uint32_t tag, uint32_t update, uint8_t *out);
 uint32_t cl_encode_retry(const cl_journal *journal, uint32_t number, uint32_t position, uint8_t *out);
 uint32_t cl_encode_seal(const cl_journal *journal, uint32_t tag, uint8_t *out);
+uint32_t cl_encode_stop(const cl_journal *journal, uint8_t *out);
 
-/* Reads the record at a place in the log. Its size is 0 if there is no valid record. */
+/* Reads the record at a place in the log. Its size is 0 if there is no valid record. Its CRC is its own, untied. */
 cl_journal_status cl_read_record(cl_journal *journal, cl_log_place place, cl_record *record);
 
 /*
@@ -200,9 +220,10 @@ typedef enum {
 	CL_WRITE_NO_SECTOR
 } cl_write_result;
 
-/* An encoded record, and the tag that the sector it goes to must be kept for. */
+/* An encoded record, untied, and the tag that the sector it goes to must be kept for. Writing it ties it to its sector
+ * for a moment, so the bytes aren't const. */
 typedef struct {
-	const uint8_t *bytes;
+	uint8_t *bytes;
 	uint32_t size;
 	uint32_t tag;
 } cl_encoded;

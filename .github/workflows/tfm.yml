@@ -1,5 +1,6 @@
 # Builds Trusted Firmware-M with the CARDLANG partition and the non-secure bridge (vm/tfm/), and calls the partition
-# on QEMU's MPS2 AN521. A push or pull request that touches the VM, the partition or this workflow.
+# on QEMU's MPS2 AN521. A push or pull request that touches the VM, the partition or this workflow. It runs twice: with
+# the journal's region as flash, and as overwrite memory, as RRAM and MRAM (CARDLANG_TFM_OVERWRITE).
 name: TF-M on QEMU
 
 on:
@@ -38,9 +39,14 @@ env:
 
 jobs:
   qemu:
-    name: AN521 on QEMU
+    name: AN521 on QEMU, ${{ matrix.memory }} memory
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        memory: [erase, overwrite]
     env:
+      CARDLANG_TFM_OVERWRITE: ${{ matrix.memory == 'overwrite' && 'ON' || 'OFF' }}
       TFM_PATH: ${{ github.workspace }}/../tfm/trusted-firmware-m
       TFM_TESTS_PATH: ${{ github.workspace }}/../tfm/tf-m-tests
       APPLETS: examples/device-vault examples/fido2 examples/piv

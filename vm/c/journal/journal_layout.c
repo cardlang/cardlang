@@ -2,6 +2,7 @@
  * journal_layout.c - what follows from the flash and the layout a build chose (JNL-28, JNL-29).
  */
 #include <limits.h>
+#include <stddef.h>
 
 #include "journal_internal.h"
 
@@ -20,7 +21,9 @@ _Static_assert(CL_JOURNAL_MAX_LOG <= sizeof(uint32_t) * CHAR_BIT, "a set of log 
 
 static bool is_flash_supported(const cl_flash *flash)
 {
-	return flash->program_unit != 0 && flash->program_unit <= CL_JOURNAL_MAX_UNIT &&
+	bool has_kind = flash->kind == CL_OVERWRITE_MEMORY || (flash->kind == CL_ERASE_MEMORY && flash->erase != NULL);
+
+	return has_kind && flash->program_unit != 0 && flash->program_unit <= CL_JOURNAL_MAX_UNIT &&
 	       flash->sector_size % flash->program_unit == 0 && flash->sector_size <= MAX_SECTOR_SIZE;
 }
 
@@ -126,6 +129,7 @@ static void set_layout_id(cl_journal *journal)
 	const cl_journal_layout *layout = &journal->layout;
 	uint32_t crc = 0;
 
+	crc = cl_crc32_word(crc, flash->kind);
 	crc = cl_crc32_word(crc, flash->sector_size);
 	crc = cl_crc32_word(crc, flash->program_unit);
 	crc = cl_crc32_word(crc, flash->erase_value);

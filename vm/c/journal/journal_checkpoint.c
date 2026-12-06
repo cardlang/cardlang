@@ -164,6 +164,12 @@ static uint32_t next_spare(const cl_journal *journal)
 	return CL_NO_SECTOR;
 }
 
+/* Erases a base sector, or retires it on overwrite memory (JNL-32), so that it's no copy of a page any more. */
+static cl_journal_status stop_counting(cl_journal *journal, uint32_t sector)
+{
+	return cl_is_overwrite(journal) ? cl_retire(journal, sector) : cl_flash_erase(journal, sector);
+}
+
 /* Writes a copy into a spare, and into another one if it doesn't read back. */
 static cl_journal_status write_to_spare(cl_journal *journal, const page_copy *copy)
 {
@@ -174,7 +180,8 @@ static cl_journal_status write_to_spare(cl_journal *journal, const page_copy *co
 		if (sector == CL_NO_SECTOR) {
 			return CL_JOURNAL_FATAL;
 		}
-		if (!journal->is_erased[sector]) {
+		/* Overwrite memory writes a spare as it is (JNL-32). */
+		if (!cl_is_overwrite(journal) && !journal->is_erased[sector]) {
 			TRY(cl_flash_erase(journal, sector));
 		}
 		journal->is_erased[sector] = false;
@@ -185,8 +192,8 @@ static cl_journal_status write_to_spare(cl_journal *journal, const page_copy *co
 			return CL_JOURNAL_OK;
 		}
 
-		/* A failed copy is erased before anything else, so that no start can take it for the page. */
-		TRY(cl_flash_erase(journal, sector));
+		/* A failed copy stops counting before anything else, so that no start can take it for the page. */
+		TRY(stop_counting(journal, sector));
 		journal->last_written = sector;
 	}
 	return CL_JOURNAL_FATAL;
@@ -249,7 +256,7 @@ cl_journal_status cl_checkpoint(cl_journal *journal, uint32_t kept_tag)
 
 		if (has_changes(journal, i, kept_tag)) {
 			TRY(write_to_spare(journal, &copy));
-			TRY(cl_flash_erase(journal, old.sector));
+			TRY(stop_counting(journal, old.sector));
 			journal->is_spare[old.sector] = true;
 		}
 	}
@@ -266,7 +273,7 @@ static cl_journal_status format_page(cl_journal *journal, uint32_t page)
 
 	TRY(write_copy(journal, page, &copy, &holds));
 	if (!holds) {
-		TRY(cl_flash_erase(journal, page));
+		TRY(stop_counting(journal, page));
 		TRY(write_copy(journal, page, &copy, &holds));
 	}
 	if (!holds) {
@@ -281,7 +288,7 @@ cl_journal_status cl_format(cl_journal *journal)
 	bool is_open;
 
 	for (uint32_t i = 0; i < journal->flash.sector_count; i++) {
-		TRY(cl_flash_erase(journal, i));
+		TRY(cl_is_overwrite(journal) ? cl_retire(journal, i) : cl_flash_erase(journal, i));
 	}
 	for (uint32_t i = 0; i < journal->base_count; i++) {
 		journal->is_spare[i] = true;
