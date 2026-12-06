@@ -40,7 +40,7 @@ extern "C" {
 #define CL_JOURNAL_MAX_STAGING 512U
 #endif
 #ifndef CL_JOURNAL_MAX_UNIT
-#define CL_JOURNAL_MAX_UNIT 64U
+#define CL_JOURNAL_MAX_UNIT 128U
 #endif
 
 /* The largest record has the header of a segment and the staging buffer's bytes, rounded up to the program unit. */

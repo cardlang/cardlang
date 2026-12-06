@@ -39,6 +39,9 @@ LAYOUTS = {
                                                  staging=128, index_entries=20, allowance=8),
     "six log sectors, large transactions": dict(partitions=[300, 100], sector_size=256, unit=4, log_sectors=6, spares=1,
                                                 staging=32, index_entries=40, allowance=16),
+    # As on the MCX N947, whose flash driver programs 128-byte units: a record or a confirmation takes a whole unit.
+    "128-byte units": dict(partitions=[200, 120], sector_size=1024, unit=128, log_sectors=4, spares=1,
+                           staging=64, index_entries=16, allowance=8),
 }
 
 class Failure(Exception):
