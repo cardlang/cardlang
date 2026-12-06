@@ -1,4 +1,5 @@
-// The CTAP 2.0 commands (CTAP 2.1 §6): getInfo, makeCredential, getAssertion and reset.
+// The CTAP 2.0 commands (CTAP 2.1 §6): the dispatch, getInfo and reset. makeCredential and
+// getAssertion have files of their own, and clientPIN is in client-pin.card.
 // Each handler writes the CTAP status byte and CBOR response into `response`, and returns its
 // length. A CTAP error is returned as an IsoError.Ctap* member; the entry point turns it into a
 // status byte.
@@ -24,26 +25,6 @@ const MAX_MESSAGE_SIZE: i32 = 1280;
 const PIN_PROTOCOL_COUNT: u32 = 2;
 const INFO_PROTOCOL_TWO: i32 = 2;
 const INFO_PROTOCOL_ONE: i32 = 1;
-
-// makeCredential's parameters (CTAP 2.1 §6.1), and the most keys of its map, plus one.
-const MC_CLIENT_DATA_HASH: u32 = 1;
-const MC_RP: u32 = 2;
-const MC_USER: u32 = 3;
-const MC_CREDENTIAL_PARAMETERS: u32 = 4;
-const MC_EXCLUDE_LIST: u32 = 5;
-const MC_OPTIONS: u32 = 7;
-const MC_PIN_AUTH: u32 = 8;
-const MC_PIN_PROTOCOL: u32 = 9;
-const MC_KEYS: u32 = 11;
-
-// getAssertion's parameters (CTAP 2.1 §6.2), and the most keys of its map, plus one.
-const GA_RP_ID: u32 = 1;
-const GA_CLIENT_DATA_HASH: u32 = 2;
-const GA_ALLOW_LIST: u32 = 3;
-const GA_OPTIONS: u32 = 5;
-const GA_PIN_AUTH: u32 = 6;
-const GA_PIN_PROTOCOL: u32 = 7;
-const GA_KEYS: u32 = 8;
 
 // The keys of makeCredential's answer, {1: fmt, 2: authData, 3: attStmt}, and of getAssertion's,
 // {1: credential, 2: authData, 3: signature}.
@@ -111,310 +92,77 @@ function get_info(response: inout u8[]) -> u32 {
         INFO_PAIRS,
         inout response[written..response.length],
     );
-    written += attempt card.cbor.write_int(INFO_VERSIONS, inout response[written..response.length]);
-    written += attempt card.cbor.write_head(
-        CborMajor.Array,
-        1,
-        inout response[written..response.length],
-    );
+    written += attempt write_info_identity(inout response[written..response.length]);
+    written += attempt write_info_options(inout response[written..response.length]);
+    written += attempt write_info_limits(inout response[written..response.length]);
+    return Ok(written);
+}
+
+// getInfo's versions and AAGUID: 1: ["FIDO_2_0"], 3: AAGUID.
+function write_info_identity(out: inout u8[]) -> u32 {
+    var written: u32 = attempt card.cbor.write_int(INFO_VERSIONS, inout out[0..out.length]);
+    written += attempt card.cbor.write_head(CborMajor.Array, 1, inout out[written..out.length]);
     written += attempt card.cbor.write_string(
         CborMajor.Text,
         ref VERSION,
-        inout response[written..response.length],
+        inout out[written..out.length],
     );
-    written += attempt card.cbor.write_int(INFO_AAGUID, inout response[written..response.length]);
+    written += attempt card.cbor.write_int(INFO_AAGUID, inout out[written..out.length]);
     written += attempt card.cbor.write_string(
         CborMajor.Bytes,
         ref AAGUID,
-        inout response[written..response.length],
+        inout out[written..out.length],
     );
-    written += attempt card.cbor.write_int(INFO_OPTIONS, inout response[written..response.length]);
+    return Ok(written);
+}
+
+// getInfo's options: 4: {"rk": false, "up": true, "plat": false, "clientPin": pin_set}.
+function write_info_options(out: inout u8[]) -> u32 {
+    var written: u32 = attempt card.cbor.write_int(INFO_OPTIONS, inout out[0..out.length]);
     written += attempt card.cbor.write_head(
         CborMajor.Map,
         INFO_OPTION_PAIRS,
-        inout response[written..response.length],
+        inout out[written..out.length],
     );
     written += attempt card.cbor.write_string(
         CborMajor.Text,
         ref KEY_RK,
-        inout response[written..response.length],
+        inout out[written..out.length],
     );
-    written += attempt card.cbor.write_bool(false, inout response[written..response.length]);
+    written += attempt card.cbor.write_bool(false, inout out[written..out.length]);
     written += attempt card.cbor.write_string(
         CborMajor.Text,
         ref KEY_UP,
-        inout response[written..response.length],
+        inout out[written..out.length],
     );
-    written += attempt card.cbor.write_bool(true, inout response[written..response.length]);
+    written += attempt card.cbor.write_bool(true, inout out[written..out.length]);
     written += attempt card.cbor.write_string(
         CborMajor.Text,
         ref KEY_PLAT,
-        inout response[written..response.length],
+        inout out[written..out.length],
     );
-    written += attempt card.cbor.write_bool(false, inout response[written..response.length]);
+    written += attempt card.cbor.write_bool(false, inout out[written..out.length]);
     written += attempt card.cbor.write_string(
         CborMajor.Text,
         ref KEY_CLIENT_PIN,
-        inout response[written..response.length],
+        inout out[written..out.length],
     );
-    written += attempt card.cbor.write_bool(pin_set, inout response[written..response.length]);
-    written += attempt card.cbor.write_int(
-        INFO_MAX_MESSAGE_SIZE,
-        inout response[written..response.length],
-    );
-    written += attempt card.cbor.write_int(
-        MAX_MESSAGE_SIZE,
-        inout response[written..response.length],
-    );
-    written += attempt card.cbor.write_int(
-        INFO_PIN_PROTOCOLS,
-        inout response[written..response.length],
-    );
+    written += attempt card.cbor.write_bool(pin_set, inout out[written..out.length]);
+    return Ok(written);
+}
+
+// getInfo's limits: 5: 1280, the largest message, and 6: [2, 1], the PIN protocols.
+function write_info_limits(out: inout u8[]) -> u32 {
+    var written: u32 = attempt card.cbor.write_int(INFO_MAX_MESSAGE_SIZE, inout out[0..out.length]);
+    written += attempt card.cbor.write_int(MAX_MESSAGE_SIZE, inout out[written..out.length]);
+    written += attempt card.cbor.write_int(INFO_PIN_PROTOCOLS, inout out[written..out.length]);
     written += attempt card.cbor.write_head(
         CborMajor.Array,
         PIN_PROTOCOL_COUNT,
-        inout response[written..response.length],
+        inout out[written..out.length],
     );
-    written += attempt card.cbor.write_int(
-        INFO_PROTOCOL_TWO,
-        inout response[written..response.length],
-    );
-    written += attempt card.cbor.write_int(
-        INFO_PROTOCOL_ONE,
-        inout response[written..response.length],
-    );
-    return Ok(written);
-}
-
-// authenticatorMakeCredential (0x01), with ES256, "none" attestation and a non-resident credential.
-function make_credential(params: ref u8[], response: inout u8[]) -> u32 {
-    var positions: u32[MC_KEYS];
-    var end: u32 = attempt index_map(ref params, 0, inout positions);
-    require (positions[MC_CLIENT_DATA_HASH] != 0) and (positions[MC_RP] != 0)
-        and (positions[MC_USER] != 0)
-        and (positions[MC_CREDENTIAL_PARAMETERS] != 0) else IsoError.CtapMissingParameter;
-    var client_hash: Span = attempt read_string(
-        ref params,
-        positions[MC_CLIENT_DATA_HASH],
-        CborMajor.Bytes,
-    );
-    require client_hash.length == SHA256_LENGTH else IsoError.CtapInvalidParameter;
-    var id_at: u32 = attempt find_text_key(ref params, positions[MC_RP], ref KEY_ID);
-    require id_at != 0 else IsoError.CtapMissingParameter;
-    var rp_id: Span = attempt read_string(ref params, id_at, CborMajor.Text);
-    var user: CborHead = attempt card.cbor.head(ref params[positions[MC_USER]..params.length]);
-    require user.major == CborMajor.Map else IsoError.CtapUnexpectedType;
-    var es256: bool = attempt supports_es256(ref params, positions[MC_CREDENTIAL_PARAMETERS]);
-    require es256 else IsoError.CtapUnsupportedAlgorithm;
-    var options: Options = attempt read_options(ref params, positions[MC_OPTIONS]);
-    require not options.rk else IsoError.CtapUnsupportedOption;
-    require not options.uv else IsoError.CtapUnsupportedOption;
-    require options.up else IsoError.CtapInvalidOption;
-    var uv: bool = attempt check_token_param(
-        ref params,
-        client_hash,
-        positions[MC_PIN_AUTH],
-        positions[MC_PIN_PROTOCOL],
-    );
-    // CTAP 2.1 §6.1.2.
-    require uv or (not pin_set) else IsoError.CtapPinRequired;
-    var rp_hash: u8[SHA256_LENGTH];
-    var result_length: u32 = attempt card.crypto.digest(
-        DigestAlgorithm.Sha256,
-        ref params[rp_id.start..rp_id.start + rp_id.length],
-        inout rp_hash,
-    );
-    if positions[MC_EXCLUDE_LIST] != 0 {
-        var excluded: u32 = attempt first_valid(
-            ref params,
-            positions[MC_EXCLUDE_LIST],
-            ref rp_hash,
-        );
-        require excluded == 0 else IsoError.CtapCredentialExcluded;
-    }
-
-    // The credential: a random nonce whose derived key is valid, its tag, and the key's public
-    // point. A nonce is drawn again when its derived bytes are not a valid key
-    // (load_credential_key); MAX_NONCE_DRAWS invalid draws in a row would mean a broken random
-    // generator, not bad luck.
-    var credential_id: u8[CREDENTIAL_ID_LENGTH];
-    var loaded: bool = false;
-    var draws: u32 = 0;
-    while (not loaded) and (draws < MAX_NONCE_DRAWS) {
-        result_length = attempt card.random.fill(inout credential_id[0..NONCE_LENGTH]);
-        loaded = attempt load_credential_key(ref rp_hash, ref credential_id[0..NONCE_LENGTH]);
-        draws += 1;
-    }
-    require loaded else IsoError.CtapOther;
-    attempt credential_tag(
-        ref rp_hash,
-        ref credential_id[0..NONCE_LENGTH],
-        inout credential_id[NONCE_LENGTH..CREDENTIAL_ID_LENGTH],
-    );
-    var point: u8[POINT_LENGTH];
-    result_length = attempt card.key.export_public(TEMP_KEY, inout point);
-
-    // authData: rpIdHash, flags (UP | AT), signCount, then the attested credential data.
-    var auth: u8[AUTH_LENGTH];
-    auth[0..SHA256_LENGTH] = rp_hash;
-    auth[AUTH_FLAGS] = FLAGS_UP_AT;
-    if uv {
-        auth[AUTH_FLAGS] = FLAGS_UP_UV_AT;
-    }
-    auth[AUTH_SIGN_COUNT..AUTH_AAGUID] = encode_be(sign_count);
-    auth[AUTH_AAGUID..AUTH_ID_LENGTH] = AAGUID;
-    auth[AUTH_ID_LENGTH] = ID_LENGTH_HIGH;
-    auth[AUTH_ID_LENGTH_LOW] = ID_LENGTH_LOW;
-    auth[AUTH_ID..AUTH_COSE_KEY] = credential_id;
-    var cose_size: u32 = attempt write_cose_key(
-        ref point,
-        COSE_ES256,
-        inout auth[AUTH_COSE_KEY..AUTH_LENGTH],
-    );
-
-    // {1: "none", 2: authData, 3: {}}
-    response[0] = CTAP_SUCCESS;
-    var written: u32 = CTAP_BODY;
-    written += attempt card.cbor.write_head(
-        CborMajor.Map,
-        ANSWER_PAIRS,
-        inout response[written..response.length],
-    );
-    written += attempt card.cbor.write_int(ANSWER_FIRST, inout response[written..response.length]);
-    written += attempt card.cbor.write_string(
-        CborMajor.Text,
-        ref FMT_NONE,
-        inout response[written..response.length],
-    );
-    written += attempt card.cbor.write_int(
-        ANSWER_AUTH_DATA,
-        inout response[written..response.length],
-    );
-    written += attempt card.cbor.write_string(
-        CborMajor.Bytes,
-        ref auth,
-        inout response[written..response.length],
-    );
-    written += attempt card.cbor.write_int(ANSWER_THIRD, inout response[written..response.length]);
-    written += attempt card.cbor.write_head(
-        CborMajor.Map,
-        0,
-        inout response[written..response.length],
-    );
-    return Ok(written);
-}
-
-// authenticatorGetAssertion (0x02), for one credential from the allowList.
-function get_assertion(params: ref u8[], response: inout u8[]) -> u32 {
-    var positions: u32[GA_KEYS];
-    var end: u32 = attempt index_map(ref params, 0, inout positions);
-    require (positions[GA_RP_ID] != 0) and (positions[GA_CLIENT_DATA_HASH] != 0)
-        else IsoError.CtapMissingParameter;
-    var rp_id: Span = attempt read_string(ref params, positions[GA_RP_ID], CborMajor.Text);
-    var client_hash: Span = attempt read_string(
-        ref params,
-        positions[GA_CLIENT_DATA_HASH],
-        CborMajor.Bytes,
-    );
-    require client_hash.length == SHA256_LENGTH else IsoError.CtapInvalidParameter;
-    var options: Options = attempt read_options(ref params, positions[GA_OPTIONS]);
-    require not options.rk else IsoError.CtapUnsupportedOption;
-    require not options.uv else IsoError.CtapUnsupportedOption;
-    var uv: bool = attempt check_token_param(
-        ref params,
-        client_hash,
-        positions[GA_PIN_AUTH],
-        positions[GA_PIN_PROTOCOL],
-    );
-    var rp_hash: u8[SHA256_LENGTH];
-    var result_length: u32 = attempt card.crypto.digest(
-        DigestAlgorithm.Sha256,
-        ref params[rp_id.start..rp_id.start + rp_id.length],
-        inout rp_hash,
-    );
-    require positions[GA_ALLOW_LIST] != 0 else IsoError.CtapNoCredentials;
-    var id_start: u32 = attempt first_valid(ref params, positions[GA_ALLOW_LIST], ref rp_hash);
-    require id_start != 0 else IsoError.CtapNoCredentials;
-
-    sign_count += 1;
-    var flags: u8 = 0;
-    if options.up {
-        flags = FLAG_UP;
-    }
-    if uv {
-        flags |= FLAG_UV;
-    }
-    // The signed data: authData (rpIdHash, flags, signCount), then clientDataHash.
-    var signed: u8[SIGNED_LENGTH];
-    signed[0..SHA256_LENGTH] = rp_hash;
-    signed[AUTH_FLAGS] = flags;
-    signed[AUTH_SIGN_COUNT..AUTH_AAGUID] = encode_be(sign_count);
-    signed[ASSERTION_AUTH_LENGTH..SIGNED_LENGTH] =
-        params[client_hash.start..client_hash.start + SHA256_LENGTH];
-    var loaded: bool = attempt load_credential_key(
-        ref rp_hash,
-        ref params[id_start..id_start + NONCE_LENGTH],
-    );
-    require loaded else IsoError.CtapOther;
-    var raw: u8[RAW_SIGNATURE_LENGTH];
-    result_length = attempt card.crypto.sign(
-        TEMP_KEY,
-        SignatureAlgorithm.EcdsaP256Sha256,
-        ref signed,
-        inout raw,
-    );
-    var der: u8[MAX_DER_SIGNATURE];
-    var der_size: u32 = attempt der_signature(ref raw, inout der);
-
-    // {1: {"id": credentialId, "type": "public-key"}, 2: authData, 3: signature}
-    response[0] = CTAP_SUCCESS;
-    var written: u32 = CTAP_BODY;
-    written += attempt card.cbor.write_head(
-        CborMajor.Map,
-        ANSWER_PAIRS,
-        inout response[written..response.length],
-    );
-    written += attempt card.cbor.write_int(ANSWER_FIRST, inout response[written..response.length]);
-    written += attempt card.cbor.write_head(
-        CborMajor.Map,
-        CREDENTIAL_PAIRS,
-        inout response[written..response.length],
-    );
-    written += attempt card.cbor.write_string(
-        CborMajor.Text,
-        ref KEY_ID,
-        inout response[written..response.length],
-    );
-    written += attempt card.cbor.write_string(
-        CborMajor.Bytes,
-        ref params[id_start..id_start + CREDENTIAL_ID_LENGTH],
-        inout response[written..response.length],
-    );
-    written += attempt card.cbor.write_string(
-        CborMajor.Text,
-        ref KEY_TYPE,
-        inout response[written..response.length],
-    );
-    written += attempt card.cbor.write_string(
-        CborMajor.Text,
-        ref PUBLIC_KEY,
-        inout response[written..response.length],
-    );
-    written += attempt card.cbor.write_int(
-        ANSWER_AUTH_DATA,
-        inout response[written..response.length],
-    );
-    written += attempt card.cbor.write_string(
-        CborMajor.Bytes,
-        ref signed[0..ASSERTION_AUTH_LENGTH],
-        inout response[written..response.length],
-    );
-    written += attempt card.cbor.write_int(ANSWER_THIRD, inout response[written..response.length]);
-    written += attempt card.cbor.write_string(
-        CborMajor.Bytes,
-        ref der[0..der_size],
-        inout response[written..response.length],
-    );
+    written += attempt card.cbor.write_int(INFO_PROTOCOL_TWO, inout out[written..out.length]);
+    written += attempt card.cbor.write_int(INFO_PROTOCOL_ONE, inout out[written..out.length]);
     return Ok(written);
 }
 

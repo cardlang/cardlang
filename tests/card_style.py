@@ -23,12 +23,7 @@ EXAMPLES = layout.at().examples
 SAMPLES = layout.at().tests / "testdata" / "card-style"
 
 # The files that still have to be converted, by their paths from examples/.
-NOT_YET = {
-    "fido2/cbor.card",
-    "fido2/credentials.card",
-    "fido2/ctap.card",
-    "fido2/pin.card",
-}
+NOT_YET = set()
 
 # The guidelines of language/style.md.
 MAX_FILE_LINES = 250

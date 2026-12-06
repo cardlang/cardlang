@@ -122,18 +122,25 @@ function supports_es256(data: ref u8[], offset: u32) -> bool {
     var cursor: u32 = offset + list.size;
     var found: bool = false;
     for item: u32 in 0..list.argument {
-        var alg_at: u32 = attempt find_text_key(ref data, cursor, ref KEY_ALG);
-        var type_ok: bool = attempt has_public_key_type(ref data, cursor);
-        if (alg_at != 0) and type_ok {
-            var alg: CborHead = attempt card.cbor.head(ref data[alg_at..data.length]);
-            if (alg.major == CborMajor.Negative) and (alg.argument == ES256_ARGUMENT) {
-                found = true;
-            }
+        var offered: bool = attempt offers_es256(ref data, cursor);
+        if offered {
+            found = true;
         }
         var item_size: u32 = attempt card.cbor.skip(ref data[cursor..data.length]);
         cursor += item_size;
     }
     return Ok(found);
+}
+
+// Whether the PublicKeyCredentialParameters map at `offset` is {"alg": -7, "type": "public-key"}.
+function offers_es256(data: ref u8[], offset: u32) -> bool {
+    var alg_at: u32 = attempt find_text_key(ref data, offset, ref KEY_ALG);
+    var type_ok: bool = attempt has_public_key_type(ref data, offset);
+    if (alg_at == 0) or (not type_ok) {
+        return Ok(false);
+    }
+    var alg: CborHead = attempt card.cbor.head(ref data[alg_at..data.length]);
+    return Ok((alg.major == CborMajor.Negative) and (alg.argument == ES256_ARGUMENT));
 }
 
 // Write the COSE key of a P-256 public point (65-byte SEC 1 form): {1: 2, 3: alg, -1: 1, -2: x,

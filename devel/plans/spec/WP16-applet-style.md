@@ -74,3 +74,15 @@ Each applet is two commits: names, constants, comments and layout, proven by the
 - **What it costs:** code from 4,104 to 4,176 bytes (+1.8%), the image without debug information from 4,655 to 4,815 (+3.4%), and the stack from 344 to 388 bytes (+13%). Persistent state is the same, 10,002 bytes.
 - **The checks:** PIV's 69 checks on all four backends, and the full run.
 - **For step 4:** chapter 10 of the guide walks through the FIDO2 applet, and may quote code that changes.
+
+**Step 4, FIDO2, 2026-12-06: done.** Every file follows the rules with no exception.
+- **The rename pass** gives the same image: the APDU's parts and NFC's instructions, the CTAP commands, the keys of every command's parameters and answers, the authenticator data's offsets and flags, the COSE identifiers and the PIN protocols' sizes have names. `n`, `at` and `p` became `result_length`, `written` and `positions`. `rk`, `up` and `uv`, CTAP's own names, joined the check's short names.
+- **Found on the way:** a heredoc ate the backslash of a regular expression's `\1`, which put a control character where each renamed line's indentation was. The indentation was put back from the line above, and compared with the old file's line by line. Scripts with backslashes are files now, not heredocs. The comment rewrapping also merged the credential ID's formulas into a paragraph, and they were laid out again by hand.
+- **The structure pass:**
+  - `make_credential`, `get_assertion` and `client_pin`, of 110 to 139 lines, each became a short function and steps: reading and checking the request, drawing the credential, the flags, finding the credential, signing, writing the answer, and a function for each of clientPIN's subcommands. The order of their checks is the same, so they answer the same errors.
+  - `ctap.card` and `pin.card` were over 400 lines. `make-credential.card`, `get-assertion.card`, `client-pin.card` and `pin-store.card` have the commands and the PIN itself.
+  - The two loops that nested three and four deep give their inner checks to `offers_es256` and `own_credential`.
+- **The guide:** chapter 10 quotes the applet in seven checked excerpts. They were rebuilt from the source for both commits, its map lists the new files, and the text names the functions the excerpt for getAssertion leaves out.
+- **Two checks pointed at FIDO2's source:** the debug adapter's check set a breakpoint on line 30 of `ctap.card`, and now finds `get_info`'s first statement. The language server's check expects `client_pin` in `client-pin.card`.
+- **What it costs:** code from 6,761 to 7,132 bytes (+5.5%), the image without debug information from 7,478 to 8,101 (+8.3%, 21 more functions in its table), and the stack from 842 to 937 bytes (+11%).
+- **The checks:** FIDO2's 59 checks on all four backends, python-fido2's client against it on two, and the full run.

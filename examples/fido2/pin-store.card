@@ -1,0 +1,79 @@
+// The PIN itself (CTAP 2.1 §6.5.5): whether it can be tried, its two counters, checking
+// pinHashEnc against it, and storing a new one.
+
+// newPinEnc is 64 padded bytes; a PIN has 4 to 63.
+const PADDED_PIN_LENGTH: u32 = 64;
+const MIN_PIN_LENGTH: u32 = 4;
+const MAX_PIN_LENGTH: u32 = 63;
+// Wrong PINs in a row before the authenticator wants a power cycle (§6.5.5.7).
+const MAX_PIN_FAILURES: u8 = 3;
+// A PIN must be set, not blocked, and not behind too many wrong tries since power-on.
+function check_pin_state() {
+    require pin_set else IsoError.CtapPinNotSet;
+    require pin_retries != 0 else IsoError.CtapPinBlocked;
+    require pin_failures < MAX_PIN_FAILURES else IsoError.CtapPinAuthBlocked;
+    return Ok();
+}
+
+// A wrong PIN: a new key-agreement key, and the error for the counters (§6.5.5.7).
+function pin_mismatch() {
+    ignore card.key.delete(KA_KEY);
+    attempt card.key.generate(
+        KA_KEY,
+        KeySpec { type: KeyType.EcP256Private, storage: KeyStorage.Volatile },
+    );
+    pin_failures += 1;
+    if pin_retries == 0 {
+        return Err(IsoError.CtapPinBlocked);
+    }
+    if pin_failures >= MAX_PIN_FAILURES {
+        return Err(IsoError.CtapPinAuthBlocked);
+    }
+    return Err(IsoError.CtapPinInvalid);
+}
+
+// Check pinHashEnc against the stored PIN. The retries counter is decremented first, as one atomic
+// persistent assignment (STA-11), so removing the card cannot save an attempt.
+function check_pin_hash(protocol: u32, data: ref u8[], hash_at: u32) {
+    var encrypted: Span = attempt read_string(ref data, hash_at, CborMajor.Bytes);
+    pin_retries -= 1;
+    var hash: u8[PIN_HASH_LENGTH];
+    var length: u32 = attempt decrypt_secret(
+        protocol,
+        ref data[encrypted.start..encrypted.start + encrypted.length],
+        inout hash,
+    );
+    require length == PIN_HASH_LENGTH else IsoError.CtapPinAuthInvalid;
+    if not equal(ref hash, ref pin_hash) {
+        attempt pin_mismatch();
+    }
+    pin_retries = PIN_RETRIES;
+    pin_failures = 0;
+    return Ok();
+}
+
+// Decrypt newPinEnc (64 padded bytes), check the PIN's length (4 to 63 bytes), and store
+// LEFT(SHA-256(PIN), 16).
+function store_new_pin(protocol: u32, encrypted: ref u8[]) {
+    var padded: u8[PADDED_PIN_LENGTH];
+    var length: u32 = attempt decrypt_secret(protocol, ref encrypted, inout padded);
+    require length == PADDED_PIN_LENGTH else IsoError.CtapInvalidParameter;
+    var pin_length: u32 = PADDED_PIN_LENGTH;
+    while (pin_length > 0) and (padded[pin_length - 1] == 0) {
+        pin_length -= 1;
+    }
+    require (pin_length >= MIN_PIN_LENGTH) and (pin_length <= MAX_PIN_LENGTH)
+        else IsoError.CtapPinPolicyViolation;
+    var full: u8[SHA256_LENGTH];
+    var result_length: u32 = attempt card.crypto.digest(
+        DigestAlgorithm.Sha256,
+        ref padded[0..pin_length],
+        inout full,
+    );
+    transaction {
+        pin_hash[0..PIN_HASH_LENGTH] = full[0..PIN_HASH_LENGTH];
+        pin_retries = PIN_RETRIES;
+        pin_set = true;
+    }
+    return Ok();
+}

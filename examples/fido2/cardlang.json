@@ -5,7 +5,11 @@
     "cbor.card",
     "credentials.card",
     "pin.card",
+    "pin-store.card",
+    "client-pin.card",
     "ctap.card",
+    "make-credential.card",
+    "get-assertion.card",
     "iso7816-entry.card"
   ],
   "binding": "iso7816"

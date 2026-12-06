@@ -38,8 +38,12 @@ In the order of `cardlang.json`:
 | `constants.card` | Constants, the error set, persistent and session state, the AAGUID and `getInfo`'s fixed parts |
 | `cbor.card` | Reading and writing the CTAP CBOR structures, using `card.cbor` |
 | `credentials.card` | Non-resident credentials: making and checking credential IDs, and deriving their keys |
-| `pin.card` | The PIN/UV auth protocols and `authenticatorClientPIN` |
-| `ctap.card` | The CTAP commands and their dispatch |
+| `pin.card` | The PIN/UV auth protocols: the token, the shared secret, and the checks of `pinUvAuthParam` |
+| `pin-store.card` | The PIN itself: its counters, its checks, and storing a new one |
+| `client-pin.card` | `authenticatorClientPIN` and its subcommands |
+| `ctap.card` | The dispatch between the CTAP commands, `authenticatorGetInfo` and `authenticatorReset` |
+| `make-credential.card` | `authenticatorMakeCredential` |
+| `get-assertion.card` | `authenticatorGetAssertion` |
 | `iso7816-entry.card` | The ISO 7816 entry point: SELECT, and CTAP errors turned into status words. It is the only binding-specific file |
 
 `getinfo.scenario` is a short session to run or debug: SELECT, `getInfo`, `reset`, a malformed `makeCredential`, and an unknown instruction.
