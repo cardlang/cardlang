@@ -80,4 +80,10 @@ Each step ends with its checks passing, and is committed through a branch and a 
 
 ## 8. Progress
 
-**2026-12-06:** plan agreed, with Q1 to Q5 as recommended. Not started: VM13 step 2 goes to main first (Q4).
+**2026-12-06:** plan agreed, with Q1 to Q5 as recommended. VM13 step 2 merged to main first (PR #15).
+
+**Step 1, 2026-12-06: done, the design approved by the user.** `vm/journal.md` and decision V-61, on branch `overwrite-memory`. What changed from section 2's outline once every reliance on JNL-3's physics was traced:
+- **Records are tied to their sector by XOR, not by a seeded CRC:** the CRC field is the record's own CRC XORed with the log header's CRC. A seeded CRC would have made a record written again in another sector (JNL-10) a different record, and broken the commit's Records CRC. Two headers of one layout differ only in a 32-bit field, so their CRCs always differ.
+- **The old copy of a page isn't retired** at a checkpoint: a newer confirmed copy always wins, so only copies *above* the chosen one are dangerous. Retiring is left for failed read-backs, recovery's rejects and formatting, so base lines are written once per use.
+- **Recovery settles three things (JNL-33):** log sectors without a valid header get a new one (a torn header could otherwise turn back into the old one, with records whose sequence numbers were reused); copies above the chosen one are retired, confirmed or not; and each log sector's log is ended by a *stop* record where it ends at an invalid record, so a torn commit can never turn valid later. A stop doesn't count as a record following the last commit (JNL-22 step 5).
+- New rules: JNL-31 (the power-cut model), JNL-32 (retiring), JNL-33 (settling).

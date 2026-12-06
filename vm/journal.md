@@ -1,10 +1,10 @@
 # CardLang VM — The storage journal
 
-Decisions: `vm/decisions.md` (V-55). Requirements it meets: `vm/hal.md` §4 and §5.
+Decisions: `vm/decisions.md` (V-55, V-61). Requirements it meets: `vm/hal.md` §4 and §5.
 
-A HAL has to give every application a persistent partition with atomic updates, transactions, read-your-writes and recovery after a power loss (HAL-6, HAL-15 to HAL-20), and persistent keys that join transactions (HAL-19, HAL-24). The host HAL keeps all of that in memory. A microcontroller has flash, and flash doesn't do any of it on its own: it's erased a sector at a time, each program unit can be written once between erases, and a power cut can leave a unit half written.
+A HAL has to give every application a persistent partition with atomic updates, transactions, read-your-writes and recovery after a power loss (HAL-6, HAL-15 to HAL-20), and persistent keys that join transactions (HAL-19, HAL-24). The host HAL keeps all of that in memory. A microcontroller has flash, and flash doesn't do any of it on its own: it's erased a sector at a time, each program unit can be written once between erases, and a power cut can leave a unit half written. Some microcontrollers have RRAM or MRAM instead, which isn't erased at all but written over in place, a line at a time, and a power cut can leave a line holding anything.
 
-The journal is a portable C module that builds those guarantees on raw flash, with no filesystem and no heap. It keeps a base image of every partition, appends changes to a log, and folds the log back into the base image now and then. It's written for small-sector NOR flash, the kind on chip in microcontrollers. It fixes the formats and the rules. Every size, from the sectors to the RAM tables, is chosen by each build (§11). The walkthroughs after the terms show each operation step by step. It's tested on the host by cutting the power at every flash operation (§12).
+The journal is a portable C module that builds those guarantees on raw flash, with no filesystem and no heap. It keeps a base image of every partition, appends changes to a log, and folds the log back into the base image now and then. It's written for the non-volatile memory on chip in microcontrollers, of two kinds: *erase memory*, small-sector NOR flash, and *overwrite memory*, such as RRAM and MRAM (JNL-1). It fixes the formats and the rules. Every size, from the sectors to the RAM tables, is chosen by each build (§11). The walkthroughs after the terms show each operation step by step. It's tested on the host by cutting the power at every flash operation (§12).
 
 Requirements are numbered `JNL-n`.
 
@@ -24,14 +24,18 @@ The journal is given a row of flash sectors, its *region*:
 - **Reading.** A read takes the bytes from the page, then lays over them the committed segments that change them, newest last. Two tables in RAM make that quick: the *page table* says which sector holds each page, and the *index* says which segments there are.
 - **Checkpoints.** When the log or the index is getting full, a *checkpoint* writes each changed page, with its segments laid over it, into a spare sector, then erases the sector the page was in, which becomes a spare. The spares are used in turn, so pages that change often move around them all. Once every changed page is rewritten, the log's records are no longer needed, and its sectors are free, to be erased when the log reaches them again.
 - **Recovery.** At every start, *recovery* reads the header at the start of each sector, to find which sector holds which page and which sectors hold the log. Whatever a power cut left half written fails its CRC and is ignored. Whatever the cut might have left half written, even if it reads right now, isn't relied on: a page is only taken from a copy that was confirmed once it was complete, and the last commit in the log is copied again. Then recovery rebuilds the index from the log, and carries on in a fresh log sector.
+- **Overwrite memory.** RRAM and MRAM aren't erased. A log sector is reused by writing a new header over its old one, which makes the records of its earlier use fail their CRC. The old copy of a page is left where it is, since a newer confirmed copy always wins. And because a line cut mid-write there may change at any later start, recovery writes over whatever a cut left before anything else runs, so it can't change later.
 
 ## Terms
 
 | Term | Meaning |
 |---|---|
-| Sector | The smallest area of flash that can be erased, typically 1 KB to 8 KB on the parts this is for. Getting space back means erasing a whole sector (JNL-1) |
-| Program unit | The smallest amount of flash written at once, typically 1 to 16 bytes. Each is written at most once between erases (JNL-2) |
-| Erase value | What erased flash reads as, `0xFF` on most parts |
+| Erase memory | Flash: erased a sector at a time, and each program unit written once between erases (JNL-1, JNL-2) |
+| Overwrite memory | Memory written over in place, with no erase, such as RRAM and MRAM (JNL-1, JNL-31) |
+| Sector | On erase memory, the smallest area that can be erased, typically 1 KB to 8 KB on the parts this is for. Getting space back means erasing a whole sector. On overwrite memory, the size the build chooses for the journal's unit of allocation (JNL-1) |
+| Program unit | The smallest amount written at once, typically 1 to 16 bytes. On erase memory each is written at most once between erases (JNL-2). On overwrite memory it's the *line*, which every write rewrites whole (JNL-31) |
+| Erase value | What erased flash reads as, `0xFF` on most parts. Overwrite memory has none, and the journal fills padding with `0xFF` there (JNL-1) |
+| Retiring | On overwrite memory, what takes the place of erasing a sector so that it stops counting: writing over the lines that made it count (JNL-32) |
 | Region | The row of sectors given to the journal, and only to it (JNL-1) |
 | Partition | One application's persistent storage as the HAL presents it: a fixed number of bytes, addressed from 0. Each application has two, its data and its key map (JNL-4) |
 | Logical space | All the partitions laid end to end (JNL-4) |
@@ -70,7 +74,7 @@ The journal is given a row of flash sectors, its *region*:
 
 ## Walkthroughs
 
-These follow one small region through each thing the journal does. The region has two pages, two spares and four log sectors. Only what changes is shown at each step.
+These follow one small region through each thing the journal does. The region has two pages, two spares and four log sectors. Only what changes is shown at each step. They show erase memory. On overwrite memory nothing is erased: a log sector is opened by writing its header over the old one, the old copy of a page is left as it is, and recovery settles what a cut left before anything else runs (JNL-31 to JNL-33).
 
 ```text
                     base area                                                    log area
@@ -336,20 +340,23 @@ stateDiagram-v2
     Closed --> Free: a checkpoint folds it
 ```
 
-## 1. What it assumes about flash
+## 1. What it assumes about memory
 
-**JNL-1 The flash device.** The journal is given a region of flash through a small interface: read, program and erase, plus the geometry:
-- the **sector size**, the unit of erase, typically 1 KB to 8 KB on the parts this is meant for (§15);
-- the **program unit**, the smallest amount written at once, typically 1 to 16 bytes. Every program covers whole units, aligned;
-- the **erase value**, `0xFF` on most parts.
+**JNL-1 The memory.** The journal is given a region of non-volatile memory through a small interface: read, program and, on erase memory, erase, plus the geometry:
+- the **kind:** *erase memory*, flash, which has to be erased before it's programmed again, or *overwrite memory*, such as RRAM and MRAM, which is written over in place and has no erase;
+- the **sector size:** on erase memory, the unit of erase, typically 1 KB to 8 KB on the parts this is meant for (§15). Overwrite memory has no sectors of its own, and there it's a whole number of lines, chosen by the build as the unit the journal allocates;
+- the **program unit,** the smallest amount written at once, typically 1 to 16 bytes. Every program covers whole units, aligned. On overwrite memory it's the *line:* what the memory rewrites whole whenever any byte of it is written, such as the 16 bytes that share one error-correcting code on the nRF54L15;
+- the **erase value,** `0xFF` on most flash. Overwrite memory has none. There, the journal writes `0xFF` wherever this document leaves a byte at the erase value, so the formats are the same on both kinds.
 
-The region is a whole number of sectors, and only the journal can reach it. Reading is fast and random-access, as it is for flash mapped into memory.
+The region is a whole number of sectors, and only the journal can reach it. Reading is fast and random-access, as it is for memory mapped into the address space.
 *Serves: V-55.*
 
-**JNL-2 Each unit is programmed once.** Between two erases of its sector, the journal programs each program unit at most once, and never programs a unit that reads as anything but the erase value. Parts with error-correcting codes on flash forbid writing a unit twice, so the journal never relies on clearing bits that were already set.
+**JNL-2 Each unit is programmed once.** On erase memory, between two erases of its sector, the journal programs each program unit at most once, and never programs a unit that reads as anything but the erase value. Parts with error-correcting codes on flash forbid writing a unit twice, so the journal never relies on clearing bits that were already set.
+
+On overwrite memory, the journal writes each line at most once per use of its sector, apart from the few writes that settle what a cut left or retire a sector (JNL-33, JNL-32), and never relies on what a line held before it writes it. Every structure starts on a line and is padded to whole lines, so a write never rewrites a line of another structure.
 *Serves: V-55.*
 
-**JNL-3 What a power cut does.** The journal assumes the worst a power cut can do to one operation, within what flash physics allows:
+**JNL-3 What a power cut does to erase memory.** The journal assumes the worst a power cut can do to one operation, within what flash physics allows:
 - a cut **during a program** leaves each unit of that program somewhere between erased and fully written: some of the bits it was to program may be missing. A unit that reads right now may lose more of them by a later start;
 - a cut **during an erase** leaves each unit of the sector somewhere between its old content and erased, and may lose more bits by a later start. The sector is never trusted as erased;
 - a program that **fails its read-back** without a cut behaves the same way: some bits didn't take;
@@ -359,6 +366,28 @@ The region is a whole number of sectors, and only the journal can reach it. Read
 
 Every structure the journal writes is checked with a CRC when it's read back after a restart, and a structure that fails its check is treated as never written.
 *Serves: HAL-6; TXN-13, RTF-10.*
+
+**JNL-31 What a power cut does to overwrite memory.** RRAM and MRAM give no promise like flash's, and the journal assumes the worst:
+- a cut **during a write** leaves each line the write covers old, new or anything else, and such a line may read differently at every later start, in any direction: what reads wrong now may read right later, and the other way round;
+- a write that **fails its read-back** without a cut behaves the same way;
+- the lines a write doesn't cover are untouched, and writes that finished before the cut are complete and stay complete;
+- a read returns bytes. A line the memory can't correct must read as some value rather than stop the device, and making sure of that is the platform's job, in its flash interface (JNL-1).
+
+So the argument of JNL-3 fails here: a record that recovery finds invalid may turn valid at a later start, after the applications have run without it. Overwrite memory gives the journal a tool that flash lacks instead: whatever recovery found invalid, it can write over, and a finished write stays as written. Recovery settles, before anything else runs, every place where a cut may have left something that could change later (JNL-33). The rest of the journal then works as on erase memory.
+
+With no erase, two things erasing does on flash are done differently:
+- **telling a sector's new records from old ones:** every record's CRC is tied to its log sector's header (JNL-9), so once a sector gets a new header, the records of its earlier uses fail their CRC, as if erased;
+- **making a sector stop counting:** it's retired (JNL-32).
+*Serves: V-61; HAL-6; TXN-13, RTF-10.*
+
+**JNL-32 Retiring.** On overwrite memory, where a sector has to stop counting, the journal retires it, by writing zeros over what makes it count, each write read back:
+- **a base sector:** its first confirmation, then its second, then its page header. Once its first confirmation is gone, it's never taken as a copy of a page (JNL-22 step 3);
+- **a log sector:** its log header, or a new log header written over it, which makes all of its records fail their CRC (JNL-9).
+
+A base sector is retired only where something would otherwise be taken for a page, and erase memory would have erased it: a copy whose rewrite fails its read-back (JNL-19 step 2.4), copies that recovery rejects with a version above the chosen one's (JNL-22 step 3), and every sector when a region is formatted (JNL-6). The old copy of a page that a checkpoint has replaced is left as it is (JNL-19 step 2.5). Its version is below that of the confirmed copy that replaced it, which stays recognisable by its first confirmation as long as it's the page's copy, so recovery never takes the old one. Its lines are written only when the sector is next used as a spare, and until the new header is written, the new content under the old header fails its data CRC.
+
+A retiring cut short leaves the sector to be retired again at the next start: a rejected copy is rejected again, and a format is started again.
+*Serves: V-61; HAL-6.*
 
 ## 2. The region
 
@@ -379,7 +408,7 @@ The partitions are laid end to end in one *logical space*, which is cut into *pa
 How many sectors each area has is chosen by the build (§11).
 *Serves: V-55.*
 
-**JNL-6 A new region.** A partition that has never been written reads as zeros (HAL-15). Formatting erases the whole region, then writes every page as zeros, with version 1 and Applied number 0, confirmed (JNL-7), into the first base sectors in page order, and then the first log sector's header. The remaining base sectors are the spares. That header comes last: a region with no valid log header isn't formatted yet, so a cut during formatting leads to formatting again on the next start.
+**JNL-6 A new region.** A partition that has never been written reads as zeros (HAL-15). Formatting erases the whole region, or on overwrite memory retires every sector of it (JNL-32), then writes every page as zeros, with version 1 and Applied number 0, confirmed (JNL-7), into the first base sectors in page order, and then the first log sector's header. The remaining base sectors are the spares. That header comes last: a region with no valid log header isn't formatted yet, so a cut during formatting leads to formatting again on the next start.
 *Serves: HAL-15; VEX-5.*
 
 ## 3. The formats
@@ -401,7 +430,7 @@ All integers are little-endian. A CRC is CRC-32 (the IEEE 802.3 polynomial, refl
 
 The header is programmed *last*, after the page's content, so a page whose rewrite was cut has no valid header.
 
-The sector ends with two *confirmations*, each the header CRC again, in ⌈4⌉ bytes padded with the erase value: the *first*, then the *second*, at the very end. Once the header and the content read back right, the first confirmation is programmed and read back, then the second, and only then is the old copy of the page erased (JNL-19). The page's content stops before the confirmations, and the data CRC doesn't cover them.
+The sector ends with two *confirmations*, each the header CRC again, in ⌈4⌉ bytes padded with the erase value: the *first*, then the *second*, at the very end. Once the header and the content read back right, the first confirmation is programmed and read back, then the second, and only then is the old copy of the page erased, on erase memory (JNL-19). The page's content stops before the confirmations, and the data CRC doesn't cover them.
 
 The two tell recovery how far a copy got. A copy whose first confirmation is valid is complete, because the confirmation is only started once the rest is programmed and checked. But that confirmation may be the program the power cut, reading right now and wrong at a later start (JNL-3). A valid second confirmation proves the first one complete, because it was started after the first read back, so a copy with a valid second confirmation can always be recognised by its first, even if the second fades later. Recovery uses both (JNL-22 step 3).
 *Serves: HAL-6.*
@@ -410,7 +439,13 @@ The two tell recovery how far a copy got. A copy whose first confirmation is val
 
 A record is *live* while it's still needed: it belongs to the open transaction or update, or to a valid commit that isn't yet applied to every page it changes (JNL-18). The original record that a live copy names (JNL-10) is live too, so that the two count once for as long as either can be read. An older copy of the same original, which a newer copy replaced (JNL-22 step 5), isn't. A log sector other than the current one is *free* when it holds no live record. That covers a sector all of whose commits a checkpoint has folded into the pages, one holding only records that never counted, and one with no valid header. A free sector's records are still read at a start, but change nothing.
 
-**JNL-9 The records.** After its header, a log sector holds records, back to back. The first unit of a record that reads as the erase value marks the end of the sector's log.
+On overwrite memory, a log sector is opened by writing its new header over whatever header it had. The records left from its earlier uses then fail their CRC (JNL-9).
+
+**JNL-9 The records.** After its header, a log sector holds records, back to back. A sector's log ends at the first record that isn't valid: one whose first unit reads as the erase value, one that fails its CRC, or a stop record.
+
+**Every record's CRC is tied to its log sector's header.** A record's CRC field holds the CRC of the bytes it covers, XORed with the header CRC of the log sector it's in. Taking the header CRC out again gives the record's *own CRC*. On overwrite memory, that's what makes the records of a sector's earlier uses fail their check once it has a new header (JNL-31): two headers of one layout differ only in their 4-byte log sector number, and CRC-32 tells apart any two inputs that differ in 32 bits or fewer, so their header CRCs always differ. On erase memory it changes nothing, but the format is the same on both kinds.
+
+Two records are *the same record* when they're equal byte for byte except their CRC fields, and their own CRCs are equal, whichever sectors they're in. A commit's *Records CRC* is over the covered segments' own CRCs, so it doesn't depend on where they are.
 
 **A segment** carries new bytes for a range of one partition:
 
@@ -452,14 +487,16 @@ A record is *live* while it's still needed: it belongs to the open transaction o
 
 **A seal** follows a copy that recovery makes of the last commit (JNL-22 step 5): type `0x5A`, a reserved byte, 2 reserved bytes, the tag of the commit (4 bytes), 4 reserved bytes and a CRC of the 12 bytes before it. It means nothing in itself. Its only use is to be a record after the copy, which proves at the next start that the copy was programmed to the end.
 
-The type codes are neither `0x00` nor `0xFF`, so a record can't be mistaken for erased flash, whatever the erase value.
+**A stop** ends a sector's log on overwrite memory, where recovery settles it (JNL-33): type `0xE0`, 11 reserved bytes and a CRC of the 12 bytes before it. Nothing is ever written after it in its sector.
+
+The type codes are neither `0x00` nor `0xFF`, so a record can't be mistaken for erased flash, whatever the erase value, or for a retired one.
 *Serves: HAL-6, HAL-17, HAL-19.*
 
 ## 4. Writing
 
-**JNL-10 Appending.** Records are appended at the end of the current log sector. A record that doesn't fit in what's left of it goes to the start of a new log sector. Opening a log sector means taking the next free one after the current one, going round the log area (JNL-8), then erasing it, and programming and reading back its header, with the next log sector number. A header that doesn't read back leaves the sector dirty, its number used up, and the next free one is taken. When every free sector has failed once, each is tried once more, erased again first, so a single failure never leaves the log without a sector. The journal never opens a sector that holds live records: if no free sector is left, the change that needed one fails, as below.
+**JNL-10 Appending.** Records are appended at the end of the current log sector. A record that doesn't fit in what's left of it goes to the start of a new log sector. Opening a log sector means taking the next free one after the current one, going round the log area (JNL-8), then erasing it, on erase memory, and programming and reading back its header, with the next log sector number. A header that doesn't read back leaves the sector dirty, its number used up, and the next free one is taken. When every free sector has failed once, each is tried once more, erased again first on erase memory, so a single failure never leaves the log without a sector. The journal never opens a sector that holds live records: if no free sector is left, the change that needed one fails, as below.
 
-**Reading back.** After programming a record, the journal reads it back and compares. If it doesn't read back as written, the journal closes that sector, opens a new one, and writes there a retry record naming where the failed record starts (JNL-9), reads that back, then writes the record again, byte for byte the same. The failed copy may still turn out readable after a restart, as unstable bits settle, so recovery counts the two as one, the copy (JNL-22). Only a retry record makes two records one: a transaction may write the same bytes to the same range twice on purpose, and those two segments both count.
+**Reading back.** After programming a record, the journal reads it back and compares. If it doesn't read back as written, the journal closes that sector, opens a new one, and writes there a retry record naming where the failed record starts (JNL-9), reads that back, then writes the record again, the same record (JNL-9). The failed copy may still turn out readable after a restart, as unstable bits settle, so recovery counts the two as one, the copy (JNL-22). Only a retry record makes two records one: a transaction may write the same bytes to the same range twice on purpose, and those two segments both count.
 
 **Closing a sector.** A sector is closed, and the next record goes to a new one, after any record in it fails its read-back, whether or not it's written again. A record whose read-back failed may read wrong at a later start, and a start stops reading a sector at the first record that does (JNL-22), so nothing may follow it.
 
@@ -492,7 +529,7 @@ Either way, the record that ends it is the moment it takes effect: before it's f
 **JNL-13 Transactions.** A transaction (HAL-19) takes the next sequence number when it begins, and every segment written while it is open carries that number as its tag:
 - **its updates** are numbered from 0, in the segments' `Update` field;
 - **an update aborted inside it** (HAL-17's `cl_hal_update_abort`), after some of its segments were flushed, appends a cancel record for that update number, so recovery leaves those segments out. The C VM never does this: it aborts an update only after a trap, which aborts the transaction too. The cancel record is there so that the journal is correct for any caller of the HAL;
-- **the commit** appends the commit record. Every update has already ended and flushed, so there's nothing left in the staging buffer. It counts the transaction's segments, leaving out cancelled ones, and its CRC covers theirs. A record written again is the same bytes, so it has the same CRC (JNL-10). Programming it is the moment the transaction takes effect. A transaction that wrote no segments writes no commit record;
+- **the commit** appends the commit record. Every update has already ended and flushed, so there's nothing left in the staging buffer. It counts the transaction's segments, leaving out cancelled ones, and its CRC covers theirs. A record written again is the same record, with the same own CRC (JNL-9, JNL-10). Programming it is the moment the transaction takes effect. A transaction that wrote no segments writes no commit record;
 - **an abort** writes nothing. The transaction's segments stay in the log with no commit, and nothing ever reads them again.
 
 A sequence number is never reused while a record carrying it can still be read, even one from a transaction that aborted, so leftover segments can't be counted into a later commit (JNL-15). A transaction holds at most 65,536 updates, the range of the `Update` field; one more is `CL_TXN_CAPACITY`.
@@ -507,7 +544,7 @@ A power cut needs no margin: it ends the transaction it interrupts, and the chec
 A transaction that goes over *T* or *A* gets `CL_TXN_CAPACITY` at the write that goes over it (HAL-19). The *atomic capacity* that `cl_hal_atomic_capacity` reports is the largest update whose segments, written in order as the VM writes them, and a commit, fit in *T* and *A* on their own. An image whose largest atomic write is above it is refused at load (IMG-11). An update written out of order makes more, smaller segments, and may get `CL_TXN_CAPACITY` below the atomic capacity.
 *Serves: HAL-17, HAL-19; STA-13.*
 
-**JNL-15 The sequence numbers.** The next sequence number is one more than the largest recovery sees: in the tags of valid segments, committed or not, in commits, and in the pages' Applied fields. A number whose last records were erased, when their sector was reused, may come back, which is harmless: nothing can read those records again. It's a 32-bit number. At one commit a second it lasts 136 years.
+**JNL-15 The sequence numbers.** The next sequence number is one more than the largest recovery sees: in the tags of valid segments, committed or not, in commits, and in the pages' Applied fields. A number whose last records were erased when their sector was reused, or on overwrite memory left behind its new header, may come back, which is harmless: nothing can read those records again. On overwrite memory that holds because recovery gives a new header to every log sector without a valid one, before the number is chosen, so a header that a cut left can't turn back into the old one later, with its old records (JNL-33). It's a 32-bit number. At one commit a second it lasts 136 years.
 
 **JNL-16 A commit that fails.** If a segment or a cancel can't be programmed and read back, even when written again, its transaction, or its update on its own, fails with `CL_COMMIT_FAILED`, and is rolled back, as HAL-19 asks: no commit record is written, so its segments never count. The VM reports it as a trap. The sectors involved are closed (JNL-10), and become free, since none of their records count. A commit record that can't be written gives `CL_FATAL` instead (JNL-10), and the platform stops, as after a power cut.
 *Serves: HAL-19.*
@@ -542,11 +579,11 @@ Which segments a read looks at depends only on offsets and lengths, never on the
 **JNL-19 What a checkpoint does.** A checkpoint folds committed changes from the log into the base image, so the log's sectors become free. It runs only when no transaction and no update is open. Normally it folds every commit. At a start, when the last commit may rest on a program the power cut, it folds every commit but that one (JNL-22):
 1. Let *S* be the highest sequence number among the commits it folds.
 2. For each page that a folded commit changes, with a commit above the page's `Applied` number, in increasing page order:
-   1. take the next spare: the first spare after the base sector written last, going round the base area. Erase it, unless the journal has erased it itself since it started: an erase finished in this run is sure to be complete, while a sector found erased at a start may hold an erase the power cut (JNL-3);
+   1. take the next spare: the first spare after the base sector written last, going round the base area. On erase memory, erase it, unless the journal has erased it itself since it started: an erase finished in this run is sure to be complete, while a sector found erased at a start may hold an erase the power cut (JNL-3). On overwrite memory, it's written as it is (JNL-32);
    2. write the page's new content into it, a chunk at a time: the old content with every folded segment laid over it, in log order. The data CRC is computed as it goes;
    3. program the header, with the version one higher and `Applied` set to *S*;
-   4. read the sector back and check both CRCs. If they're right, program the first confirmation (JNL-7) and read it back, then the second, and read it back. Then point the page's entry in the page table at the new copy, with its new version and Applied number, and record it as the base sector written last. From here on, reads use the new copy. If anything reads back wrong, the sector is erased and goes back to being a spare that the journal has erased itself, and the page is tried again in the next spare. If that fails too, the checkpoint stops with `CL_FATAL`, every page still in a confirmed copy;
-   5. erase the sector the page was in, and record it in the page table as a spare the journal has erased itself.
+   4. read the sector back and check both CRCs. If they're right, program the first confirmation (JNL-7) and read it back, then the second, and read it back. Then point the page's entry in the page table at the new copy, with its new version and Applied number, and record it as the base sector written last. From here on, reads use the new copy. If anything reads back wrong, the sector is erased and goes back to being a spare that the journal has erased itself, or on overwrite memory is retired, and the page is tried again in the next spare. If that fails too, the checkpoint stops with `CL_FATAL`, every page still in a confirmed copy;
+   5. on erase memory, erase the sector the page was in, and record it in the page table as a spare the journal has erased itself. On overwrite memory, the old copy is left as it is, and its sector is a spare (JNL-32).
 3. Every folded commit is now applied to every page it changes, so its records are no longer live, and every log sector that held only such records is free (JNL-8). The log carries on in the current sector. Freed sectors aren't erased now, but when the log next opens them, so a log sector is erased once per use.
 
 Taking spares in turn spreads the rewrites over all the spares and the sectors the changed pages leave, rather than always the same few.
@@ -560,7 +597,7 @@ A checkpoint needs no RAM beyond a chunk buffer.
 - **cut during the second confirmation:** the first is complete. If the second reads valid, the new copy is the page, and stays recognisable by its first confirmation even if the second fades. If it doesn't, the old copy is the page, still whole because its erase hadn't started;
 - **cut in step 2.5,** erasing the old copy: the new copy has both confirmations, and is the page.
 
-Whichever copy recovery takes, it erases the others before it touches the log (JNL-22 step 3). A later start can then never go back to a copy that needs log segments a checkpoint has since freed.
+Whichever copy recovery takes, it erases the others before it touches the log (JNL-22 step 3). On overwrite memory there's no step 2.5, and recovery retires the copies above the one it takes (JNL-32). A later start can then never go back to a copy that needs log segments a checkpoint has since freed.
 
 A segment applies to a page only if its commit is above the page's `Applied` number. That's what makes a page's rewrite independent of the others, so a checkpoint cut short can be finished page by page.
 *Serves: HAL-6; TXN-13.*
@@ -580,25 +617,33 @@ A checkpoint erases one base sector per changed page, and the spares it writes i
 Recovery goes through these steps:
 1. **Read every header.** A base sector with a valid page header for this layout holds a copy of a page, and a log sector with a valid log header for this layout is part of the log. Any other sector is *dirty*. A valid header for any other layout makes the journal fail (JNL-24).
 2. **Decide what the region is.** If no sector has a valid header, the region is new, and the journal formats it (JNL-6). If no log sector is valid, and every valid page copy is as formatting writes it, version 1 with Applied number 0, a format was cut short, and the journal formats again. If no log sector is valid otherwise, the log was lost, and the journal fails (JNL-24).
-3. **Pick each page.** Of a page's copies whose header and data CRC are right, recovery takes the one with the highest version among those with a valid second confirmation, or if there are none, among those with a valid first confirmation (JNL-7, JNL-20). It then erases every other copy of the page with a valid first confirmation, before anything else: no later start can then take a copy whose log segments a checkpoint may since have freed. Copies without a valid first confirmation count as spares, erased before they're next written. Two candidates with the same version, or none, make the journal fail (JNL-24). The page table gets each page's sector, version and Applied number. The base sector written last is the chosen copy with the highest Applied number, and among copies with the same one, which a single checkpoint writes, the one with the highest page number. After a format, that's the last page.
-4. **Read the log.** Recovery reads every log sector with a valid header, in order of log sector number, each up to the first record that is erased or fails its CRC.
-   - **Copies:** a record after a retry record is a copy. If a valid record starts at the place the retry record names, and is byte for byte equal to the copy, the two count once, as the copy. A copy always names the original record, never an earlier copy, and if several copies name one original, only the newest counts. A retry record not followed by a valid record changes nothing.
+3. **Pick each page.** Of a page's copies whose header and data CRC are right, recovery takes the one with the highest version among those with a valid second confirmation, or if there are none, among those with a valid first confirmation (JNL-7, JNL-20). On erase memory, it then erases every other copy of the page with a valid first confirmation, before anything else: no later start can then take a copy whose log segments a checkpoint may since have freed. Copies without a valid first confirmation count as spares, erased before they're next written on erase memory. **On overwrite memory,** older copies are left in place by checkpoints, and are never taken over a newer confirmed copy. There, recovery retires instead every other copy of the page with a valid header and a version above the chosen one's (JNL-32), whether its first confirmation reads valid or not: a confirmation cut short may turn valid later. Two candidates with the same version, or none, make the journal fail (JNL-24). The page table gets each page's sector, version and Applied number. The base sector written last is the chosen copy with the highest Applied number, and among copies with the same one, which a single checkpoint writes, the one with the highest page number. After a format, that's the last page.
+4. **Read the log.** Recovery reads every log sector with a valid header, in order of log sector number, each up to the first record that isn't valid (JNL-9).
+   - **Copies:** a record after a retry record is a copy. If a valid record starts at the place the retry record names, and is the same record as the copy (JNL-9), the two count once, as the copy. A copy always names the original record, never an earlier copy, and if several copies name one original, only the newest counts. A retry record not followed by a valid record changes nothing.
    - **Commits:** a commit, or a self-committing segment, is *valid* when its segments are all there, without cancelled ones, and its count and records CRC match. The valid commits' segments are committed, and every other segment is dropped.
    - **The index:** committed segments go into it, pointing at the copy of any record written again, except those already applied to every page they change. Commits are taken in log order, and each drops the entries of earlier commits it covers, as during normal running (JNL-17), so the index rebuilt is the one the journal had before the restart.
-5. **Make the last commit safe.** The power may have cut the program of the last valid commit, or self-committing segment, in the log, which then reads right now but maybe not later (JNL-3). It's sure to be complete only if another record follows it in its own sector, because that record's program started after it finished. Otherwise recovery copies it:
+5. **Make the last commit safe.** The power may have cut the program of the last valid commit, or self-committing segment, in the log, which then reads right now but maybe not later (JNL-3). It's sure to be complete only if another record follows it in its own sector, because that record's program started after it finished. A stop doesn't count, because recovery writes it, not the run that wrote the commit (JNL-33). Otherwise recovery copies it:
    - **where:** into a free log sector, opened as JNL-10 says, behind a retry record naming the original record. If the record being copied is itself a copy, made by an earlier start, it names that copy's original. While the original still reads valid, it holds the change too, so the sectors of earlier copies are released, and copies never pile up. A copy whose original doesn't read valid, such as one written after a failed read-back, is the only instance, and is never released;
    - **a copy that fails its read-back:** the sector it went into holds only that attempt, which nothing relied on, so it's released, and may be erased and tried again;
    - **the seal:** after the copy reads back, recovery writes a seal (JNL-9) behind it. At the next start the copy is followed by a record, so it isn't copied again. Starts after a clean shutdown therefore copy the last commit once, not every time;
    - **no free sector:** recovery first runs a checkpoint that folds every commit but that last one (JNL-19). That frees every sector except those holding the last commit, its segments and its copy, which T leaves room for (JNL-14).
-6. **Start writing afresh.** Recovery never appends to a sector it found at the start, because the last program in it may be the one the power cut, and a later start would stop reading the sector there. The next record goes to a fresh sector: the one the copy went into, if step 5 made one, or else a free one opened now. If a header or a copy made at a start fails its read-back, the next free sector is tried; if none is left, the journal reports `CL_FATAL`.
+6. **Start writing afresh.** Recovery never appends a record to a sector it found at the start, apart from a stop on overwrite memory, which only ends its log (JNL-33), because the last program in it may be the one the power cut, and a later start would stop reading the sector there. The next record goes to a fresh sector: the one the copy went into, if step 5 made one, or else a free one opened now. If a header or a copy made at a start fails its read-back, the next free sector is tried; if none is left, the journal reports `CL_FATAL`.
 7. **Set the sequence number** (JNL-15).
 
 Once the journal is open, the HAL sweeps its backend keys (JNL-26). The journal itself knows nothing about keys: to it, a key map is a partition like any other.
 
-Recovery erases only sectors it's about to write, so a power cut during recovery is recovered from the same way on the next start.
+Recovery erases only sectors it's about to write, so a power cut during recovery is recovered from the same way on the next start. On overwrite memory it also writes what JNL-33 settles, and a write of that cut short is made again at the next start.
 *Serves: HAL-6; TXN-13, RTF-10.*
 
-**JNL-23 Recovery's cost.** Recovery reads every header, the content of every copy of a page once for its CRC, and the log. That's a read and a CRC of every sector of the region, a few milliseconds for a few tens of kilobytes on typical parts. It also opens one log sector, so every start costs one erase, and a checkpoint now and then (JNL-27).
+**JNL-33 Settling what a cut left, on overwrite memory.** A line that a cut left may read differently at a later start (JNL-31). Recovery writes over everything such a line could change, so that whatever it decided at this start stays decided, and only then lets the applications run:
+1. **Log sectors without a valid header** get a new one, with the next log sector number, as JNL-10 opens a sector, and are free. This comes after step 2, which decides what the region is, and before step 7 chooses the next sequence number. Without it, a header that a cut left could turn back into the old one at a later start, bringing back records of an earlier use whose sequence numbers may have been taken again since (JNL-15).
+2. **Page copies** above the chosen one are retired, in step 3 (JNL-32).
+3. **The end of each sector's log.** After step 4, every log sector whose log ends at a record that isn't valid, and isn't a stop, gets a stop at that place, if there's room for one, and it's read back. The record a cut tore, or one that failed its read-back, can then never turn valid and count at a later start. A sector whose log already ends in a stop, or at its end, is left as it is, so each use of a log sector costs at most one stop. Where a stop doesn't fit, no record can have been written either.
+
+A cut during any of these writes leaves it to be made again at the next start. A write that fails its read-back is made once more, and if that fails too, the memory is failing and the journal reports `CL_FATAL`. None of these writes changes what the log holds, so their order among themselves doesn't matter, but they all come before step 5 writes a copy, and before anything runs.
+*Serves: V-61; HAL-6; TXN-13, RTF-10.*
+
+**JNL-23 Recovery's cost.** Recovery reads every header, the content of every copy of a page once for its CRC, and the log. That's a read and a CRC of every sector of the region, a few milliseconds for a few tens of kilobytes on typical parts. It also opens one log sector, so every start costs one erase, or on overwrite memory a header and at most one stop, and a checkpoint now and then (JNL-27).
 
 **JNL-24 Failing closed.** When recovery finds a formatted region it can't make consistent, such as a page with no valid copy, two confirmed copies of a page with the same version, no confirmed copy of a page, a log lost from a region whose pages show a checkpoint, or a header for another layout, it reports `CL_FATAL`, and the platform doesn't run the applications on it (TXN-13). It never formats a region whose pages show a checkpoint, because formatting would reset every counter and retry limit the applications keep. Moving data to a new layout, after a firmware update that adds an application, is the platform's job, and outside this design.
 *Serves: TXN-13; PLT-12.*
@@ -637,13 +682,15 @@ A changed page costs one erase per checkpoint, of the sector it leaves. Pages no
 
 There's no static wear leveling: a page that never changes stays in its sector. Its sector wears little, which leaves endurance unused but doesn't shorten the device's life.
 
+**On overwrite memory,** endurance is counted in writes per line, and every write counts for the whole line. *E* there is that endurance: each line is written about once per use of its sector, so the formulas above hold as they are. A log sector's header is written once per use, and its records once each, with at most one stop. Lines past the end of a sector's log aren't written at all in that use, so a log that checkpoints come to before it's full wears less than one that fills. A copy of a page writes each line of its sector once, and its old copy costs nothing more, since it isn't retired. Retiring, on failed read-backs and after cuts, adds a write to the lines of a header and two confirmations, rarely.
+
 ## 11. Sizing
 
 **JNL-28 What a build chooses.** The journal fixes no sizes. Each build chooses them for its flash and its applications:
 
 | Choice | Constraint |
 |---|---|
-| The flash: sector size, program unit, erase value | The part's (JNL-1). A sector holds a page header and two confirmations, or a log header and more than one largest record, and is at most 64 KB, the range of a retry record's offset |
+| The memory: its kind, sector size, program unit, and erase value | The part's (JNL-1), except a sector's size on overwrite memory, which the build chooses: a whole number of lines. Smaller sectors there mean smaller pages, rewritten more cheaply, and more of them, each with its own header. A sector holds a page header and two confirmations, or a log header and more than one largest record, and is at most 64 KB, the range of a retry record's offset |
 | The partitions and their sizes | One data partition per application, as large as its image's persistent size, and one key map per application, of 8 bytes per persistent key (JNL-4, JNL-26). A platform can keep records of its own after a key map, such as what is installed (VEX-43) |
 | Log sectors *L* | At least 4 |
 | Spares *k* | At least 1 |
@@ -679,10 +726,10 @@ A larger log means fewer checkpoints, at the cost of flash. More spares spread b
 
 ## 12. Testing
 
-**JNL-30 Power cuts at every step.** The journal is tested on the host, over a simulated flash device that keeps its contents in memory, enforces JNL-2, and can stop at any program or erase:
+**JNL-30 Power cuts at every step.** The journal is tested on the host, over a simulated memory of either kind, which keeps its contents in RAM, enforces JNL-2, and can stop at any write or erase:
 - **a model:** each test runs a random sequence of updates, transactions, aborts, cancelled updates, key changes and checkpoints, and checks every read against a model kept in memory;
 - **every cut point:** each sequence is run again with the power cut at its first flash operation, then its second, and so on, until the end. After each cut, recovery runs, and the partitions must equal the model as it was either just before the cut transaction or just after it (JNL-25);
-- **torn operations:** a cut program leaves its units old, new, partly written, or written but losing bits by a later start. A cut erase leaves them between old and erased, possibly losing more bits later, and possibly reading as fully erased. Unstable units must read right at one start and wrong at a later one, for page headers, confirmations, log headers, retry records and the last record of the log, so that nothing recovery keeps relies on them;
+- **torn operations:** a cut program leaves its units old, new, partly written, or written but losing bits by a later start. A cut erase leaves them between old and erased, possibly losing more bits later, and possibly reading as fully erased. On overwrite memory, a cut write leaves each line it covers old, new or random, and changing at later starts, back and forth (JNL-31). Unstable units must read right at one start and wrong at a later one, for page headers, confirmations, log headers, retry records and the last record of the log, so that nothing recovery keeps relies on them;
 - **failed read-backs:** a program that reads back wrong, for each kind of record, once and twice, the bad copy staying wrong or losing more bits by a later start. A retried record must count once, a failed segment must leave its transaction out, and a failed commit must come out all or nothing;
 - **restarts without writes:** many clean starts in a row must not use up the log;
 - **cuts during recovery:** some runs cut the power again while recovery opens a log sector, copies the last commit, or runs a checkpoint, many times in a row, and recover once more. Recovery must end, and the number of sectors it uses must stay bounded;
@@ -699,11 +746,12 @@ typedef struct {
 	uint32_t sector_size;
 	uint32_t sector_count;
 	uint32_t program_unit;
+	uint8_t kind; /* CL_ERASE_MEMORY or CL_OVERWRITE_MEMORY */
 	uint8_t erase_value;
 	/* Each returns 0, or anything else if the device stopped. */
 	int (*read)(void *ctx, uint32_t address, uint8_t *dst, uint32_t length);
 	int (*program)(void *ctx, uint32_t address, const uint8_t *src, uint32_t length);
-	int (*erase)(void *ctx, uint32_t sector);
+	int (*erase)(void *ctx, uint32_t sector); /* NULL on overwrite memory */
 	void *ctx;
 } cl_flash;
 
@@ -759,5 +807,6 @@ A HAL binds each application's `cl_hal` to its two partitions and serves HAL-15 
 - **Power loss, not attacks.** The CRCs detect torn and failed writes, not deliberate changes. The region's protection is that only the journal's partition can reach it. The contents are not encrypted: application data and the key map are stored as they are, and key material is the backend's.
 - **Large sectors.** Parts whose sectors are 128 KB, as on some high-end microcontrollers, would need a spare that size for every page rewrite. They need a different geometry, which this design doesn't cover.
 - **Large program units.** A part that programs 512 bytes at a time spends at least 512 bytes of log on every record. The design works, but the log fills quickly.
+- **Overwrite memory that disturbs its neighbours.** The model of JNL-31 has a cut write change only the lines it covers. Memory whose cut writes can disturb other lines needs a wider model.
 - **Losing the whole log before the first checkpoint.** Until the first checkpoint, every change is in the log alone, and the pages are as formatting left them. A flash fault that destroyed every log header then would look like a format cut short, and the region would be formatted again (JNL-22). A power cut can't cause it, because old log sectors are erased only when they're reused, long after a newer header exists.
 - **One layout.** Adding or resizing an application needs the data moved to a new layout, which is outside this design (JNL-24).
