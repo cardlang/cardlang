@@ -77,4 +77,14 @@ Each step ends with its checks passing, and is committed through a branch and a 
 
 ## 8. Progress
 
-Nothing yet.
+**Step 1, 2026-12-06: half done.** TF-M 2.3.1's own regression tests build for `nxp/frdmmcxn947` with BL2, in WSL with the toolchain the QEMU builds use, with no change to TF-M. Flashing them and reading the log wait for the board, and with them Q2 and Q3.
+
+**Step 2, 2026-12-06: done, except what needs the board.**
+- **The journal takes 128-byte units.** `CL_JOURNAL_MAX_UNIT` is 128, up from 64. The journal's state grows by 128 bytes on every platform: its largest record and its chunk of a page each by 64.
+- **The HAL takes its unit from the flash.** It used 8-byte units and refused a flash whose unit doesn't divide 8. Now the journal's unit is 8 bytes when the flash's is 1, 2, 4 or 8 bytes, as on AN521, and the flash's own when that's larger and a multiple of 8, as the N947's 128 bytes. The page's header and confirmations, for the number of sectors needed, are rounded to that unit as the journal rounds them.
+- **The flash service reports the driver's own unit,** from its `GetInfo`, not `TFM_HAL_FLASH_PROGRAM_UNIT`. On AN521 both are 1. On the N947 the first is 128 bytes and the second 8 KB, a whole sector, which TF-M's own storage uses.
+- **The power-cut check has a layout with 128-byte units:** 297 runs with a power cut at every flash operation pass on the model and on the C journal, and both do the same 41,067 flash operations, by their hash.
+- **The region fits.** With BL2, TF-M's own areas on the N947 end at 0x12C000: BL2, two slots each for the secure and non-secure images, protected storage, internal trusted storage and the NV counters. The journal's 32 sectors of 8 KB end at 0x16C000, in 2 MB. The three applets need about 11 of them.
+- **The checks:** the full run, and on QEMU both firmwares with all of their TF-M checks. The partition's deepest stack went from 1,424 to 1,488 bytes, since the journal's chunk of a page, on the stack, holds a 128-byte unit.
+- **Left for the board:** whether TF-M's security attribution lets the CARDLANG_FLASH partition read that region through the driver, and the journal's speed with 128-byte records.
+

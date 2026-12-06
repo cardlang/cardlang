@@ -15,17 +15,21 @@
 #define SEGMENT_COMMITS   0x01u
 #define RECORD_HEAD_BYTES 2u
 
-/* The flash's program unit and erased value, and the journal's geometry on it, as the host HAL's (JNL-29). */
-#define FLASH_PROGRAM_UNIT 8u
-#define FLASH_ERASED       0xFFu
-#define LOG_SECTORS        8u
-#define SPARE_SECTORS      1u
-#define STAGING_SIZE       256u
-#define INDEX_ENTRIES      128u
-#define ALLOWANCE          64u
-/* What a sector holds of a page: all but its header and its two confirmations, in 8-byte units. */
-#define PAGE_HEADER        32u
-#define CONFIRMATIONS      16u
+/*
+ * The journal's program unit: 8 bytes, as the host HAL's, or the flash's own unit when that is a larger multiple of 8.
+ * The flash's erased value, and the journal's geometry on it, as the host HAL's (JNL-29).
+ */
+#define MIN_PROGRAM_UNIT 8u
+#define FLASH_ERASED     0xFFu
+#define LOG_SECTORS      8u
+#define SPARE_SECTORS    1u
+#define STAGING_SIZE     256u
+#define INDEX_ENTRIES    128u
+#define ALLOWANCE        64u
+/* What a sector holds of a page: all but its header and its two confirmations, each in whole program units. */
+#define PAGE_HEADER      32u
+#define CONFIRMATION     4u
+#define CONFIRMATIONS    2u
 
 /* The requests to CARDLANG_FLASH: an address and a length, an address, or a sector. */
 #define FLASH_READ_REQUEST    8u
@@ -154,9 +158,34 @@ static uint32_t lay_out_partitions(cl_tfm_store *store, const uint32_t *sizes, u
 	return total;
 }
 
+/* value, rounded up to a multiple of unit. */
+static uint32_t round_up(uint32_t value, uint32_t unit)
+{
+	return (value + unit - 1u) / unit * unit;
+}
+
 /*
- * The journal's geometry: 8-byte program units, 8 log sectors and one spare, a 256-byte staging buffer, as the host
- * HAL's (JNL-29). The journal takes the first sectors of the region it needs.
+ * The journal's program unit on a flash whose own unit is flash_unit: 8 bytes if flash_unit is 1, 2, 4 or 8 bytes, so
+ * that the journal writes whole flash units; flash_unit itself if it's larger and a multiple of 8, up to the journal's
+ * limit, as the MCX N947's 128 bytes. 0 if neither.
+ */
+static uint32_t journal_unit(uint32_t flash_unit)
+{
+	if (flash_unit == 0) {
+		return 0;
+	}
+	if (MIN_PROGRAM_UNIT % flash_unit == 0) {
+		return MIN_PROGRAM_UNIT;
+	}
+	if (flash_unit % MIN_PROGRAM_UNIT == 0 && flash_unit <= CL_JOURNAL_MAX_UNIT) {
+		return flash_unit;
+	}
+	return 0;
+}
+
+/*
+ * The journal's geometry: 8-byte program units, or the flash's if larger, 8 log sectors and one spare, a 256-byte
+ * staging buffer, as the host HAL's (JNL-29). The journal takes the first sectors of the region it needs.
  */
 cl_status cl_tfm_store_open(cl_tfm_store *store, const uint32_t *sizes, uint32_t application_count)
 {
@@ -168,7 +197,8 @@ cl_status cl_tfm_store_open(cl_tfm_store *store, const uint32_t *sizes, uint32_t
 		return CL_FATAL;
 	}
 	TRY(region_info(store, &sector_size, &program_unit));
-	if (program_unit == 0 || FLASH_PROGRAM_UNIT % program_unit != 0) {
+	uint32_t unit = journal_unit(program_unit);
+	if (unit == 0) {
 		return CL_FATAL;
 	}
 	store->application_count = application_count;
@@ -179,9 +209,9 @@ cl_status cl_tfm_store_open(cl_tfm_store *store, const uint32_t *sizes, uint32_t
 	store->layout.index_entries = INDEX_ENTRIES;
 	store->layout.allowance = ALLOWANCE;
 	store->layout.capacity = 0;
-	uint32_t page = sector_size - PAGE_HEADER - CONFIRMATIONS;
+	uint32_t page = sector_size - round_up(PAGE_HEADER, unit) - CONFIRMATIONS * round_up(CONFIRMATION, unit);
 	store->flash.sector_size = sector_size;
-	store->flash.program_unit = FLASH_PROGRAM_UNIT;
+	store->flash.program_unit = unit;
 	store->flash.erase_value = FLASH_ERASED;
 	store->flash.sector_count = (total + page - 1u) / page + store->layout.spares + store->layout.log_sectors;
 	if (store->flash.sector_count > store->region_sectors) {

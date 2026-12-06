@@ -86,7 +86,8 @@ static psa_status_t info(const psa_msg_t *msg)
 	}
 	put_le32(answer + INFO_SECTOR_SIZE * NUMBER_SIZE, SECTOR);
 	put_le32(answer + INFO_SECTOR_COUNT * NUMBER_SIZE, CARDLANG_FLASH_SECTORS);
-	put_le32(answer + INFO_PROGRAM_UNIT * NUMBER_SIZE, TFM_HAL_FLASH_PROGRAM_UNIT);
+	/* The driver's own unit. A platform's TFM_HAL_FLASH_PROGRAM_UNIT may be larger, for its own storage. */
+	put_le32(answer + INFO_PROGRAM_UNIT * NUMBER_SIZE, FLASH_DEV_NAME.GetInfo()->program_unit);
 	psa_write(msg->handle, 0, answer, sizeof answer);
 	return PSA_SUCCESS;
 }
