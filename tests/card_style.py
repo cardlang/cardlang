@@ -25,10 +25,8 @@ SAMPLES = layout.at().tests / "testdata" / "card-style"
 # The files that still have to be converted, by their paths from examples/.
 NOT_YET = {
     "fido2/cbor.card",
-    "fido2/constants.card",
     "fido2/credentials.card",
     "fido2/ctap.card",
-    "fido2/iso7816-entry.card",
     "fido2/pin.card",
 }
 
@@ -43,7 +41,7 @@ MAX_LOCALS = 8
 MAX_CONDITION_PARTS = 3
 MIN_NAME = 3
 # Short names that are whole words, or a specification's own (AS-15).
-SHORT_NAMES = {"i", "x", "y", "z", "id", "iv"}
+SHORT_NAMES = {"i", "x", "y", "z", "id", "iv", "rk", "up", "uv"}
 # The numbers that need no name (AS-18).
 PLAIN_NUMBERS = {"0", "1"}
 

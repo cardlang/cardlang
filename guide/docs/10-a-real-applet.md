@@ -24,18 +24,19 @@ CTAP has its own way of reporting status. Every answer starts with a one-byte CT
 <!-- check: excerpt examples/fido2/iso7816-entry.card -->
 ```cardlang
 command process(request: ref u8[], response: inout u8[]) -> u32 {
-    require request.length >= 4 else IsoError.WrongLength;
-    var ins: u8 = request[1];
-    if ins == 0x12 {
+    require request.length >= APDU_DATA else IsoError.WrongLength;
+    var ins: u8 = request[APDU_INS];
+    if ins == INS_CTAP_CONTROL {
         return Ok(0);
     }
-    require ins == 0x10 else IsoError.InsNotSupported;
-    match ctap(ref request[4..request.length], inout response) {
+    require ins == INS_CTAP_MESSAGE else IsoError.InsNotSupported;
+    match ctap(ref request[APDU_DATA..request.length], inout response) {
         Ok(count) => {
             return Ok(count);
         }
         Err(IsoError(code)) => {
-            // Every error ctap() returns is a Ctap* member, whose code is 0x91 followed by the CTAP status byte.
+            // Every error ctap() returns is a Ctap* member, whose code is 0x91 followed by the
+            // CTAP status byte.
             var ctap_status: u8 = truncate<u8>(code);
             return status(inout response, ctap_status);
         }
@@ -59,30 +60,48 @@ Everywhere else, the applet uses its errors as [chapter 5](05-outcomes.md) descr
 <!-- check: excerpt examples/fido2/ctap.card -->
 ```cardlang
 function get_assertion(params: ref u8[], response: inout u8[]) -> u32 {
-    var p: u32[8];
-    var end: u32 = attempt index_map(ref params, 0, inout p);
-    require (p[1] != 0) and (p[2] != 0) else IsoError.CtapMissingParameter;
-    var rp_id: Span = attempt read_string(ref params, p[1], CborMajor.Text);
-    var client_hash: Span = attempt read_string(ref params, p[2], CborMajor.Bytes);
-    require client_hash.length == 32 else IsoError.CtapInvalidParameter;
+    var positions: u32[GA_KEYS];
+    var end: u32 = attempt index_map(ref params, 0, inout positions);
+    require (positions[GA_RP_ID] != 0) and (positions[GA_CLIENT_DATA_HASH] != 0)
+        else IsoError.CtapMissingParameter;
+    var rp_id: Span = attempt read_string(ref params, positions[GA_RP_ID], CborMajor.Text);
+    var client_hash: Span = attempt read_string(
+        ref params,
+        positions[GA_CLIENT_DATA_HASH],
+        CborMajor.Bytes,
+    );
+    require client_hash.length == SHA256_LENGTH else IsoError.CtapInvalidParameter;
 // ...
-    var rp_hash: u8[32];
-    var n: u32 = attempt card.crypto.digest(DigestAlgorithm.Sha256, ref params[rp_id.start..rp_id.start + rp_id.length], inout rp_hash);
-    require p[3] != 0 else IsoError.CtapNoCredentials;
-    var id_start: u32 = attempt first_valid(ref params, p[3], ref rp_hash);
+    var rp_hash: u8[SHA256_LENGTH];
+    var result_length: u32 = attempt card.crypto.digest(
+        DigestAlgorithm.Sha256,
+        ref params[rp_id.start..rp_id.start + rp_id.length],
+        inout rp_hash,
+    );
+    require positions[GA_ALLOW_LIST] != 0 else IsoError.CtapNoCredentials;
+    var id_start: u32 = attempt first_valid(ref params, positions[GA_ALLOW_LIST], ref rp_hash);
     require id_start != 0 else IsoError.CtapNoCredentials;
 
     sign_count += 1;
 // ...
-    var signed: u8[69];
-    signed[0..32] = rp_hash;
-    signed[32] = flags;
-    signed[33..37] = encode_be(sign_count);
-    signed[37..69] = params[client_hash.start..client_hash.start + 32];
-    var loaded: bool = attempt load_credential_key(ref rp_hash, ref params[id_start..id_start + 32]);
+    var signed: u8[SIGNED_LENGTH];
+    signed[0..SHA256_LENGTH] = rp_hash;
+    signed[AUTH_FLAGS] = flags;
+    signed[AUTH_SIGN_COUNT..AUTH_AAGUID] = encode_be(sign_count);
+    signed[ASSERTION_AUTH_LENGTH..SIGNED_LENGTH] =
+        params[client_hash.start..client_hash.start + SHA256_LENGTH];
+    var loaded: bool = attempt load_credential_key(
+        ref rp_hash,
+        ref params[id_start..id_start + NONCE_LENGTH],
+    );
     require loaded else IsoError.CtapOther;
-    var raw: u8[64];
-    n = attempt card.crypto.sign(TEMP_KEY, SignatureAlgorithm.EcdsaP256Sha256, ref signed, inout raw);
+    var raw: u8[RAW_SIGNATURE_LENGTH];
+    result_length = attempt card.crypto.sign(
+        TEMP_KEY,
+        SignatureAlgorithm.EcdsaP256Sha256,
+        ref signed,
+        inout raw,
+    );
 // ...
 }
 ```
@@ -99,21 +118,32 @@ An authenticator can hold credentials for any number of websites. This one store
 
 <!-- check: excerpt examples/fido2/credentials.card -->
 ```cardlang
-// Non-resident credentials with derived keys. A credential ID is nonce (32 bytes) || tag (16 bytes):
+// Non-resident credentials with derived keys. A credential ID is nonce (32 bytes) || tag (16
+// bytes):
 //   tag = the first 16 bytes of HMAC(MAC_KEY, rpIdHash || nonce)
 //   d   = HMAC(DERIVE_KEY, rpIdHash || nonce), the credential's P-256 private key
-// Nothing is stored per credential. Both HMAC keys are persistent Hmac256 keys that never leave the platform.
+// Nothing is stored per credential. Both HMAC keys are persistent Hmac256 keys that never leave
+// the platform.
 ```
 
 <!-- check: excerpt examples/fido2/credentials.card -->
 ```cardlang
 function load_credential_key(rp_hash: ref u8[], nonce: ref u8[]) -> bool {
-    var material: u8[64];
-    material[0..32] = rp_hash;
-    material[32..64] = nonce;
-    var derived: u8[32];
-    var n: u32 = attempt card.crypto.mac(DERIVE_KEY, MacAlgorithm.HmacSha256, ref material, inout derived);
-    match card.key.import(TEMP_KEY, KeySpec { type: KeyType.EcP256Private, storage: KeyStorage.Command }, ref derived) {
+    var material: u8[MATERIAL_LENGTH];
+    material[0..SHA256_LENGTH] = rp_hash;
+    material[SHA256_LENGTH..MATERIAL_LENGTH] = nonce;
+    var derived: u8[SHA256_LENGTH];
+    var mac_length: u32 = attempt card.crypto.mac(
+        DERIVE_KEY,
+        MacAlgorithm.HmacSha256,
+        ref material,
+        inout derived,
+    );
+    match card.key.import(
+        TEMP_KEY,
+        KeySpec { type: KeyType.EcP256Private, storage: KeyStorage.Command },
+        ref derived,
+    ) {
         Ok() => {
             return Ok(true);
         }
@@ -137,12 +167,12 @@ What happens next depends on the command. When it's making a credential, the aut
 
 <!-- check: excerpt examples/fido2/ctap.card -->
 ```cardlang
-    var credential_id: u8[48];
+    var credential_id: u8[CREDENTIAL_ID_LENGTH];
     var loaded: bool = false;
     var draws: u32 = 0;
     while (not loaded) and (draws < MAX_NONCE_DRAWS) {
-        n = attempt card.random.fill(inout credential_id[0..32]);
-        loaded = attempt load_credential_key(ref rp_hash, ref credential_id[0..32]);
+        result_length = attempt card.random.fill(inout credential_id[0..NONCE_LENGTH]);
+        loaded = attempt load_credential_key(ref rp_hash, ref credential_id[0..NONCE_LENGTH]);
         draws += 1;
     }
     require loaded else IsoError.CtapOther;
@@ -167,18 +197,22 @@ session pin_failures: u8;
 
 <!-- check: excerpt examples/fido2/pin.card -->
 ```cardlang
-// Check pinHashEnc against the stored PIN. The retries counter is decremented first, as one atomic persistent
-// assignment (STA-11), so removing the card cannot save an attempt.
+// Check pinHashEnc against the stored PIN. The retries counter is decremented first, as one atomic
+// persistent assignment (STA-11), so removing the card cannot save an attempt.
 function check_pin_hash(protocol: u32, data: ref u8[], hash_at: u32) {
     var encrypted: Span = attempt read_string(ref data, hash_at, CborMajor.Bytes);
     pin_retries -= 1;
-    var hash: u8[16];
-    var length: u32 = attempt decrypt_secret(protocol, ref data[encrypted.start..encrypted.start + encrypted.length], inout hash);
-    require length == 16 else IsoError.CtapPinAuthInvalid;
+    var hash: u8[PIN_HASH_LENGTH];
+    var length: u32 = attempt decrypt_secret(
+        protocol,
+        ref data[encrypted.start..encrypted.start + encrypted.length],
+        inout hash,
+    );
+    require length == PIN_HASH_LENGTH else IsoError.CtapPinAuthInvalid;
     if not equal(ref hash, ref pin_hash) {
         attempt pin_mismatch();
     }
-    pin_retries = 8;
+    pin_retries = PIN_RETRIES;
     pin_failures = 0;
     return Ok();
 }
