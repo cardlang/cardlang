@@ -16,7 +16,9 @@ itself in one commit. Then:
 - after every recovery the partitions must equal the model just before the change that was cut, or just after it, and
   that state must stay put through more starts, some of them cut, while weak bits fade (JNL-25). Two clean starts follow
   each such recovery at once, before a checkpoint can fold away what a record that changes later would bring back;
-- failing closed: a lost log, another layout, and a page with no copy must make the journal fail, not format (JNL-24).
+- failing closed: a lost log, another layout, and a page with no copy must make the journal fail, not format (JNL-24);
+- forced cases, once for each kind of memory: a record written again, whose original is in one of two log sectors with
+  the same number (JNL-8, JNL-10).
 
 Usage: uv run python -I tests/journal_check.py [--seeds N] [--ops N] [--journal model|c] [--part I/N] [--trace]
 
@@ -310,7 +312,54 @@ def fail_closed(lay, ops, journal_class):
     expect_fatal("no copy of a page", f, lay)
     return results
 
+# ------------------------------------------------------------------ forced cases
+class FailsOnce:
+    """A memory whose next segment, once armed, fails its read-back: its first byte doesn't take, until settle()."""
+    armed = False
+    failed = None
+
+    def program(self, addr, data):
+        super().program(addr, data)
+        if self.armed and data[0] == SEGMENT_TYPE:
+            self.armed, self.failed = False, (addr, bytes(data))
+            self.mem[addr] = data[0] ^ 0x01
+            self.unstable.pop(addr // self.unit, None)
+
+    def settle(self):
+        """The failed byte reads right from now on, as unstable bits may settle by a later start."""
+        addr, data = self.failed
+        self.mem[addr] = data[0]
+
+def same_numbers(lay, journal_class):
+    """JNL-8 allows two log sectors with one number: a header a cut left, read valid only at a later start, and a later
+    sector that took its number. A record that failed its read-back and was written again names its original by number
+    and place (JNL-10); recovery must find it in whichever of the two sectors holds it, or it counts the original and
+    the copy twice, and the commit that covers them fails its count."""
+    base = OverwriteMemory if lay.kind == OVERWRITE else Flash
+    f = type("Forced", (FailsOnce, base), {})(lay.S, lay.sectors, lay.U)
+    j = journal_class(f, lay)                            # formats: the log starts in its first sector
+    f.restart()
+    j = journal_class(f, lay)                            # a start: writing goes on in the second
+    j.txn_begin()
+    f.armed = True
+    for off, data in ((0, b"DUPE"), (8, b"MORE")):
+        j.update_begin(0, off, len(data)); j.update_write(off, data); j.update_end()
+    if j.txn_commit() != OK or f.failed is None:
+        return ["the forced case didn't set up"]
+    f.settle()
+    first, second = lay.log[0], lay.log[1]
+    if f.failed[0] // lay.S != second:
+        return ["the failed record isn't in the second log sector"]
+    header = f.read(second * lay.S, lay.rup(16))         # the first log sector takes the second's number
+    f.mem[first * lay.S:first * lay.S + len(header)] = header
+    f.restart()
+    j = journal_class(f, lay)
+    got = j.read(0, 0, 12)
+    want = b"DUPE" + bytes(4) + b"MORE"
+    return [] if got == want else [f"reads {got.hex()}, not {want.hex()}"]
+
 LAYOUTS_BY_ID = {}
+SEGMENT_TYPE = 0x5E
 SCRIPTS = (("old", "new"), ("new", "old"), ("random", "new"))
 DRIFT = True
 TRACE = False
@@ -393,6 +442,13 @@ def main():
         ok &= good
         trace = f", {Traced.operations} flash operations, {Traced.trace.hexdigest()[:24]}" if args.trace else ""
         print(("PASS " if good else "FAIL ") + f"{name}: {runs} runs{trace}" + ("" if good else f", {failures} failed; first: {first}"))
+    if part[0] == 1:
+        forced = [next(cfg for cfg in LAYOUTS.values() if cfg.get("kind", "erase") == kind) for kind in ("erase", OVERWRITE)]
+        for cfg in forced:
+            problems = same_numbers(Layout(**cfg), journal_class)
+            ok &= not problems
+            what = f"forced: an original in one of two log sectors with the same number, {Layout(**cfg).kind} memory"
+            print(("PASS " if not problems else "FAIL ") + what + ("" if not problems else f": {problems[0]}"))
     print("ALL PASS" if ok else "FAILURES")
     return ok
 

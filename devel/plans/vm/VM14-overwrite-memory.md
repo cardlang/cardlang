@@ -1,6 +1,6 @@
 # VM14: the journal on memory without erase (RRAM, MRAM)
 
-**Status: planned on 2026-12-06.** Asked for by the user after the nRF54L15 study (`devel/notes/nrf54l-rram.md`): the journal gets two modes, one for flash and one for memory that is overwritten in place, done properly rather than by emulating erase.
+**Status: done on 2026-12-06.** Planned the same day. Asked for by the user after the nRF54L15 study (`devel/notes/nrf54l-rram.md`): the journal gets two modes, one for flash and one for memory that is overwritten in place, done properly rather than by emulating erase.
 
 ## 1. The goal
 
@@ -103,3 +103,12 @@ Each step ends with its checks passing, and is committed through a branch and a 
 - **CI:** the TF-M workflow runs twice, as a matrix over `memory: [erase, overwrite]`.
 - **Checks in WSL:** all six TF-M checks pass in both modes, on both firmwares; the overwrite builds were confirmed to have the option on.
 - **Figures** (production build, `MinSizeRel`): the journal 10,138 bytes of code, the HAL 6,426, CARDLANG_FLASH 420 (416 on overwrite memory); the journal and its flash state 6,132 bytes of RAM. The deepest stack over `tfm_suite.py`: 1,560 bytes on erase memory, 1,552 on overwrite memory, of 8,192. `vm/tfm/README.md` still has the figures from before VM13 step 2 (journal 8,950, HAL 6,268, state 5,940, stack 1,424): step 5 updates them.
+
+**Step 5, 2026-12-06: done.** `vm/tfm/README.md` describes `CARDLANG_TFM_OVERWRITE` and has the current figures: code 34,380 bytes (journal 10,138, HAL 6,426, CARDLANG_FLASH 420), the journal's state 6,132 bytes and the partition's RAM 60,588, the deepest stack 1,560, the applets' images 20,136 bytes, the secure image 161 KB of flash and 110 KB of RAM. `vm/c/README.md` and `vm/README.md` name both kinds of memory and JNL-1 to JNL-33. The guide doesn't describe the journal's memory, so nothing there changed. The study note `devel/notes/nrf54l-rram.md` (local) says what was done and what's left for the nRF54L15.
+
+**VM14 is done.** What's left for real RRAM is the nRF54L15's own flash service and the board tests, with the port to that board.
+
+**A desk check, 2026-12-06,** at the user's request, of the design against the model and the C code:
+- **A C bug older than VM14,** on both kinds of memory: a copy written after a failed read-back names its original by log sector number and place, and C looked only in the first sector with that number. JNL-8 allows two sectors with one number; then C could count the original and the copy twice, and lose a committed transaction. The model was right. A forced case in `journal_check.py` showed C losing the transaction; C now looks in every sector with the number, and the case passes on both.
+- **The spec:** JNL-15 credited only the new headers of JNL-33 for keeping old records away; a header that a cut left reading valid is covered by the stop right after it, which JNL-15 and JNL-33 now say. JNL-23's "at most one stop" per start is now a stop in each log sector whose log ended since the last start. JNL-22 step 3 names the copies it retires.
+- **Checks:** all layouts on the model and C with the same hashes, both forced cases, the full suite, and the TF-M checks in both modes (deepest stack 1,560 in both).

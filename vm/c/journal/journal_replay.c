@@ -44,16 +44,6 @@ static uint32_t next_in_order(const cl_journal *journal, uint32_t done)
 	return next;
 }
 
-static uint32_t find_number(const cl_journal *journal, uint32_t number)
-{
-	for (uint32_t i = 0; i < journal->layout.log_sectors; i++) {
-		if (journal->log[i].is_valid && journal->log[i].number == number) {
-			return i;
-		}
-	}
-	return CL_NO_SECTOR;
-}
-
 /* Whether the records at two places are the same record: equal but for their CRC fields, which are tied to their
  * sectors (JNL-9). */
 static cl_journal_status is_same_record(cl_journal *journal, cl_log_place first, cl_log_place second, uint32_t size,
@@ -76,7 +66,11 @@ static cl_journal_status is_same_record(cl_journal *journal, cl_log_place first,
 	return CL_JOURNAL_OK;
 }
 
-/* Finds out whether the original of a copy can still be read. Then it's as live as the copy (JNL-8). */
+/*
+ * Finds out whether the original of a copy can still be read. Then it's as live as the copy (JNL-8). Two log sectors
+ * may have the copy's number, if a header that a cut left reads valid only at a later start (JNL-8), so the original
+ * is looked for in each of them.
+ */
 static cl_journal_status check_original(cl_journal *journal, cl_log_place copy, const cl_record *record,
 					original *source)
 {
@@ -84,13 +78,13 @@ static cl_journal_status check_original(cl_journal *journal, cl_log_place copy, 
 		return CL_JOURNAL_OK;
 	}
 
-	source->place.log_sector = find_number(journal, source->number);
 	source->place.position = source->position;
-	if (source->place.log_sector == CL_NO_SECTOR) {
-		return CL_JOURNAL_OK;
+	for (uint32_t i = 0; i < journal->layout.log_sectors && !source->is_readable; i++) {
+		if (journal->log[i].is_valid && journal->log[i].number == source->number) {
+			source->place.log_sector = i;
+			TRY(is_same_record(journal, source->place, copy, record->size, &source->is_readable));
+		}
 	}
-
-	TRY(is_same_record(journal, source->place, copy, record->size, &source->is_readable));
 	if (source->is_readable) {
 		cl_log_add_tag(journal, source->place.log_sector, record->tag);
 	}
