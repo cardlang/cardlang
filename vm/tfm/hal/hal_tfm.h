@@ -113,7 +113,10 @@ struct cl_hal {
 	uint8_t result[CL_TFM_SCRATCH];
 };
 
-/** Erases the whole region: a new device. Only for tests: the journal then formats it at the next open. */
+/**
+ * Erases the whole region, or on overwrite memory writes the erased value over it: a new device. Only for tests: the
+ * journal then formats it at the next open.
+ */
 cl_status cl_tfm_store_erase(cl_tfm_store *store);
 
 /**

@@ -96,3 +96,10 @@ Each step ends with its checks passing, and is committed through a branch and a 
 **Step 3, 2026-12-06: done.** The C journal (`vm/c/journal/`) in both modes: `cl_flash` has a `kind` (`CL_ERASE_MEMORY`, `CL_OVERWRITE_MEMORY`), and on overwrite memory `erase` is NULL and never called.
 - **Same as the model:** all 8 layouts of `journal_check.py` pass on C with the same trace hashes as the model, so both make the same writes and erases in the same order, cuts and failures included. The host HAL and the TF-M HAL say `CL_ERASE_MEMORY`, as before.
 - **Size, for Cortex-M33 at `-Os`:** the journal's code grows from 8,862 to 10,092 bytes (+1,230), and its state, with the default maximums, from 5,924 to 5,988 bytes (+64: one header CRC per log sector). Retiring writes its zeros from the chunk buffer, not a table. The deepest stack is measured on TF-M in step 4.
+
+**Step 4, 2026-12-06: done.**
+- **CARDLANG_FLASH** reports the memory's kind as a fourth number of its INFO answer. `CARDLANG_TFM_OVERWRITE=ON` (`vm/tfm/build.sh`, a CMake option) makes the region act as overwrite memory, in 16-byte lines (`CARDLANG_FLASH_LINE`), with erase refused. AN521's emulated flash driver already writes over anything, so on QEMU that's all it takes.
+- **The HAL** (`tfm_store.c`) gives the journal the kind, and no erase call on overwrite memory. The test-only erase of the whole region writes 0xFF over it there, 128 bytes at a time.
+- **CI:** the TF-M workflow runs twice, as a matrix over `memory: [erase, overwrite]`.
+- **Checks in WSL:** all six TF-M checks pass in both modes, on both firmwares; the overwrite builds were confirmed to have the option on.
+- **Figures** (production build, `MinSizeRel`): the journal 10,138 bytes of code, the HAL 6,426, CARDLANG_FLASH 420 (416 on overwrite memory); the journal and its flash state 6,132 bytes of RAM. The deepest stack over `tfm_suite.py`: 1,560 bytes on erase memory, 1,552 on overwrite memory, of 8,192. `vm/tfm/README.md` still has the figures from before VM13 step 2 (journal 8,950, HAL 6,268, state 5,940, stack 1,424): step 5 updates them.

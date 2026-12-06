@@ -4,6 +4,11 @@
  *
  * The region follows the platform's own areas in its flash_layout.h, unless the build names one with
  * CARDLANG_FLASH_OFFSET and CARDLANG_FLASH_SECTORS.
+ *
+ * The region is flash, erase memory to the journal (vm/journal.md JNL-1). With CARDLANG_FLASH_OVERWRITE, it acts as
+ * overwrite memory instead, written in lines of CARDLANG_FLASH_LINE bytes and never erased, as RRAM and MRAM are. That
+ * needs a flash driver that writes over what is there, as AN521's on QEMU does, since its flash is RAM; it's how the
+ * journal's overwrite mode is checked on TF-M.
  */
 #include <limits.h>
 #include <stddef.h>
@@ -30,6 +35,19 @@ _Static_assert(CARDLANG_FLASH_OFFSET + CARDLANG_FLASH_SECTORS * SECTOR <= FLASH_
 #define SIZE  (CARDLANG_FLASH_SECTORS * SECTOR)
 #define CHUNK 256u
 
+/* The kinds of memory, as cl_journal.h numbers them. */
+#define ERASE_MEMORY     0u
+#define OVERWRITE_MEMORY 1u
+#ifdef CARDLANG_FLASH_OVERWRITE
+#ifndef CARDLANG_FLASH_LINE
+#define CARDLANG_FLASH_LINE 16u
+#endif
+#define MEMORY_KIND OVERWRITE_MEMORY
+_Static_assert(SECTOR % CARDLANG_FLASH_LINE == 0, "a sector is whole lines");
+#else
+#define MEMORY_KIND ERASE_MEMORY
+#endif
+
 /* A number in a request or an answer: 4 bytes, little-endian. */
 #define NUMBER_SIZE 4u
 
@@ -38,6 +56,7 @@ enum {
 	INFO_SECTOR_SIZE,
 	INFO_SECTOR_COUNT,
 	INFO_PROGRAM_UNIT,
+	INFO_MEMORY_KIND,
 	INFO_NUMBERS
 };
 enum {
@@ -86,8 +105,13 @@ static psa_status_t info(const psa_msg_t *msg)
 	}
 	put_le32(answer + INFO_SECTOR_SIZE * NUMBER_SIZE, SECTOR);
 	put_le32(answer + INFO_SECTOR_COUNT * NUMBER_SIZE, CARDLANG_FLASH_SECTORS);
+#ifdef CARDLANG_FLASH_OVERWRITE
+	put_le32(answer + INFO_PROGRAM_UNIT * NUMBER_SIZE, CARDLANG_FLASH_LINE);
+#else
 	/* The driver's own unit. A platform's TFM_HAL_FLASH_PROGRAM_UNIT may be larger, for its own storage. */
 	put_le32(answer + INFO_PROGRAM_UNIT * NUMBER_SIZE, FLASH_DEV_NAME.GetInfo()->program_unit);
+#endif
+	put_le32(answer + INFO_MEMORY_KIND * NUMBER_SIZE, MEMORY_KIND);
 	psa_write(msg->handle, 0, answer, sizeof answer);
 	return PSA_SUCCESS;
 }
@@ -149,6 +173,9 @@ static psa_status_t erase(const psa_msg_t *msg)
 	sector = get_le32(request);
 	if (sector >= CARDLANG_FLASH_SECTORS) {
 		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+	if (MEMORY_KIND == OVERWRITE_MEMORY) {
+		return PSA_ERROR_NOT_SUPPORTED;
 	}
 	return FLASH_DEV_NAME.EraseSector(CARDLANG_FLASH_OFFSET + sector * SECTOR) < 0 ? PSA_ERROR_STORAGE_FAILURE
 										       : PSA_SUCCESS;

@@ -34,17 +34,20 @@
 /* The requests to CARDLANG_FLASH: an address and a length, an address, or a sector. */
 #define FLASH_READ_REQUEST    8u
 #define FLASH_ADDRESS_REQUEST 4u
+/* How much of the erased value a test writes at a time over a sector of overwrite memory. */
+#define BLANK_PIECE           128u
 /* The vectors of a request: one in; or, for a program, the address and the bytes. */
 enum {
 	ONE_VECTOR = 1,
 	PROGRAM_VECTORS = 2
 };
-/* Its answer to CARDLANG_FLASH_INFO: the sector size, the region's sectors, and the program unit. */
+/* Its answer to CARDLANG_FLASH_INFO: the sector size, the region's sectors, the program unit, and the memory's kind. */
 enum {
 	INFO_SECTOR_SIZE = 0,
 	INFO_REGION_SECTORS = 4,
 	INFO_PROGRAM_UNIT = 8,
-	INFO_SIZE = 12
+	INFO_MEMORY_KIND = 12,
+	INFO_SIZE = 16
 };
 
 /* The install record: its state, then the identity. */
@@ -103,7 +106,7 @@ static int flash_erase(void *context, uint32_t sector)
 	return status == PSA_SUCCESS ? 0 : 1;
 }
 
-static cl_status region_info(cl_tfm_store *store, uint32_t *sector_size, uint32_t *program_unit)
+static cl_status region_info(cl_tfm_store *store, uint32_t *sector_size, uint32_t *program_unit, uint32_t *kind)
 {
 	uint8_t info[INFO_SIZE];
 	psa_outvec answer[ONE_VECTOR] = {{info, sizeof info}};
@@ -113,6 +116,7 @@ static cl_status region_info(cl_tfm_store *store, uint32_t *sector_size, uint32_
 	*sector_size = cl_tfm_get_le32(info + INFO_SECTOR_SIZE);
 	store->region_sectors = cl_tfm_get_le32(info + INFO_REGION_SECTORS);
 	*program_unit = cl_tfm_get_le32(info + INFO_PROGRAM_UNIT);
+	*kind = cl_tfm_get_le32(info + INFO_MEMORY_KIND);
 	return CL_OK;
 }
 
@@ -131,13 +135,32 @@ cl_status cl_tfm_journal_status(cl_tfm_store *store, cl_journal_status status)
 	}
 }
 
+/* Overwrite memory has no erase: the erased value is written over the sector instead, a piece at a time. */
+static cl_status blank_sector(cl_tfm_store *store, uint32_t sector, uint32_t sector_size)
+{
+	uint8_t blank[BLANK_PIECE];
+	memset(blank, FLASH_ERASED, sizeof blank);
+	for (uint32_t offset = 0; offset < sector_size; offset += BLANK_PIECE) {
+		if (flash_program(store, sector * sector_size + offset, blank, BLANK_PIECE) != 0) {
+			return CL_FATAL;
+		}
+	}
+	return CL_OK;
+}
+
 cl_status cl_tfm_store_erase(cl_tfm_store *store)
 {
 	uint32_t sector_size;
 	uint32_t program_unit;
-	TRY(region_info(store, &sector_size, &program_unit));
+	uint32_t kind;
+	TRY(region_info(store, &sector_size, &program_unit, &kind));
+	if (kind == CL_OVERWRITE_MEMORY && sector_size % BLANK_PIECE != 0) {
+		return CL_FATAL;
+	}
 	for (uint32_t sector = 0; sector < store->region_sectors; sector++) {
-		if (flash_erase(store, sector) != 0) {
+		if (kind == CL_OVERWRITE_MEMORY) {
+			TRY(blank_sector(store, sector, sector_size));
+		} else if (flash_erase(store, sector) != 0) {
 			return CL_FATAL;
 		}
 	}
@@ -191,13 +214,17 @@ cl_status cl_tfm_store_open(cl_tfm_store *store, const uint32_t *sizes, uint32_t
 {
 	uint32_t sector_size;
 	uint32_t program_unit;
+	uint32_t kind;
 	memset(store, 0, sizeof *store);
 	if (application_count == 0 || application_count > CL_TFM_APPS ||
 	    CL_TFM_PARTITIONS_PER_APPLICATION * application_count > CL_JOURNAL_MAX_PARTS) {
 		return CL_FATAL;
 	}
-	TRY(region_info(store, &sector_size, &program_unit));
+	TRY(region_info(store, &sector_size, &program_unit, &kind));
 	uint32_t unit = journal_unit(program_unit);
+	if (kind != CL_ERASE_MEMORY && kind != CL_OVERWRITE_MEMORY) {
+		return CL_FATAL;
+	}
 	if (unit == 0) {
 		return CL_FATAL;
 	}
@@ -212,7 +239,7 @@ cl_status cl_tfm_store_open(cl_tfm_store *store, const uint32_t *sizes, uint32_t
 	uint32_t page = sector_size - round_up(PAGE_HEADER, unit) - CONFIRMATIONS * round_up(CONFIRMATION, unit);
 	store->flash.sector_size = sector_size;
 	store->flash.program_unit = unit;
-	store->flash.kind = CL_ERASE_MEMORY;
+	store->flash.kind = (uint8_t)kind;
 	store->flash.erase_value = FLASH_ERASED;
 	store->flash.sector_count = (total + page - 1u) / page + store->layout.spares + store->layout.log_sectors;
 	if (store->flash.sector_count > store->region_sectors) {
@@ -220,7 +247,7 @@ cl_status cl_tfm_store_open(cl_tfm_store *store, const uint32_t *sizes, uint32_t
 	}
 	store->flash.read = flash_read;
 	store->flash.program = flash_program;
-	store->flash.erase = flash_erase;
+	store->flash.erase = kind == CL_OVERWRITE_MEMORY ? NULL : flash_erase;
 	store->flash.ctx = store;
 	store->generation = 1;
 	return cl_tfm_journal_status(store, cl_journal_open(&store->journal, &store->flash, &store->layout));

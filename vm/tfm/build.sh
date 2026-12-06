@@ -6,7 +6,8 @@
 #
 # CARDLANG_TFM_IMAGES names the applets built into the partition, images from `clc build --no-debug`. CARDLANG_TFM_TEST=ON
 # makes a build for the test harness, with calls that a product must not have (vm/tfm/README.md). CARDLANG_TFM_BUILD_TYPE is
-# CMake's build type, Release by default; MinSizeRel makes the smallest firmware.
+# CMake's build type, Release by default; MinSizeRel makes the smallest firmware. CARDLANG_TFM_OVERWRITE=ON makes the
+# journal's region act as overwrite memory, as RRAM and MRAM, written in 16-byte lines and never erased.
 #
 # A panic must restart the device, not halt it, because that's how the partition ends after a fatal failure. TF-M's Debug
 # build type would halt, so the option is set here.
@@ -33,6 +34,7 @@ cmake -S "$TFM_PATH" -B "$out/spe" -G Ninja \
     -DTFM_EXTRA_PARTITION_PATHS="$here/partition" \
     -DCARDLANG_TFM_IMAGES="${CARDLANG_TFM_IMAGES:-}" \
     -DCARDLANG_TFM_TEST="${CARDLANG_TFM_TEST:-OFF}" \
+    -DCARDLANG_TFM_OVERWRITE="${CARDLANG_TFM_OVERWRITE:-OFF}" \
     -DCONFIG_TFM_SOURCE_PATH="$TFM_PATH"
 cmake --build "$out/spe" -- install
 
