@@ -345,6 +345,7 @@ Decision IDs are defined in `language/rationale/decision-register.md`. Every dec
 | D-457 | Compound assignment | STM-25, STM-6, LEX-22 | OI-57 | covered |
 | D-458 | Erasing a frame's locals on exit | PLT-35, STM-23 | OI-58 | covered |
 | D-459 | Session boundaries defined by the transport binding | STA-4, STA-6, RTF-9, PLT-18, PLT-19 | OI-59 | covered |
+| D-460 | Discarding the payload of an `attempt` | OUT-9, OUT-10, OUT-22, STM-2 | OI-60 | covered |
 
 ## D.3 Rules → conformance tests
 
@@ -557,9 +558,9 @@ Every rule has at least one conformance test, or a stated reason why no conforma
 | OUT-5 | cited | out-005-forwarding, out-105-forward-mismatch, run-030-fields-through-references |
 | OUT-6 | cited | out-131-ok-as-value |
 | OUT-7 | cited | out-101-bare-call-statement, out-102-bare-checked-statement |
-| OUT-8 | cited | out-008-no-error-set, out-110-attempt-non-call |
-| OUT-9 | cited | out-004-attempt-forms, out-111-attempt-statement-with-payload, out-112-attempt-expression-no-payload |
-| OUT-10 | cited | out-004-attempt-forms, run-007-outcomes |
+| OUT-8 | cited | out-008-no-error-set, out-110-attempt-non-call, out-135-attempt-discard-non-call |
+| OUT-9 | cited | out-004-attempt-forms, out-111-attempt-statement-with-payload, out-112-attempt-expression-no-payload, out-134-attempt-discard-no-payload, out-135-attempt-discard-non-call, run-038-attempt-discard |
+| OUT-10 | cited | out-004-attempt-forms, run-007-outcomes, run-038-attempt-discard |
 | OUT-11 | cited | out-001-match-ok-err, out-002-no-payload-match, out-003-ignore-payload, out-009-match-card-error, out-117-ok-empty-against-payload, out-118-nested-pattern |
 | OUT-12 | cited | out-001-match-ok-err, out-002-no-payload-match, out-113-missing-catch-all, out-114-missing-success-arm, out-115-specific-after-catch-all, out-116-duplicate-specific-arm, out-119-two-success-arms |
 | OUT-13 | cited | out-001-match-ok-err |
@@ -571,7 +572,7 @@ Every rule has at least one conformance test, or a stated reason why no conforma
 | OUT-19 | cited | out-009-match-card-error, out-108-originate-card-error, out-109-require-card-error, txn-110-abort-card-error |
 | OUT-20 | cited | run-007-outcomes, run-011-counter-application, run-012-wallet-application |
 | OUT-21 | cited | out-010-error-codes-and-mapping, out-132-card-error-set-pattern, run-024-ergonomics |
-| OUT-22 | cited | out-010-error-codes-and-mapping, out-133-attempt-else-card-error, run-024-ergonomics |
+| OUT-22 | cited | out-010-error-codes-and-mapping, out-133-attempt-else-card-error, run-024-ergonomics, run-038-attempt-discard |
 | STA-1 | cited | run-036-restart, sta-001-global-declarations |
 | STA-2 | cited | sta-001-global-declarations, sta-101-persistent-initializer, sta-102-session-fill-initializer, sta-103-persistent-zero-initializer, sta-104-session-false-initializer |
 | STA-3 | cited | run-008-state-lifecycle, run-036-restart |

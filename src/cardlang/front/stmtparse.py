@@ -78,9 +78,11 @@ def _parse_stmt(p):
     if v == "require":
         p.take(); c = p_expr(p); p.expect("else"); e = p_expr(p); p.expect(";"); return ("require", c, e)
     if v == "attempt":
-        p.take(); e = p_postfix(p, False); other = None
+        p.take(); kind = "attempt"
+        if p.peek() == "_": p.take(); p.expect("="); kind = "attempt_discard"     # OUT-9
+        e = p_postfix(p, False); other = None
         if p.peek() == "else": p.take(); other = p_postfix(p, False)
-        p.expect(";"); return ("attempt", e, other)
+        p.expect(";"); return (kind, e, other)
     if v == "ignore":
         p.take(); e = p_postfix(p, False); p.expect(";"); return ("ignore", e)
     if v == "transaction":

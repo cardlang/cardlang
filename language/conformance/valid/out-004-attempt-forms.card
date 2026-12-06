@@ -1,8 +1,8 @@
 // rule: OUT-9, OUT-10
-// source: DN §6.3
+// source: DN §6.3, D-460
 // kind: fragment
 // expect: ok
-// note: attempt as an initializer and as a statement.
+// note: attempt as an initializer, as a statement, and discarding a payload.
 function read_value() -> u32 {
     return Ok(7);
 }
@@ -13,6 +13,7 @@ function authenticate() {
 
 function is_nonzero() -> bool {
     attempt authenticate();
+    attempt _ = read_value();
     var value: u32 = attempt read_value();
     return Ok(value != 0);
 }

@@ -65,11 +65,7 @@ function store_new_pin(protocol: u32, encrypted: ref u8[]) {
     require (pin_length >= MIN_PIN_LENGTH) and (pin_length <= MAX_PIN_LENGTH)
         else IsoError.CtapPinPolicyViolation;
     var full: u8[SHA256_LENGTH];
-    var result_length: u32 = attempt card.crypto.digest(
-        DigestAlgorithm.Sha256,
-        ref padded[0..pin_length],
-        inout full,
-    );
+    attempt _ = card.crypto.digest(DigestAlgorithm.Sha256, ref padded[0..pin_length], inout full);
     transaction {
         pin_hash[0..PIN_HASH_LENGTH] = full[0..PIN_HASH_LENGTH];
         pin_retries = PIN_RETRIES;

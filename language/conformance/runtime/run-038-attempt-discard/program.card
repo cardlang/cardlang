@@ -1,0 +1,52 @@
+// rule: OUT-9, OUT-10, OUT-22
+// source: D-460
+// kind: application
+// expect: runtime
+// note: attempt _ = c; discards a payload on success, scalar or aggregate, and propagates or replaces an error.
+errors AppError {
+    Rejected = 7;
+    Replaced = 9;
+}
+
+struct Pair {
+    first: u8;
+    second: u8;
+}
+
+persistent calls: u8;
+
+function count(fail: bool) -> u8 {
+    calls = calls + 1;
+    if fail {
+        return Err(AppError.Rejected);
+    }
+    return Ok(calls);
+}
+
+function pair(fail: bool) -> Pair {
+    calls = calls + 1;
+    if fail {
+        return Err(AppError.Rejected);
+    }
+    return Ok(Pair { first: calls, second: 2 });
+}
+
+command process(request: ref u8[], response: inout u8[]) -> u32 {
+    var operation: u8 = request[0];
+    var fail: bool = request[1] != 0;
+    if operation == 1 {
+        for index: u8 in 0..4 {
+            attempt _ = count(fail);
+        }
+    } else if operation == 2 {
+        attempt _ = pair(fail);
+    } else if operation == 3 {
+        attempt _ = count(fail) else AppError.Replaced;
+    } else if operation == 4 {
+        transaction {
+            attempt _ = count(fail);
+        }
+    }
+    response[0] = calls;
+    return Ok(1);
+}

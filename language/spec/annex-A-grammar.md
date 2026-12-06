@@ -158,12 +158,13 @@ Statement           ::= VarStatement | AssignmentStatement | ExpressionStatement
                       | IfStatement | WhileStatement | ForStatement | MatchStatement
                       | BreakStatement | ContinueStatement | ReturnStatement | RequireStatement
                       | TransactionStatement | AbortStatement        /* A.2.9 */
-                      | WipeStatement | IgnoreStatement
+                      | WipeStatement | IgnoreStatement | AttemptDiscardStatement
 VarStatement        ::= StorageKeyword+ Identifier ':' Type ( '=' Expression )? ';'
 AssignmentStatement ::= Expression ( '=' | CompoundOperator ) Expression ';'
 CompoundOperator    ::= '+=' | '-=' | '*=' | '/=' | '%=' | '&=' | '|=' | '^=' | '<<=' | '>>='
 WipeStatement       ::= 'wipe' Expression ';'
 IgnoreStatement     ::= 'ignore' PostfixExpression ';'
+AttemptDiscardStatement ::= 'attempt' '_' '=' PostfixExpression ( 'else' PostfixExpression )? ';'
 ExpressionStatement ::= Expression ';'
 IfStatement         ::= 'if' ConditionExpression Block ( 'else' 'if' ConditionExpression Block )* ( 'else' Block )?
 WhileStatement      ::= 'while' ConditionExpression Block
@@ -212,7 +213,7 @@ This section adds no new productions. The relevant ones are defined elsewhere:
 
 - `ErrorSetDeclaration` and `ErrorMember` are in §A.2.1.
 - The `Ok` and `Err` forms of `Pattern` and `ReturnStatement` are in §A.2.5.
-- `attempt` is in `UnaryExpression`, §A.2.4.
+- `attempt` is in `UnaryExpression`, §A.2.4. Its discarding form, `AttemptDiscardStatement`, is in §A.2.5.
 
 Chapter 9 restricts these productions as follows:
 
@@ -261,6 +262,7 @@ Every nonterminal of this annex, with the section that defines it. Each is defin
 | `Arguments` | §A.2.4 |
 | `ArrayList` | §A.2.4 |
 | `AssignmentStatement` | §A.2.5 |
+| `AttemptDiscardStatement` | §A.2.5 |
 | `BinaryLiteral` | §A.1.5 |
 | `BinaryOperator` | §A.2.4 |
 | `BinDigit` | §A.1.5 |

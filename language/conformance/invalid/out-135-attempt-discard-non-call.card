@@ -1,0 +1,9 @@
+// rule: OUT-8, OUT-9
+// source: D-460
+// kind: fragment
+// expect: compile-error CE-OUT-4
+// note: The discarding form applied to a variable.
+function check(value: u32) {
+    attempt _ = value;
+    return Ok();
+}

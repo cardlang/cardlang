@@ -75,7 +75,19 @@ function example() {
 
 `attempt` gives you the result inside an `Ok`, and passes an `Err` up to the caller unchanged (*OUT-10*). It's what you want whenever the current function can't do anything useful about the error, which is most of the time. The vault has used it since chapter 2, in `var operation: Command = attempt decode(request[0]);`.
 
-If the function you call has no result, `attempt f();` stands on its own as a statement. If it does have one, you have to use it, because quietly discarding a result is an error (*OUT-9*).
+If the function you call has no result, `attempt f();` stands on its own as a statement. If it does have one, `attempt f();` won't compile, because quietly discarding a result is an error (*OUT-9*). When you really don't need the result, say so with `attempt _ = f();`. An error still goes up to the caller, and the `_` shows that the result is thrown away on purpose. It's common with platform calls that fill a buffer and return its length, when the length is the buffer's own:
+
+<!-- check: fragment -->
+```cardlang
+session challenge: u8[16];
+
+function new_challenge() {
+    attempt _ = card.random.fill(inout challenge);
+    return Ok();
+}
+```
+
+`attempt _ =` is only for calls that have a result. For a call that has none, plain `attempt f();` already says everything.
 
 ### `attempt … else`
 

@@ -62,7 +62,7 @@ They apply to the CardLang code of this repository's applets, in `examples/`. Te
 
 **AS-22 Every error has a name** in the applet's `errors` set, and its name says what was wrong for the caller, not where it happened.
 
-**AS-23 `attempt` reads as a step.** One `attempt` per statement. The language can't yet drop a payload in one statement, so a result that isn't needed is still stored, in a variable named for what it is (`written`, `signature_length`), never `n`.
+**AS-23 `attempt` reads as a step.** One `attempt` per statement. A result that isn't needed is dropped with `attempt _ = f();`, never stored in a variable that nothing reads.
 
 **AS-24 `ignore` says why.** A comment above it says why the outcome doesn't matter.
 
@@ -84,7 +84,6 @@ They apply to the CardLang code of this repository's applets, in `examples/`. Te
 
 ## 8. Not settled here
 
-- **Dropping a payload.** A call whose result isn't needed has to be stored (AS-23) or matched with `Ok(_)`. A short form for dropping a payload is a question for the language, not for these rules.
 - **A formatter.** Nothing lays CardLang code out yet. Section 2 is checked, and fixed by hand. A formatter in `clc` would make the layout free to follow, and the check would then compare with it.
 
 ## 9. How it's checked

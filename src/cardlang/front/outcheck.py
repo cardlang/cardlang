@@ -74,13 +74,15 @@ class OutChecker(funcheck.FunChecker):
                 if t != ("outcome", ret): raise CE("CE-OUT-2")
             p.expect(";"); return False
         if v == "attempt":
-            p.take(); e = p_postfix(p, False)
+            p.take(); discard = p.peek() == "_"                 # OUT-9: attempt _ = c; discards a payload
+            if discard: p.take(); p.expect("=")
+            e = p_postfix(p, False)
             if p.peek() == "else":
                 p.take()
                 if not self.app_member(p_postfix(p, False)): raise CE("CE-OUT-3")      # OUT-22
             if e[0] != "call": raise CE("CE-OUT-4")
             t = self.synth(e, L)
-            if not (isinstance(t, tuple) and t[0] == "outcome") or t[1] != "none": raise CE("CE-OUT-4")
+            if not (isinstance(t, tuple) and t[0] == "outcome") or (t[1] == "none") == discard: raise CE("CE-OUT-4")
             p.expect(";"); return True
         if v == "require":
             save = p.i; p.take(); p_expr(p); p.expect("else"); op = p_expr(p)

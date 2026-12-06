@@ -38,11 +38,7 @@ function pcr_digest(mask: u32, out: inout u8[]) {
             length += PCR_LENGTH;
         }
     }
-    var digest_length: u32 = attempt card.crypto.digest(
-        DigestAlgorithm.Sha256,
-        ref selected[0..length],
-        inout out,
-    );
+    attempt _ = card.crypto.digest(DigestAlgorithm.Sha256, ref selected[0..length], inout out);
     return Ok();
 }
 
@@ -104,11 +100,7 @@ function extend_pcr(request: ref u8[], positions: ref u32[], response: inout u8[
     input[PCR_LENGTH..EXTEND_INPUT_LENGTH] =
         request[measurement.start..measurement.start + DIGEST_LENGTH];
     var value: u8[PCR_LENGTH];
-    var digest_length: u32 = attempt card.crypto.digest(
-        DigestAlgorithm.Sha256,
-        ref input,
-        inout value,
-    );
+    attempt _ = card.crypto.digest(DigestAlgorithm.Sha256, ref input, inout value);
     pcrs[start..end] = value;
     var written: u32 = attempt write_map(1, inout response[0..response.length]);
     written += attempt write_bytes(READ_VALUE, ref value, inout response[written..response.length]);

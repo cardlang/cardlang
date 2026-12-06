@@ -177,7 +177,7 @@ Whether a signature is actually *valid* is for the host to check, using the publ
 session challenge: u8[16];
 
 function new_challenge(response: inout u8[]) -> u32 {
-    var filled: u32 = attempt card.random.fill(inout challenge);
+    attempt _ = card.random.fill(inout challenge);
     response[0..challenge.length] = challenge;
     return Ok(challenge.length);
 }

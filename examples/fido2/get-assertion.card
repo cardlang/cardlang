@@ -12,7 +12,7 @@ const GA_KEYS: u32 = 8;
 // authenticatorGetAssertion (0x02).
 function get_assertion(params: ref u8[], response: inout u8[]) -> u32 {
     var positions: u32[GA_KEYS];
-    var end: u32 = attempt index_map(ref params, 0, inout positions);
+    attempt _ = index_map(ref params, 0, inout positions);
     require (positions[GA_RP_ID] != 0) and (positions[GA_CLIENT_DATA_HASH] != 0)
         else IsoError.CtapMissingParameter;
     var rp_id: Span = attempt read_string(ref params, positions[GA_RP_ID], CborMajor.Text);
@@ -44,7 +44,7 @@ function find_credential(
     rp_id: Span,
     rp_hash: inout u8[],
 ) -> u32 {
-    var result_length: u32 = attempt card.crypto.digest(
+    attempt _ = card.crypto.digest(
         DigestAlgorithm.Sha256,
         ref params[rp_id.start..rp_id.start + rp_id.length],
         inout rp_hash,
@@ -94,7 +94,7 @@ function answer_assertion(
     var loaded: bool = attempt load_credential_key(ref rp_hash, ref credential_id[0..NONCE_LENGTH]);
     require loaded else IsoError.CtapOther;
     var raw: u8[RAW_SIGNATURE_LENGTH];
-    var result_length: u32 = attempt card.crypto.sign(
+    attempt _ = card.crypto.sign(
         TEMP_KEY,
         SignatureAlgorithm.EcdsaP256Sha256,
         ref signed,

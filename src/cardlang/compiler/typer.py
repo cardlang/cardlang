@@ -103,7 +103,7 @@ class Typer(pltcheck.PltChecker):
             self.synth(s[1], L)
         elif k == "require":
             self.check(s[1], "bool", L); self.synth(s[2], L)
-        elif k == "attempt":
+        elif k in ("attempt", "attempt_discard"):
             self.synth(s[1], L)
             if s[2] is not None: self.synth(s[2], L)
         elif k == "ignore":
@@ -184,7 +184,7 @@ def untyped(typed):
             if s[1] is not None: expr(s[1])
         elif k in ("return_err", "abort", "return_fwd", "ignore", "wipe"): expr(s[1])
         elif k == "require": expr(s[1]); expr(s[2])
-        elif k == "attempt": expr(s[1])
+        elif k in ("attempt", "attempt_discard"): expr(s[1])
         elif k == "transaction": [stmt(x) for x in s[1]]
         elif k == "compound": expr(s[1]); expr(s[3])
         elif k == "assign": expr(s[1]); expr(s[2])

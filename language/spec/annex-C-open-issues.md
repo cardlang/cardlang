@@ -905,6 +905,21 @@ This annex records every contradiction, gap and proposal-to-validate found while
 
 ---
 
+## OI-60 — Discarding the payload of an `attempt`
+
+- **Kind:** proposal-to-validate (from the example applets)
+- **Sources:** OUT-9, D-017
+- **Affected rules:** OUT-9, OUT-10, OUT-22, STM-2
+- **Question:** Platform APIs that fill an `inout` buffer return its length, which the caller often knows already. The statement form of `attempt` rejects a payload, so applets stored it in a variable they never read, or wrote a `match` with `Ok(_)`. How can a payload be discarded briefly while an error still propagates?
+- **Options:**
+  - (a) A discarding form, `attempt _ = c;`, written at the call.
+  - (b) Let the statement form `attempt c;` discard any payload.
+  - (c) Let a function mark its payload as droppable, so the statement form accepts it.
+- **Status:** resolved 2026-12-06 (D-460)
+- **Decision:** Option (a). attempt _ = c; propagates an error as attempt does and discards a payload on success; it is CE-OUT-4 for a call without a payload. Option (b) would discard payloads silently, which D-017 forbids; option (c) would hide the discard from the call site. Compiler-only: nothing is added to the VM.
+
+---
+
 ## Resolution log
 
 | Date | ID | Decision | Decided by | Spec changes |
@@ -968,3 +983,4 @@ This annex records every contradiction, gap and proposal-to-validate found while
 | 2026-11-19 | OI-57 | Compound assignment (D-457) | User | STM-25, STM-6, LEX-22 |
 | 2026-11-19 | OI-58 | Erasing a frame's locals on exit (D-458) | User | PLT-35; STM-23 note (Draft 0.2) |
 | 2026-11-19 | OI-59 | Session boundaries defined by the transport binding (D-459) | User | STA-4, STA-6, RTF-9, PLT-18, PLT-19, PLT-23; the handler renamed |
+| 2026-12-06 | OI-60 | Discarding the payload of an `attempt` (D-460) | User | OUT-9, OUT-10, OUT-22, STM-2; Annex A `AttemptDiscardStatement` |

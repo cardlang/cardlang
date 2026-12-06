@@ -1,0 +1,18 @@
+install
+power_on
+command 01 00        # four calls in a loop, each payload discarded
+expect ok 04
+command 01 01        # the first error propagates unchanged
+expect err app 7
+command 02 00        # an aggregate payload discarded
+expect ok 06
+command 02 01
+expect err app 7
+command 03 01        # else replaces the error
+expect err app 9
+command 03 00
+expect ok 09
+command 04 01        # inside a transaction the error aborts it: the count is rolled back
+expect err app 7
+command 04 00
+expect ok 0a

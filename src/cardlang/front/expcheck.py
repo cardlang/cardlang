@@ -399,10 +399,14 @@ class Checker:
                 if t != ("outcome", ret): raise CE("CE-EXP-1")
             p.expect(";"); return
         if v == "attempt":
-            p.take(); e = p_postfix(p, False)
+            p.take(); discard = p.peek() == "_"
+            if discard: p.take(); p.expect("=")
+            e = p_postfix(p, False)
             if p.peek() == "else": p.take(); p_postfix(p, False)
             t = self.synth(e, L)
-            if t != ("outcome", "none"): raise CE("CE-EXP-1")
+            if discard:
+                if not (isinstance(t, tuple) and t[0] == "outcome") or t[1] == "none": raise CE("CE-OUT-4")
+            elif t != ("outcome", "none"): raise CE("CE-EXP-1")
             p.expect(";"); return
         if v == "ignore":
             p.take(); e = p_postfix(p, False); self.synth(e, L); p.expect(";"); return

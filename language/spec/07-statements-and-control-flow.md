@@ -29,14 +29,15 @@ Statement           ::= VarStatement | AssignmentStatement | ExpressionStatement
                       | IfStatement | WhileStatement | ForStatement | MatchStatement
                       | BreakStatement | ContinueStatement | ReturnStatement | RequireStatement
                       | TransactionStatement | AbortStatement | WipeStatement | IgnoreStatement
+                      | AttemptDiscardStatement
 ExpressionStatement ::= Expression ';'
 ```
 
 **STM-1** A *block* is a brace-delimited sequence of statements. Every body is a block, and braces are always required, even around a single statement. That covers the bodies of functions, commands, `if`, `while`, `for` and `transaction`, and every match arm. CardLang has no `switch`, fall-through, `goto`, labelled loops or multi-level exits. `if` and `match` are statements; they produce no value.
 *Sources: D-106, D-343, D-344; DN §3.0, §3.6.*
 
-**STM-2** The only statement consisting of an expression is the `attempt` statement, `attempt call;`, defined in chapter 9. Any other expression used as a statement is **CE-STM-1**, for example `a + b;` or `x;`. A bare call `f();` discards an outcome, and chapter 9 rejects it.
-*Sources: D-433 (OI-33); DN §6.3.*
+**STM-2** The only statement consisting of an expression is the `attempt` statement, `attempt call;`, defined in chapter 9. Its discarding form, `attempt _ = call;`, is a statement of its own, also defined there. Any other expression used as a statement is **CE-STM-1**, for example `a + b;` or `x;`. A bare call `f();` discards an outcome, and chapter 9 rejects it.
+*Sources: D-433 (OI-33), D-460 (OI-60); DN §6.3.*
 
 **STM-3** A block is not itself a statement. A standalone `{ … }` among statements does not derive, so it is **CE-SYN-1**. Nested scopes come only from the bodies of control-flow statements and match arms.
 *Sources: D-434 (OI-34).*

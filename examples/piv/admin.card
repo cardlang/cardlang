@@ -91,8 +91,8 @@ function admin_authenticate(algorithm: u8, template: ref u8[], response: inout u
 // A.2, first step: a witness, the encryption of a fresh random block.
 function issue_witness(response: inout u8[]) -> u32 {
     var block: u8[AES_BLOCK];
-    var filled: u32 = attempt card.random.fill(inout admin_nonce);
-    filled = attempt card.crypto.encrypt(
+    attempt _ = card.random.fill(inout admin_nonce);
+    attempt _ = card.crypto.encrypt(
         KEY_ADMIN,
         CipherAlgorithm.AesCbcNoPadding,
         ref ZERO_IV,
@@ -105,7 +105,7 @@ function issue_witness(response: inout u8[]) -> u32 {
 
 // A.1, first step: a challenge in the clear.
 function issue_challenge(response: inout u8[]) -> u32 {
-    var filled: u32 = attempt card.random.fill(inout admin_nonce);
+    attempt _ = card.random.fill(inout admin_nonce);
     admin_step = STEP_CHALLENGE;
     return template16(TEMPLATE_CHALLENGE, ref admin_nonce, inout response);
 }
@@ -113,7 +113,7 @@ function issue_challenge(response: inout u8[]) -> u32 {
 // A.1, second step: the client encrypted the challenge; decrypt it and compare.
 function check_reply(reply: ref u8[]) -> u32 {
     var block: u8[AES_BLOCK];
-    var decrypted: u32 = attempt card.crypto.decrypt(
+    attempt _ = card.crypto.decrypt(
         KEY_ADMIN,
         CipherAlgorithm.AesCbcNoPadding,
         ref ZERO_IV,
@@ -140,7 +140,7 @@ function answer_challenge(witness: ref u8[], challenge: ref u8[], response: inou
     }
     attempt admin_succeed();
     var block: u8[AES_BLOCK];
-    var encrypted: u32 = attempt card.crypto.encrypt(
+    attempt _ = card.crypto.encrypt(
         KEY_ADMIN,
         CipherAlgorithm.AesCbcNoPadding,
         ref ZERO_IV,
