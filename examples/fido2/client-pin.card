@@ -27,7 +27,7 @@ const ANSWER_RETRIES: i32 = 3;
 // authenticatorClientPIN (0x06): the protocol and the subcommand, then the subcommand's work.
 function client_pin(params: ref u8[], response: inout u8[]) -> u32 {
     var positions: u32[CP_KEYS];
-    var end: u32 = attempt index_map(ref params, 0, inout positions);
+    attempt _ = index_map(ref params, 0, inout positions);
     require (positions[CP_PROTOCOL] != 0) and (positions[CP_SUBCOMMAND] != 0)
         else IsoError.CtapMissingParameter;
     var protocol: u32 = attempt read_protocol(ref params, positions[CP_PROTOCOL]);
@@ -70,7 +70,7 @@ function get_pin_retries(response: inout u8[]) -> u32 {
 // getKeyAgreement: {1: the key-agreement public key, alg -25}.
 function get_key_agreement(response: inout u8[]) -> u32 {
     var point: u8[POINT_LENGTH];
-    var result_length: u32 = attempt card.key.export_public(KA_KEY, inout point);
+    attempt _ = card.key.export_public(KA_KEY, inout point);
     var written: u32 = CTAP_BODY;
     written += attempt card.cbor.write_head(
         CborMajor.Map,

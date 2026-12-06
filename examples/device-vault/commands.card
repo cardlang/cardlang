@@ -82,7 +82,7 @@ function check_command_signature(payload: ref u8[], sequence: u32, der: ref u8[]
     var raw: u8[RAW_SIGNATURE_LENGTH];
     attempt raw_signature(ref der, inout raw);
     var point: u8[POINT_LENGTH];
-    var point_length: u32 = attempt card.key.export_public(DEVICE_KEY, inout point);
+    attempt _ = card.key.export_public(DEVICE_KEY, inout point);
     var number: u8[NUMBER_LENGTH] = encode_be(sequence);
     attempt card.crypto.begin_verify(
         COMMAND_CHECK,

@@ -63,7 +63,7 @@ Random bytes, and keys generated from them, come out differently on every real d
 ```cardlang
 command process(request: ref u8[], response: inout u8[]) -> u32 {
     var bytes: u8[4];
-    var filled: u32 = attempt card.random.fill(inout bytes);
+    attempt _ = card.random.fill(inout bytes);
     response[0..4] = bytes;
     return Ok(4);
 }

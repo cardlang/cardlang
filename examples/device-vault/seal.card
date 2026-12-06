@@ -45,7 +45,7 @@ function make_header(number: u32, mask: u32, header_end: u32, header: inout u8[]
 // Writes a blob to `out`: the header, a new random nonce, then the data's ciphertext and tag.
 function write_blob(header: ref u8[], data: ref u8[], out: inout u8[]) -> u32 {
     var nonce: u8[NONCE_LENGTH];
-    var filled: u32 = attempt card.random.fill(inout nonce);
+    attempt _ = card.random.fill(inout nonce);
     out[0..header.length] = header;
     var written: u32 = header.length;
     out[written..written + NONCE_LENGTH] = nonce;

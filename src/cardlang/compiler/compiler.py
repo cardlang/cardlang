@@ -540,6 +540,9 @@ class FuncGen:
             self.emit("ERR", *self.err_member(s[2])); self.place_label(ok)
         elif k == "attempt":
             self.call(s[1]); self.on_error(s[2])
+        elif k == "attempt_discard":                       # OUT-9: the payload is dropped on success
+            kind = self.call(s[1]); self.on_error(s[2])
+            if kind[0] == "scalar": self.emit("DROP")
         elif k == "ignore":
             kind = self.call(s[1])
             if kind[0] == "scalar": self.emit("DROP")

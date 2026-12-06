@@ -15,7 +15,7 @@ const MIN_IV_CIPHERTEXT: u32 = 32;
 // A fresh pinUvAuthToken: 32 random bytes, kept in session state (to encrypt it for the platform)
 // and as TOKEN_KEY (to verify pinUvAuthParam).
 function new_token() {
-    var result_length: u32 = attempt card.random.fill(inout token);
+    attempt _ = card.random.fill(inout token);
     ignore card.key.delete(TOKEN_KEY);
     attempt card.key.import(
         TOKEN_KEY,
@@ -86,15 +86,14 @@ function derive_shared_secret(protocol: u32, data: ref u8[], cose_at: u32) {
     var point: u8[POINT_LENGTH];
     attempt read_cose_point(ref data, cose_at, inout point);
     var z: u8[COORDINATE_LENGTH];
-    var result_length: u32 = attempt card.crypto.agree(KA_KEY, ref point, inout z)
-        else IsoError.CtapInvalidParameter;
+    attempt _ = card.crypto.agree(KA_KEY, ref point, inout z) else IsoError.CtapInvalidParameter;
     var hmac_part: u8[SECRET_HALF_LENGTH];
     var aes_part: u8[SECRET_HALF_LENGTH];
     if protocol == PROTOCOL_ONE {
-        result_length = attempt card.crypto.digest(DigestAlgorithm.Sha256, ref z, inout hmac_part);
+        attempt _ = card.crypto.digest(DigestAlgorithm.Sha256, ref z, inout hmac_part);
         aes_part = hmac_part;
     } else {
-        result_length = attempt card.crypto.derive(
+        attempt _ = card.crypto.derive(
             KdfAlgorithm.HkdfSha256,
             ref z,
             ref ZERO_SALT,
@@ -102,7 +101,7 @@ function derive_shared_secret(protocol: u32, data: ref u8[], cose_at: u32) {
             SECRET_HALF_LENGTH,
             inout hmac_part,
         );
-        result_length = attempt card.crypto.derive(
+        attempt _ = card.crypto.derive(
             KdfAlgorithm.HkdfSha256,
             ref z,
             ref ZERO_SALT,
@@ -128,12 +127,7 @@ function derive_shared_secret(protocol: u32, data: ref u8[], cose_at: u32) {
 // HMAC for protocol one, all 32 for protocol two. equal() is constant-time (PLT-31).
 function verify_param(protocol: u32, key: u32, message: ref u8[], param: ref u8[]) -> bool {
     var full: u8[SHA256_LENGTH];
-    var result_length: u32 = attempt card.crypto.mac(
-        key,
-        MacAlgorithm.HmacSha256,
-        ref message,
-        inout full,
-    );
+    attempt _ = card.crypto.mac(key, MacAlgorithm.HmacSha256, ref message, inout full);
     if protocol == PROTOCOL_ONE {
         return Ok(equal(ref param, ref full[0..SHORT_MAC_LENGTH]));
     }

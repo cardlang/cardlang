@@ -140,26 +140,31 @@ A call used as a statement on its own discards its outcome. That is **CE-OUT-1**
 **OUT-8** The operand of `attempt` must be a call that produces an outcome. That means a call to an ordinary function, a platform API, a `checked_*` intrinsic or `checked_convert`. Any other operand is **CE-OUT-4**, for example a variable, a direct-value intrinsic or a literal. EXP-51 governs where `attempt` may appear.
 *Sources: D-014, D-408 (OI-8); DN §6.3.*
 
-**OUT-9** `attempt` has two forms:
+```
+AttemptDiscardStatement ::= 'attempt' '_' '=' PostfixExpression ( 'else' PostfixExpression )? ';'
+```
+
+**OUT-9** `attempt` has three forms:
 
 - **Expression form.** `attempt c`, applied to a call producing `Outcome(T)`, is an expression that synthesizes exactly `T`. There is no conversion and no default value.
 - **Statement form.** `attempt c;` is allowed only when `c` produces `Outcome()`.
+- **Discarding form.** `attempt _ = c;` is allowed only when `c` produces `Outcome(T)` with a payload. It propagates an error as the other forms do, and discards the payload on success.
 
-Using the statement form with a call that has a payload is **CE-OUT-4**: a payload cannot be discarded silently. Using a call without a payload as an expression is also **CE-OUT-4**: it produces no value. To ignore a payload deliberately, use `Ok(_)` in a `match`.
-*Sources: D-017; DN §6.3.*
+Using the statement form with a call that has a payload is **CE-OUT-4**: a payload cannot be discarded silently. The `_` of the discarding form is how a payload is discarded deliberately; a `match` with `Ok(_)` also does it. Using a call without a payload as an expression, or in the discarding form, is also **CE-OUT-4**: it produces no value to use or discard.
+*Sources: D-017, D-460 (OI-60); DN §6.3.*
 
 **OUT-10** `attempt c` is evaluated as follows:
 
 1. Evaluate the call `c`.
-2. If its outcome is `Ok(v)`, the result of `attempt` is `v`, as an independent copy (FUN-17). For `Ok()`, the statement simply completes.
+2. If its outcome is `Ok(v)`, the result of `attempt` is `v`, as an independent copy (FUN-17). In the discarding form, `v` is discarded and the statement completes. For `Ok()`, the statement simply completes.
 3. If its outcome is `Err(e)`, the enclosing function or command immediately returns `Err(e)`. The category and code are unchanged. This happens whatever the enclosing function's payload type, and the rest of the enclosing expression and statement is not evaluated.
 
 `attempt` never catches traps. Inside a transaction opened in the same function, step 3 aborts the transaction instead of returning directly (TXN-18).
-*Sources: D-014, D-017, D-364; DN §6.3.*
+*Sources: D-014, D-017, D-364, D-460 (OI-60); DN §6.3.*
 
 ### Examples
 
-*Valid:* `attempt` as an initializer in a function with a different payload type, and the statement form for a call without a payload (DN §6.3). (conformance: `valid/out-004-attempt-forms.card`)
+*Valid:* `attempt` as an initializer in a function with a different payload type, the statement form for a call without a payload (DN §6.3), and the discarding form for a call with one. (conformance: `valid/out-004-attempt-forms.card`)
 
 ```text
 function read_value() -> u32 {
@@ -172,6 +177,7 @@ function authenticate() {
 
 function is_nonzero() -> bool {
     attempt authenticate();
+    attempt _ = read_value();
     var value: u32 = attempt read_value();
     return Ok(value != 0);
 }
@@ -193,6 +199,8 @@ function narrow(incoming: u16) -> u8 {
 | `var copy: u32 = attempt value;` with `value` a variable | `invalid/out-110-attempt-non-call.card` |
 | `attempt read_value();` where `read_value` returns `u32` | `invalid/out-111-attempt-statement-with-payload.card` |
 | `var result: u32 = attempt authenticate();` where `authenticate` has no payload | `invalid/out-112-attempt-expression-no-payload.card` |
+| `attempt _ = authenticate();` where `authenticate` has no payload | `invalid/out-134-attempt-discard-no-payload.card` |
+| `attempt _ = value;` with `value` a variable | `invalid/out-135-attempt-discard-non-call.card` |
 
 ## 9.5 Outcome `match` and error bindings
 
@@ -361,14 +369,14 @@ function add_to_total(amount: u32) -> bool {
 - **`CardError`.** `Err(CardError(name))` is **CE-OUT-5**.
 *Sources: D-454 (OI-54).*
 
-**OUT-22** `attempt c else M`, where `M` is a qualified member of the application's error set, is `attempt c` (OUT-9, OUT-10) with one difference: when `c` produces `Err` of any kind, the enclosing function or command returns `Err(M)` instead of the original error. Lexically inside a transaction, it aborts with `Err(M)` instead (TXN-18). It has the expression and the statement forms of `attempt`.
+**OUT-22** `attempt c else M`, where `M` is a qualified member of the application's error set, is `attempt c` (OUT-9, OUT-10) with one difference: when `c` produces `Err` of any kind, the enclosing function or command returns `Err(M)` instead of the original error. Lexically inside a transaction, it aborts with `Err(M)` instead (TXN-18). It has all three forms of `attempt`.
 
 - **The operand.** An operand `M` that is not such a member, including a `CardError` member, is **CE-OUT-3**.
 - **Traps** are never caught.
 - **Parsing.** The `else` belongs to the nearest `attempt`. To use `attempt` inside the condition of a `require`, parenthesize it: `require (attempt ready()) else E.M;`.
-*Sources: D-455 (OI-55).*
+*Sources: D-455 (OI-55), D-460 (OI-60).*
 
-*Valid:* an `Err(Set(code))` arm that translates application errors, and `attempt … else` in both forms. (conformance: `valid/out-010-error-codes-and-mapping.card`)
+*Valid:* an `Err(Set(code))` arm that translates application errors, and `attempt … else` in all three forms. (conformance: `valid/out-010-error-codes-and-mapping.card`)
 
 *Invalid:* `Err(CardError(code))`. **CE-OUT-5**. (conformance: `invalid/out-132-card-error-set-pattern.card`)
 

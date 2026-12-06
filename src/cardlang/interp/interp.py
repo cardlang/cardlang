@@ -702,7 +702,7 @@ class Card:
         elif k.startswith("return"): raise Ret(self.outcome_of_return(s, env))
         elif k == "require":
             if not self.eval(s[1], env, "bool"): raise Ret(("err", self.eval(s[2], env)))
-        elif k == "attempt":
+        elif k in ("attempt", "attempt_discard"):             # OUT-9: a discarded payload is simply not used
             out = self.eval(s[1], env)
             if out[0] == "err": raise Ret(("err", self.eval(s[2], env)) if s[2] is not None else out)
         elif k == "ignore":                                    # STM-24

@@ -2,7 +2,7 @@
 // source: D-454, D-455
 // kind: fragment
 // expect: ok
-// note: An Err(Set(code)) arm, and attempt-else in both forms.
+// note: An Err(Set(code)) arm, and attempt-else in all three forms.
 errors AppError {
     Alpha = 1;
     Beta = 2;
@@ -30,5 +30,6 @@ function check() -> u32 {
     }
     var value: u32 = attempt get() else AppError.Alpha;
     attempt act() else AppError.Beta;
+    attempt _ = get() else AppError.Beta;
     return Ok(value);
 }

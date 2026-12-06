@@ -33,7 +33,7 @@ const MAX_READ_MESSAGE: u32 = READ_VALUE_AT + PCR_LENGTH + MAX_NONCE + NUMBER_LE
 // getPublicKey: {1: the 65-byte point}.
 function get_public_key(response: inout u8[]) -> u32 {
     var point: u8[POINT_LENGTH];
-    var point_length: u32 = attempt card.key.export_public(DEVICE_KEY, inout point);
+    attempt _ = card.key.export_public(DEVICE_KEY, inout point);
     require response.length >= PUBLIC_KEY_RESPONSE_SIZE else VaultError.ResponseTooSmall;
     var written: u32 = attempt write_map(1, inout response[0..response.length]);
     written += attempt write_bytes(
@@ -56,7 +56,7 @@ function sign(request: ref u8[], positions: ref u32[], response: inout u8[]) -> 
     require response.length >= SIGN_RESPONSE_SIZE else VaultError.ResponseTooSmall;
     var next: u32 = attempt next_signature();
     var raw: u8[RAW_SIGNATURE_LENGTH];
-    var raw_length: u32 = attempt card.crypto.sign_digest(
+    attempt _ = card.crypto.sign_digest(
         DEVICE_KEY,
         SignatureAlgorithm.EcdsaP256Sha256,
         ref request[digest.start..digest.start + DIGEST_LENGTH],
@@ -149,7 +149,7 @@ function next_signature() -> u32 {
 // Signs a message with the device key, and writes the signature in DER to `out`; its length.
 function sign_der(message: ref u8[], out: inout u8[]) -> u32 {
     var raw: u8[RAW_SIGNATURE_LENGTH];
-    var raw_length: u32 = attempt card.crypto.sign(
+    attempt _ = card.crypto.sign(
         DEVICE_KEY,
         SignatureAlgorithm.EcdsaP256Sha256,
         ref message,

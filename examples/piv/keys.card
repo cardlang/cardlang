@@ -155,7 +155,7 @@ function agree(key: u32, point: ref u8[], response: inout u8[]) -> u32 {
 // VERIFY before it.
 function sign(key: u32, digest: ref u8[], response: inout u8[]) -> u32 {
     var raw: u8[RAW_SIGNATURE_LENGTH];
-    var raw_length: u32 = attempt card.crypto.sign_digest(
+    attempt _ = card.crypto.sign_digest(
         key,
         SignatureAlgorithm.EcdsaP256Sha256,
         ref digest,

@@ -1,0 +1,13 @@
+// rule: OUT-9
+// source: D-460
+// kind: fragment
+// expect: compile-error CE-OUT-4
+// note: The discarding form with a call that has no payload.
+function authenticate() {
+    return Ok();
+}
+
+function check() {
+    attempt _ = authenticate();
+    return Ok();
+}

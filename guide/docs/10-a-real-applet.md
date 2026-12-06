@@ -66,7 +66,7 @@ Everywhere else, the applet uses its errors as [chapter 5](05-outcomes.md) descr
 // authenticatorGetAssertion (0x02).
 function get_assertion(params: ref u8[], response: inout u8[]) -> u32 {
     var positions: u32[GA_KEYS];
-    var end: u32 = attempt index_map(ref params, 0, inout positions);
+    attempt _ = index_map(ref params, 0, inout positions);
     require (positions[GA_RP_ID] != 0) and (positions[GA_CLIENT_DATA_HASH] != 0)
         else IsoError.CtapMissingParameter;
     var rp_id: Span = attempt read_string(ref params, positions[GA_RP_ID], CborMajor.Text);
@@ -107,7 +107,7 @@ function answer_assertion(
     var loaded: bool = attempt load_credential_key(ref rp_hash, ref credential_id[0..NONCE_LENGTH]);
     require loaded else IsoError.CtapOther;
     var raw: u8[RAW_SIGNATURE_LENGTH];
-    var result_length: u32 = attempt card.crypto.sign(
+    attempt _ = card.crypto.sign(
         TEMP_KEY,
         SignatureAlgorithm.EcdsaP256Sha256,
         ref signed,
@@ -151,12 +151,7 @@ function load_credential_key(rp_hash: ref u8[], nonce: ref u8[]) -> bool {
     material[0..SHA256_LENGTH] = rp_hash;
     material[SHA256_LENGTH..MATERIAL_LENGTH] = nonce;
     var derived: u8[SHA256_LENGTH];
-    var mac_length: u32 = attempt card.crypto.mac(
-        DERIVE_KEY,
-        MacAlgorithm.HmacSha256,
-        ref material,
-        inout derived,
-    );
+    attempt _ = card.crypto.mac(DERIVE_KEY, MacAlgorithm.HmacSha256, ref material, inout derived);
     match card.key.import(
         TEMP_KEY,
         KeySpec { type: KeyType.EcP256Private, storage: KeyStorage.Command },
@@ -191,9 +186,8 @@ What happens next depends on the command. When it's making a credential, the aut
 function new_credential(rp_hash: ref u8[], credential_id: inout u8[], point: inout u8[]) {
     var loaded: bool = false;
     var draws: u32 = 0;
-    var result_length: u32 = 0;
     while (not loaded) and (draws < MAX_NONCE_DRAWS) {
-        result_length = attempt card.random.fill(inout credential_id[0..NONCE_LENGTH]);
+        attempt _ = card.random.fill(inout credential_id[0..NONCE_LENGTH]);
         loaded = attempt load_credential_key(ref rp_hash, ref credential_id[0..NONCE_LENGTH]);
         draws += 1;
     }
@@ -203,7 +197,7 @@ function new_credential(rp_hash: ref u8[], credential_id: inout u8[], point: ino
         ref credential_id[0..NONCE_LENGTH],
         inout credential_id[NONCE_LENGTH..CREDENTIAL_ID_LENGTH],
     );
-    result_length = attempt card.key.export_public(TEMP_KEY, inout point);
+    attempt _ = card.key.export_public(TEMP_KEY, inout point);
     return Ok();
 }
 ```
