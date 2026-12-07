@@ -1,16 +1,25 @@
-"""The host side of the TF-M bridge (vm/tfm/): QEMU's MPS2 AN521 running TF-M with the CARDLANG partition, and the
-frames of vm/tfm/include/cardlang_tfm.h over its UART.
+"""The host side of the TF-M bridge (vm/tfm/): TF-M with the CARDLANG partition, on QEMU's MPS2 AN521 or on a board, and
+the frames of vm/tfm/include/cardlang_tfm.h over its UART.
 
-Standard library only. QEMU's UART is its standard input and output, where TF-M's boot log comes first; frames open
-with two magic bytes, so everything else is skipped.
+The bridge is reached one of three ways:
+- **QEMU, through its standard input and output** (the default), where its UART is. Standard library only.
+- **QEMU, through a serial port:** with CARDLANG_TFM_TRANSPORT=serial, QEMU's UART is a TCP port, read and written
+  through pyserial as a board's serial port is. That's the path a board takes, checked on QEMU.
+- **A board:** CARDLANG_TFM_PORT names its serial port (COM5, /dev/ttyACM0), at CARDLANG_TFM_BAUD bauds, 115200 by
+  default, and CARDLANG_TFM_RESET the command that restarts it, such as its debug probe's. The firmware is on the board
+  already, so the images a check names aren't used, and a flash file can't be.
+
+TF-M's boot log comes first on the UART; frames open with two magic bytes, so everything else is skipped.
 """
 import json
 import os
 import queue
+import shlex
 import socket
 import struct
 import subprocess
 import threading
+import time
 
 MAGIC = b"\xC1\x1A"
 READY = b"ready"
@@ -19,6 +28,8 @@ HELLO = b"CardLang partition: "
 QEMU_ADDR = 0x10080000                   # the primary slot, where BL2 finds the signed image
 FLASH_ADDR = 0x1030B000                  # CARDLANG_FLASH's region on AN521: after the platform's NV counters
 FLASH_SIZE = 32 * 4096
+SERIAL_POLL = 0.2                        # seconds a serial read waits for a first byte
+DEFAULT_BAUD = 115200
 
 
 class BridgeError(Exception):
@@ -30,31 +41,82 @@ class Restarted(BridgeError):
 
 
 class Bridge:
-    """QEMU with TF-M and the bridge, from bl2.axf and tfm_s_ns_signed.bin."""
+    """TF-M and the bridge: on QEMU, from bl2.axf and tfm_s_ns_signed.bin, or on a board (the module's docstring)."""
 
     def __init__(self, bl2, image, qemu="qemu-system-arm", timeout=60.0, flash=None):
         """flash, if given, is a file with the contents of CARDLANG_FLASH's region. Otherwise it reads as zero."""
         self.timeout = timeout
-        self.log = bytearray()               # everything QEMU wrote that wasn't a frame
+        self.log = bytearray()               # everything the UART carried that wasn't a frame
+        self.bytes = queue.Queue()
+        self.proc = self.port = self.qmp = self.control = None
+        self.reset = None
+        try:
+            board = os.environ.get("CARDLANG_TFM_PORT")
+            if board:
+                self._open_board(board, flash)
+            else:
+                self._start_qemu(bl2, image, qemu, flash, os.environ.get("CARDLANG_TFM_TRANSPORT") == "serial")
+            self._ready()
+        except BaseException:
+            self.close()
+            raise
+
+    # ---- starting
+    def _start_qemu(self, bl2, image, qemu, flash, serial):
         control = socket.create_server(("127.0.0.1", 0))       # QEMU connects to it, for restart()
+        if serial:
+            with socket.create_server(("127.0.0.1", 0)) as free:
+                uart = free.getsockname()[1]
+            uart_option = f"tcp:127.0.0.1:{uart},server=on,wait=on"
+        else:
+            uart_option = "stdio"
+        pipe = subprocess.DEVNULL if serial else subprocess.PIPE
         self.proc = subprocess.Popen(
             [qemu, "-M", "mps2-an521", "-kernel", os.fspath(bl2),
              "-device", f"loader,file={os.fspath(image)},addr={QEMU_ADDR:#x}",
              *(["-device", f"loader,file={os.fspath(flash)},addr={FLASH_ADDR:#x},force-raw=on"] if flash else []),
-             "-display", "none", "-monitor", "none", "-serial", "stdio",
+             "-display", "none", "-monitor", "none", "-serial", uart_option,
              "-qmp", f"tcp:127.0.0.1:{control.getsockname()[1]}"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        self.bytes = queue.Queue()
-        threading.Thread(target=self._pump, daemon=True).start()
+            stdin=pipe, stdout=pipe, stderr=subprocess.DEVNULL)
+        if serial:                            # QEMU waits for the UART's connection before it runs
+            self._open_serial(f"socket://127.0.0.1:{uart}", DEFAULT_BAUD)
+        else:
+            threading.Thread(target=self._pump_pipe, daemon=True).start()
         with control:
-            control.settimeout(timeout)
+            control.settimeout(self.timeout)
             self.control = control.accept()[0]
-        self.control.settimeout(timeout)
+        self.control.settimeout(self.timeout)
         self.qmp = self.control.makefile("rw", encoding="utf-8", newline="\n")
         self.qmp.readline()                  # QEMU's greeting
         self._command("qmp_capabilities")
-        self._ready()
 
+    def _open_board(self, port, flash):
+        if flash:
+            raise BridgeError("a board's flash can't be given as a file")
+        self.reset = os.environ.get("CARDLANG_TFM_RESET")
+        if not self.reset:
+            raise BridgeError("CARDLANG_TFM_RESET must name the command that restarts the board")
+        self._open_serial(port, int(os.environ.get("CARDLANG_TFM_BAUD") or DEFAULT_BAUD))
+        self._reset_board()                  # so that the bridge's first frame is read, not missed
+
+    def _open_serial(self, url, baud):
+        import serial
+        deadline = time.monotonic() + self.timeout
+        while True:
+            try:
+                self.port = serial.serial_for_url(url, baudrate=baud, timeout=SERIAL_POLL)
+                break
+            except (serial.SerialException, OSError):
+                if time.monotonic() > deadline:
+                    raise BridgeError(f"can't open the serial port {url}") from None
+                time.sleep(0.05)
+        threading.Thread(target=self._pump_serial, daemon=True).start()
+
+    def _reset_board(self):
+        if subprocess.run(shlex.split(self.reset), stdout=subprocess.DEVNULL).returncode != 0:
+            raise BridgeError(f"the board's restart command failed: {self.reset}")
+
+    # ---- QEMU's control
     def _command(self, name):
         """One command of QEMU's own protocol (QMP). Events that come before its answer are skipped."""
         self.qmp.write(json.dumps({"execute": name}) + "\n")
@@ -75,12 +137,16 @@ class Bridge:
             raise BridgeError(f"the bridge didn't start: status {status}, {payload!r}")
 
     def restart(self):
-        """Reset the machine and wait for the bridge. The flash, which QEMU keeps in memory, stays as it is, unless it
-        was given as a file: QEMU writes that file again at each reset."""
-        self._command("system_reset")
+        """Restart the device and wait for the bridge. On QEMU, the flash, which QEMU keeps in memory, stays as it is,
+        unless it was given as a file: QEMU writes that file again at each reset."""
+        if self.reset:
+            self._reset_board()
+        else:
+            self._command("system_reset")
         self._ready()
 
-    def _pump(self):
+    # ---- the UART
+    def _pump_pipe(self):
         while True:
             b = self.proc.stdout.read1(4096)
             if not b:
@@ -89,13 +155,35 @@ class Bridge:
             for x in b:
                 self.bytes.put(x)
 
+    def _pump_serial(self):
+        import serial
+        while True:
+            try:
+                b = self.port.read(self.port.in_waiting or 1)
+            except (serial.SerialException, OSError, TypeError, AttributeError):
+                self.bytes.put(None)         # closed, or the other end went away
+                return
+            if not b and self.proc is not None and self.proc.poll() is not None:
+                self.bytes.put(None)
+                return
+            for x in b:
+                self.bytes.put(x)
+
+    def _write(self, data):
+        if self.port is not None:
+            self.port.write(data)
+            self.port.flush()
+        else:
+            self.proc.stdin.write(data)
+            self.proc.stdin.flush()
+
     def _byte(self):
         try:
             b = self.bytes.get(timeout=self.timeout)
         except queue.Empty:
-            raise BridgeError("no answer from QEMU; its output so far:\n" + self.log.decode(errors="replace")) from None
+            raise BridgeError("no answer from the bridge; the UART so far:\n" + self.log.decode(errors="replace")) from None
         if b is None:
-            raise BridgeError("QEMU stopped; its output:\n" + self.log.decode(errors="replace"))
+            raise BridgeError("the UART closed; what it carried:\n" + self.log.decode(errors="replace"))
         return b
 
     def _read(self, n):
@@ -115,8 +203,7 @@ class Bridge:
 
     def call_full(self, op, request=b""):
         """One call to the partition: (the psa_status_t, the response, the VM's result)."""
-        self.proc.stdin.write(MAGIC + struct.pack(">BH", op, len(request)) + request)
-        self.proc.stdin.flush()
+        self._write(MAGIC + struct.pack(">BH", op, len(request)) + request)
         answer = self._frame()
         if answer == (0, READY, b""):        # no call answers this
             raise Restarted(f"the device restarted during call {op}")
@@ -128,11 +215,16 @@ class Bridge:
         return status, response
 
     def close(self):
-        if self.proc.poll() is None:
-            self.proc.kill()
-        self.proc.wait()
-        self.qmp.close()
-        self.control.close()
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                self.proc.kill()
+            self.proc.wait()
+        if self.port is not None:
+            self.port.close()
+        if self.qmp is not None:
+            self.qmp.close()
+        if self.control is not None:
+            self.control.close()
 
     def __enter__(self):
         return self
