@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds TF-M with the CARDLANG partition, and the non-secure bridge, for QEMU's MPS2 AN521.
+# Builds TF-M with the CARDLANG partition, and the non-secure bridge, for QEMU's MPS2 AN521 or the nRF54L15-DK.
 #
 #   TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> [CARDLANG_TFM_IMAGES="<a.clvm>;<b.clvm>"] \
 #       vm/tfm/build.sh [<build folder>]
@@ -8,6 +8,14 @@
 # makes a build for the test harness, with calls that a product must not have (vm/tfm/README.md). CARDLANG_TFM_BUILD_TYPE is
 # CMake's build type, Release by default; MinSizeRel makes the smallest firmware. CARDLANG_TFM_OVERWRITE=ON makes the
 # journal's region act as overwrite memory, as RRAM and MRAM, written in 16-byte lines and never erased.
+#
+# CARDLANG_TFM_PLATFORM chooses the platform: an521, the default, or nrf54l15 for Nordic's nRF54L15-DK. For the nRF54L15,
+# TF-M 2.3.1 needs three things it doesn't do itself: Nordic's HAL at nrfx-4.2.1, since the nrfx-4.0.1 it pins lacks the
+# KMU driver its platform builds; no BL2, which its platform turns off; and a non-secure platform file of ours
+# (platforms/nrf54l15dk/), which it doesn't install. That folder also gives the secure side 192 KiB of the 256 KiB of
+# RAM, where the platform gives it half, since the test build needs more. Its RRAM is overwrite memory, so CARDLANG_TFM_OVERWRITE is on by
+# default there. Every byte of the RRAM belongs to an area of the platform's, so the journal's region is the last
+# 128 KiB of the secure image's area, which the image must not reach: the script checks it.
 #
 # A panic must restart the device, not halt it, because that's how the partition ends after a fatal failure. TF-M's Debug
 # build type would halt, so the option is set here.
@@ -22,8 +30,20 @@ here=$(cd "$(dirname "$0")" && pwd)
 : "${TFM_TESTS_PATH:?set TFM_TESTS_PATH to a tf-m-tests checkout}"
 out=$(mkdir -p "${1:-$here/build}" && cd "${1:-$here/build}" && pwd)
 
+platform=${CARDLANG_TFM_PLATFORM:-an521}
+case "$platform" in
+    an521) platform_options=(-DTFM_PLATFORM=arm/mps2/an521) ;;
+    nrf54l15)
+        journal_region=0x60000
+        platform_options=(-DTFM_PLATFORM=nordic_nrf/nrf54l15dk_nrf54l15_cpuapp -DHAL_NORDIC_VERSION=nrfx-4.2.1
+            -DCARDLANG_TFM_FLASH_OFFSET=$journal_region)
+        : "${CARDLANG_TFM_OVERWRITE:=ON}"
+        ;;
+    *) echo "CARDLANG_TFM_PLATFORM is an521 or nrf54l15, not $platform" >&2; exit 1 ;;
+esac
+
 cmake -S "$TFM_PATH" -B "$out/spe" -G Ninja \
-    -DTFM_PLATFORM=arm/mps2/an521 \
+    "${platform_options[@]}" \
     -DTFM_TOOLCHAIN_FILE="$TFM_PATH/toolchain_GNUARM.cmake" \
     -DCMAKE_BUILD_TYPE="${CARDLANG_TFM_BUILD_TYPE:-Release}" \
     -DTFM_ISOLATION_LEVEL=2 \
@@ -37,6 +57,15 @@ cmake -S "$TFM_PATH" -B "$out/spe" -G Ninja \
     -DCARDLANG_TFM_OVERWRITE="${CARDLANG_TFM_OVERWRITE:-OFF}" \
     -DCONFIG_TFM_SOURCE_PATH="$TFM_PATH"
 cmake --build "$out/spe" -- install
+if [ "$platform" = nrf54l15 ]; then
+    if [ "$(stat -c %s "$out/spe/bin/tfm_s.bin")" -gt $((journal_region)) ]; then
+        echo "the secure image reaches the journal's region at $journal_region" >&2
+        exit 1
+    fi
+    cp "$here/platforms/nrf54l15dk/ns/CMakeLists.txt" "$out/spe/api_ns/platform/CMakeLists.txt"
+    mkdir -p "$out/spe/api_ns/platform/cardlang"
+    cp "$here/platforms/nrf54l15dk/include/region_defs.h" "$out/spe/api_ns/platform/cardlang/"
+fi
 
 # TF-M's signing rules depend on the non-secure image only for their order, so a rebuild wouldn't sign it again:
 # without the signed images, it does.

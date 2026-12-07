@@ -1,6 +1,6 @@
 # VM13: CardLang on a real board, the FRDM-MCXN947
 
-**Status: planned on 2026-12-06.** The user chose the board the same day: NXP's MCX N947, on the FRDM-MCXN947.
+**Status: replaced by VM15 on 2026-12-06,** after step 2: the FRDM-MCXN947 was out of stock everywhere, and the user ordered an nRF54L15-DK. Planned the same day, when the user chose NXP's MCX N947.
 
 ## 1. The goal
 

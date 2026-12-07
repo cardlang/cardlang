@@ -32,6 +32,7 @@ target_include_directories(tfm_partitions
 target_compile_definitions(tfm_psa_rot_partition_cardlang_flash
     PRIVATE
         $<$<BOOL:${CARDLANG_TFM_OVERWRITE}>:CARDLANG_FLASH_OVERWRITE>
+        $<$<BOOL:${CARDLANG_TFM_FLASH_OFFSET}>:CARDLANG_FLASH_OFFSET=${CARDLANG_TFM_FLASH_OFFSET}>
 )
 
 target_link_libraries(tfm_psa_rot_partition_cardlang_flash

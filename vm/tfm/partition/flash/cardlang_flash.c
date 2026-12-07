@@ -3,7 +3,8 @@
  * CARDLANG partition alone (cardlang_tfm.h).
  *
  * The region follows the platform's own areas in its flash_layout.h, unless the build names one with
- * CARDLANG_FLASH_OFFSET and CARDLANG_FLASH_SECTORS.
+ * CARDLANG_FLASH_OFFSET and CARDLANG_FLASH_SECTORS, as for the nRF54L15, whose non-secure image follows those areas.
+ * The flash driver is the platform's FLASH_DEV_NAME, or the one its internal trusted storage uses.
  *
  * The region is flash, erase memory to the journal (vm/journal.md JNL-1). With CARDLANG_FLASH_OVERWRITE, it acts as
  * overwrite memory instead, written in lines of CARDLANG_FLASH_LINE bytes and never erased, as RRAM and MRAM are. That
@@ -22,6 +23,9 @@
 #include "cardlang_tfm.h"
 
 #define SECTOR FLASH_AREA_IMAGE_SECTOR_SIZE
+#ifndef FLASH_DEV_NAME
+#define FLASH_DEV_NAME TFM_HAL_ITS_FLASH_DRIVER
+#endif
 #ifndef CARDLANG_FLASH_OFFSET
 #define CARDLANG_FLASH_OFFSET (FLASH_OTP_NV_COUNTERS_AREA_OFFSET + FLASH_OTP_NV_COUNTERS_AREA_SIZE)
 #endif
