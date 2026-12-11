@@ -219,6 +219,25 @@ def cred_protect_checks(s, mc, rp, cdh):
     check("an unknown extension is ignored: no ED flag", st == 0 and not att[2][32] & 0x80, hex(st))
 
 
+def resident_checks(mc):
+    """Discoverable credentials (CTAP 2.1 §6.1.2): keeping them, a full store, power cycles and reset."""
+    s = Session()
+    def make(user_id):
+        return s.ctap(0x01, {**mc, 3: {"id": user_id, "name": "user"}, 7: {"rk": True}})[0]
+    check("rk: a discoverable credential is made", make(b"\x01") == 0)
+    check("rk: a user ID of 65 bytes: invalid length (0x03)", make(bytes(65)) == 0x03)
+    statuses = [make(bytes([i])) for i in range(2, 17)]
+    check("rk: 16 discoverable credentials fit", all(st == 0 for st in statuses), str(statuses))
+    check("rk: a 17th: key store full (0x28)", make(b"\x11") == 0x28)
+    check("rk: the same RP and user again replaces its own credential", make(b"\x05") == 0)
+    st, _ = s.ctap(0x01, mc)
+    check("rk: a non-resident credential is made when the store is full", st == 0, hex(st))
+    s.card.reset(); s.card.session_start()
+    check("rk: the store is still full after a power cycle", make(b"\x12") == 0x28)
+    st, _ = s.ctap(0x07)
+    check("rk: authenticatorReset empties the store", st == 0 and make(b"\x12") == 0, hex(st))
+
+
 def check(name, cond, detail=""):
     results.append(cond); print(("PASS " if cond else "FAIL ") + name + ("" if cond else " | " + detail))
 
@@ -230,7 +249,7 @@ def main():
     st, info = s.ctap(0x04)
     check("getInfo", st == 0 and info[1] == ["FIDO_2_0"] and info[2] == ["credProtect"]
           and info[3] == b"CardLangExample1"
-          and info[4] == {"rk": False, "up": True, "plat": False, "clientPin": False} and info[5] == 1280
+          and info[4] == {"rk": True, "up": True, "plat": False, "clientPin": False} and info[5] == 1280
           and info[6] == [2, 1], str(info))
 
     rp, cdh = "webauthn.io", hashlib.sha256(b"client data").digest()
@@ -272,7 +291,7 @@ def main():
     st, _ = s.ctap(0x01, {**mc, 4: [{"alg": -257, "type": "public-key"}]})
     check("makeCredential without ES256: unsupported algorithm (0x26)", st == 0x26, hex(st))
     st, _ = s.ctap(0x01, {**mc, 7: {"rk": True}})
-    check("makeCredential with rk: unsupported option (0x2B)", st == 0x2B, hex(st))
+    check("makeCredential with rk: a discoverable credential", st == 0, hex(st))
     st, _ = s.ctap(0x01, {1: cdh})
     check("makeCredential without rp: missing parameter (0x14)", st == 0x14, hex(st))
     # Fields of the wrong type, or required ones missing: missing parameter (0x14) or unexpected
@@ -305,6 +324,7 @@ def main():
     st, _ = s.ctap(0x02, {1: rp, 2: cdh, 3: [{"id": cred, "type": "other"}, *allow]})
     check("getAssertion: an allowList entry of an unknown type is skipped", st == 0, hex(st))
     cred_protect_checks(s, mc, rp, cdh)
+    resident_checks(mc)
     out = s.card.command(list(b"\x80\x10\x00\x00\x01" + bytes.fromhex("a1011805")), 1280)
     check("non-canonical CBOR: invalid CBOR (0x12)", out[0] == "ok" and out[1] == [0x12], str(out))
     st, _ = s.ctap(0x99)

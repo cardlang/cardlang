@@ -4,6 +4,7 @@
     "constants.card",
     "cbor.card",
     "credentials.card",
+    "residents.card",
     "pin.card",
     "pin-store.card",
     "client-pin.card",

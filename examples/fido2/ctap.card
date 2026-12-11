@@ -90,7 +90,8 @@ function ctap(message: ref u8[], response: inout u8[]) -> u32 {
 }
 
 // authenticatorGetInfo (0x04):
-// {1: ["FIDO_2_0"], 3: AAGUID, 4: {"rk": false, "up": true, "plat": false, "clientPin": pin_set},
+// {1: ["FIDO_2_0"], 2: ["credProtect"], 3: AAGUID,
+// 4: {"rk": true, "up": true, "plat": false, "clientPin": pin_set},
 // 5: 1280, 6: [2, 1]}
 function get_info(response: inout u8[]) -> u32 {
     response[0] = CTAP_SUCCESS;
@@ -131,7 +132,7 @@ function write_info_identity(out: inout u8[]) -> u32 {
     return Ok(written);
 }
 
-// getInfo's options: 4: {"rk": false, "up": true, "plat": false, "clientPin": pin_set}.
+// getInfo's options: 4: {"rk": true, "up": true, "plat": false, "clientPin": pin_set}.
 function write_info_options(out: inout u8[]) -> u32 {
     var written: u32 = attempt card.cbor.write_int(INFO_OPTIONS, inout out[0..out.length]);
     written += attempt card.cbor.write_head(
@@ -144,7 +145,7 @@ function write_info_options(out: inout u8[]) -> u32 {
         ref KEY_RK,
         inout out[written..out.length],
     );
-    written += attempt card.cbor.write_bool(false, inout out[written..out.length]);
+    written += attempt card.cbor.write_bool(true, inout out[written..out.length]);
     written += attempt card.cbor.write_string(
         CborMajor.Text,
         ref KEY_UP,
@@ -181,7 +182,8 @@ function write_info_limits(out: inout u8[]) -> u32 {
     return Ok(written);
 }
 
-// authenticatorReset (0x07): new HMAC keys invalidate every credential issued so far.
+// authenticatorReset (0x07): new HMAC keys invalidate every credential issued so far, and the
+// discoverable credentials' slots are emptied.
 function reset_authenticator(response: inout u8[]) -> u32 {
     transaction {
         attempt card.key.delete(MAC_KEY);
@@ -195,6 +197,7 @@ function reset_authenticator(response: inout u8[]) -> u32 {
             KeySpec { type: KeyType.Hmac256, storage: KeyStorage.Persistent },
         );
         sign_count = 0;
+        attempt forget_residents();
         pin_set = false;
         pin_retries = PIN_RETRIES;
         wipe pin_hash;

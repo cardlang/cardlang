@@ -12,10 +12,12 @@ A FIDO2 authenticator for CTAP 2.0 over NFC, written in CardLang against the Bas
   - `authenticatorReset`.
 - **PIN/UV auth protocols two and one,** with PIN-based user verification in `makeCredential` and `getAssertion`.
 - **Non-resident credentials.** The credential ID is a nonce and a MAC, and the credential's private key is derived from it, so nothing is stored per credential.
+- **The credProtect extension** (CTAP 2.1), levels 1 to 3. The level is part of the credential ID, under its MAC; a level-3 credential is found only with user verification.
+- **Discoverable (resident) credentials:** `rk: true` keeps the credential in one of 16 slots, with the user's ID (at most 64 bytes) and their name and display name, cut to 64 bytes. A new credential for the same website and user ID takes the old one's slot; with every slot taken, `makeCredential` answers `CTAP2_ERR_KEY_STORE_FULL`. `authenticatorReset` empties the slots.
 - **SELECT** returns the version string, `FIDO_2_0`.
 
 **Left out:**
-- resident (discoverable) credentials: `rk: true` is refused with `CTAP2_ERR_UNSUPPORTED_OPTION`;
+- `getAssertion` without an allowList, and `authenticatorGetNextAssertion`: discoverable credentials are kept, but only found through an allowList;
 - attestation with a certificate (*basic* attestation), which would need an attestation key and its certificate chain;
 - CTAP 2.1 additions, such as credential management and `authenticatorSelection`;
 - CTAP1/U2F;
@@ -42,6 +44,7 @@ In the order of `cardlang.json`:
 | `constants.card` | Constants, the error set, persistent and session state, the AAGUID and `getInfo`'s fixed parts |
 | `cbor.card` | Reading and writing the CTAP CBOR structures, using `card.cbor` |
 | `credentials.card` | Non-resident credentials: making and checking credential IDs, and deriving their keys |
+| `residents.card` | Discoverable credentials: their slots, keeping them, and emptying them at reset |
 | `pin.card` | The PIN/UV auth protocols: the token, the shared secret, and the checks of `pinUvAuthParam` |
 | `pin-store.card` | The PIN itself: its counters, its checks, and storing a new one |
 | `client-pin.card` | `authenticatorClientPIN` and its subcommands |

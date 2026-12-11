@@ -87,6 +87,7 @@ errors IsoError {
     CtapMissingParameter = 0x9114;
     CtapCredentialExcluded = 0x9119;
     CtapUnsupportedAlgorithm = 0x9126;
+    CtapKeyStoreFull = 0x9128;
     CtapUnsupportedOption = 0x912B;
     CtapInvalidOption = 0x912C;
     CtapNoCredentials = 0x912E;
