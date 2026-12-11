@@ -1,0 +1,64 @@
+# WP17: FIDO2 resident keys and credProtect
+
+**Status: planned on 2026-12-11.** Asked for by the user after the first runs of FIDO's conformance tools (1.9.3.5, *CTAP2.0 Authenticator Tests*) against `examples/fido2`: 102 of 105 passed once the request parsing was strict. Packed self-attestation, one of the three failures, is done (step 0 below). The other real failure is credProtect, which those tools require of every CTAP 2.0 authenticator, and whose tests make *discoverable* (resident) credentials, which the applet doesn't support: it keeps nothing per credential.
+
+## 1. The goal
+
+The FIDO2 example:
+- **keeps discoverable credentials** on the authenticator, in a fixed number of slots: `rk: true` in makeCredential, getAssertion without an `allowList`, `authenticatorGetNextAssertion` (0x08), and getInfo saying `rk: true`;
+- **supports the credProtect extension** (CTAP 2.1 §12.1), levels 1 to 3, for discoverable and non-resident credentials alike, and lists it in getInfo;
+- **passes FIDO's conformance tools** except what they need that this plan leaves out (section 7), with `metadata-statement.json` describing the authenticator as it is.
+
+It stays CTAP 2.0 (`FIDO_2_0`) over NFC, with the PIN as its only user verification.
+
+## 2. Where we are
+
+- **Credentials are stateless.** A credential ID is a 32-byte nonce and a 16-byte tag, a MAC over the RP ID's hash and the nonce; its private key is derived from the nonce (`credentials.card`). Nothing is stored per credential, and authenticatorReset only changes the keys those derivations use.
+- **State:** the signature counter, the PIN and its counters are persistent; the PIN failures and the PIN token are session state.
+- **authData has a fixed length** (`AUTH_LENGTH`, 180 bytes), with no extensions.
+- **Packed self-attestation** (step 0, on branch `fido2-conformance`): makeCredential's answer is `{1: "packed", 2: authData, 3: {"alg": -7, "sig": …}}`, signed by the new credential's own key; the metadata says `basic_surrogate`.
+
+## 3. Questions
+
+The user took every recommendation on 2026-12-11.
+
+| | Question | Recommendation |
+|---|---|---|
+| Q1 | How many slots for discoverable credentials | **16.** About 280 bytes each, so 4.5 KB of persistent state; on TF-M it's a few sectors of the journal more. A full store answers `CTAP2_ERR_KEY_STORE_FULL` (0x28). A constant, so a build can choose another number |
+| Q2 | What a slot keeps of the user | **The ID, and `name` and `displayName` truncated to 64 bytes,** as CTAP 2.1 §6.1.2 allows, so that an account chooser can show them. No `icon` |
+| Q3 | Where a non-resident credential keeps its credProtect level | **In its ID, under the MAC:** the ID becomes the nonce, a level byte and the tag, 49 bytes, and the tag covers the level, so it can't be changed. Pre-release, so IDs made before don't need to keep working |
+| Q4 | getNextAssertion's 30-second timer | **None:** the VM has no clock. The pending assertions are session state, dropped by any other command, by a power-off and by a reset |
+| Q5 | The user's identifying fields in getAssertion's answer | **As CTAP 2.0 says:** the user ID always for a discoverable credential, and `name` and `displayName` only with user verification and more than one account |
+
+## 4. How it's proven
+
+- **`examples/fido2/check.py`,** on all four backends, for every step: the new answers, the errors (a full store, credProtect refusals), and credentials surviving a restart through the state.
+- **`tests/fido2_client_check.py`:** python-fido2's client registers a discoverable credential and signs in without an `allowList`, verified by its server; a credProtect level 3 credential that needs the PIN.
+- **FIDO's conformance tools,** the whole CTAP2.0 module, at the end.
+- **The TF-M checks** through CI: the image and its persistent size grow.
+
+## 5. The steps
+
+0. **Packed self-attestation.** Done, uncommitted with this plan.
+1. **credProtect for non-resident credentials.** The ID with its level (Q3); makeCredential reads the extension and answers it in authData's extensions, with the ED flag, so authData gets a variable length; getAssertion refuses level 3 without user verification; getInfo lists `"extensions": ["credProtect"]`. Checks.
+2. **Discoverable credentials.** The slots (Q1, Q2), filled by makeCredential with `rk: true` in a transaction, replacing a slot with the same RP and user ID; `CTAP2_ERR_KEY_STORE_FULL`; authenticatorReset empties them; getInfo says `rk: true`; the style's limits on persistent globals checked. Checks, a restart included.
+3. **Assertions without an `allowList`.** getAssertion finds the RP's discoverable credentials, newest first, leaves out those whose credProtect level asks for verification it hasn't had, answers the first with `user` and `numberOfCredentials` (Q5), and keeps the rest for authenticatorGetNextAssertion (Q4). Checks; python-fido2's discoverable login.
+4. **The end.** The conformance tools again, the metadata statement (`rk`, extensions), the README's section on them, and the figures that change: the FIDO2 image, its persistent size, and the TF-M partition's.
+
+Each step ends with its checks passing, and is committed when the user asks; the branch goes to main through a pull request.
+
+## 6. Risks
+
+- **Persistent state on TF-M.** 4.5 KB more for FIDO2 makes its journal partition larger; a device keeps its old layout until the firmware is rebuilt, and an applet with another persistent size finds the journal for other partitions (`vm/tfm/README.md`). Expected, pre-release.
+- **The tools' tests may need more than CTAP 2.0 gives,** such as credential management for discoverable credentials. What fails for that is listed at step 4, not built.
+- **Stack and RAM:** sorting slots and the pending list are bounded by the slot count; measured at each step.
+
+## 7. Not in this plan
+
+- Credential management (CTAP 2.1 `authenticatorCredentialManagement`), `authenticatorSelection`, large blobs and the other CTAP 2.1 additions.
+- Attestation with a certificate (*basic*).
+- U2F (CTAP1).
+
+## 8. Progress
+
+**Step 0, 2026-12-11: done.** Packed self-attestation in `make-credential.card` (`self_attest`, `write_statement`), the check that the self-attestation verifies with the credential's own key, `basic_surrogate` in the metadata statement, the README. All four backends, and the full local run, pass.

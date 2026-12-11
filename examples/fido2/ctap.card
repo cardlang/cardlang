@@ -44,6 +44,8 @@ const AUTH_ID_LENGTH_LOW: u32 = 54;
 const AUTH_ID: u32 = 55;
 const AUTH_COSE_KEY: u32 = 103;
 const AUTH_LENGTH: u32 = 180;
+// What a packed self-attestation signs: authData, then clientDataHash.
+const REGISTRATION_SIGNED_LENGTH: u32 = AUTH_LENGTH + SHA256_LENGTH;
 // What getAssertion signs: the authenticator data without credential, then clientDataHash.
 const ASSERTION_AUTH_LENGTH: u32 = 37;
 const SIGNED_LENGTH: u32 = 69;

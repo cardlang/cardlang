@@ -18,7 +18,7 @@
     "cose"
   ],
   "attestationTypes": [
-    "none"
+    "basic_surrogate"
   ],
   "userVerificationDetails": [
     [

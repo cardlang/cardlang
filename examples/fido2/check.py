@@ -201,7 +201,7 @@ def main():
     mc = {1: cdh, 2: {"id": rp, "name": "WebAuthn.io"}, 3: {"id": b"\x01", "name": "alice"},
           4: [{"alg": -257, "type": "public-key"}, {"alg": -7, "type": "public-key"}]}
     st, att = s.ctap(0x01, mc)
-    ok = st == 0 and att[1] == "none" and att[3] == {}
+    ok = st == 0 and att[1] == "packed" and set(att[3]) == {"alg", "sig"} and att[3]["alg"] == -7
     a = att[2] if ok else b""
     ok = ok and a[:32] == hashlib.sha256(rp.encode()).digest() and a[32] == 0x41 and a[37:53] == b"CardLangExample1"
     cred_len = int.from_bytes(a[53:55], "big") if ok else 0
@@ -209,7 +209,9 @@ def main():
     cose, end = dec(a, 55 + cred_len) if ok else ({}, 0)
     ok = ok and cred_len == 48 and end == len(a) and cose.get(1) == 2 and cose.get(3) == -7 and cose.get(-1) == 1
     q = (int.from_bytes(cose[-2], "big"), int.from_bytes(cose[-3], "big")) if ok else None
-    check("makeCredential: none attestation, authData, COSE key on the curve", ok and p256.on_curve(q), repr(att)[:200])
+    check("makeCredential: packed attestation, authData, COSE key on the curve", ok and p256.on_curve(q), repr(att)[:200])
+    self_signed = ok and testcrypto.ecdsa_verify(q, a + cdh, der_to_raw(att[3]["sig"]))
+    check("makeCredential: the self-attestation verifies with the credential's own key", self_signed, repr(att)[:200])
     first_count = int.from_bytes(a[33:37], "big") if ok else -1
 
     def assertion(rp_id, cred_id, client_hash):

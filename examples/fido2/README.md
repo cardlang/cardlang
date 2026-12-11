@@ -6,7 +6,7 @@ A FIDO2 authenticator for CTAP 2.0 over NFC, written in CardLang against the Bas
 
 - **The commands:**
   - `authenticatorGetInfo`, built at runtime so that `clientPin` reflects whether a PIN is set;
-  - `authenticatorMakeCredential`, with ES256 (P-256) and `"none"` attestation;
+  - `authenticatorMakeCredential`, with ES256 (P-256) and packed self-attestation: the new credential's own key signs the registration, with no certificate;
   - `authenticatorGetAssertion`, with a signature counter;
   - `authenticatorClientPIN`: `getPINRetries`, `getKeyAgreement`, `setPIN`, `changePIN` and `getPinToken`;
   - `authenticatorReset`.
@@ -16,7 +16,7 @@ A FIDO2 authenticator for CTAP 2.0 over NFC, written in CardLang against the Bas
 
 **Left out:**
 - resident (discoverable) credentials: `rk: true` is refused with `CTAP2_ERR_UNSUPPORTED_OPTION`;
-- attestation other than `"none"`;
+- attestation with a certificate (*basic* attestation), which would need an attestation key and its certificate chain;
 - CTAP 2.1 additions, such as credential management and `authenticatorSelection`;
 - CTAP1/U2F;
 - transports other than NFC (ISO 7816). On NFC every command counts as user present (BP-54).
