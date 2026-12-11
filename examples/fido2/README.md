@@ -46,6 +46,8 @@ In the order of `cardlang.json`:
 | `pin-store.card` | The PIN itself: its counters, its checks, and storing a new one |
 | `client-pin.card` | `authenticatorClientPIN` and its subcommands |
 | `ctap.card` | The dispatch between the CTAP commands, `authenticatorGetInfo` and `authenticatorReset` |
+| `extensions.card` | makeCredential's extensions: credProtect |
+| `attestation.card` | makeCredential's packed self-attestation |
 | `make-credential.card` | `authenticatorMakeCredential` |
 | `get-assertion.card` | `authenticatorGetAssertion` |
 | `iso7816-entry.card` | The ISO 7816 entry point: SELECT, and CTAP errors turned into status words. It is the only binding-specific file |

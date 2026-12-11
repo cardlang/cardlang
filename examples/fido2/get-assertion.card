@@ -25,7 +25,13 @@ function get_assertion(params: ref u8[], response: inout u8[]) -> u32 {
     require client_hash.length == SHA256_LENGTH else IsoError.CtapInvalidParameter;
     var flags: u8 = attempt assertion_flags(ref params, ref positions, client_hash);
     var rp_hash: u8[SHA256_LENGTH];
-    var id_start: u32 = attempt find_credential(ref params, ref positions, rp_id, inout rp_hash);
+    var id_start: u32 = attempt find_credential(
+        ref params,
+        ref positions,
+        rp_id,
+        (flags & FLAG_UV) != 0,
+        inout rp_hash,
+    );
 
     sign_count += 1;
     return answer_assertion(
@@ -38,11 +44,12 @@ function get_assertion(params: ref u8[], response: inout u8[]) -> u32 {
 }
 
 // The RP ID's hash, into `rp_hash`, and where the ID of the first credential of the allowList that
-// this authenticator issued for the RP starts.
+// this authenticator issued for the RP, and that user verification `uv` lets through, starts.
 function find_credential(
     params: ref u8[],
     positions: ref u32[],
     rp_id: Span,
+    uv: bool,
     rp_hash: inout u8[],
 ) -> u32 {
     attempt _ = card.crypto.digest(
@@ -51,7 +58,12 @@ function find_credential(
         inout rp_hash,
     );
     require positions[GA_ALLOW_LIST] != 0 else IsoError.CtapNoCredentials;
-    var id_start: u32 = attempt first_valid(ref params, positions[GA_ALLOW_LIST], ref rp_hash);
+    var id_start: u32 = attempt first_valid(
+        ref params,
+        positions[GA_ALLOW_LIST],
+        ref rp_hash,
+        uv,
+    );
     require id_start != 0 else IsoError.CtapNoCredentials;
     return Ok(id_start);
 }

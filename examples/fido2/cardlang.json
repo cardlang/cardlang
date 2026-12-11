@@ -8,6 +8,8 @@
     "pin-store.card",
     "client-pin.card",
     "ctap.card",
+    "extensions.card",
+    "attestation.card",
     "make-credential.card",
     "get-assertion.card",
     "iso7816-entry.card"

@@ -62,3 +62,12 @@ Each step ends with its checks passing, and is committed when the user asks; the
 ## 8. Progress
 
 **Step 0, 2026-12-11: done.** Packed self-attestation in `make-credential.card` (`self_attest`, `write_statement`), the check that the self-attestation verifies with the credential's own key, `basic_surrogate` in the metadata statement, the README. All four backends, and the full local run, pass.
+
+**Step 1, 2026-12-11: done.** credProtect for non-resident credentials.
+- **The credential ID** is the nonce, a level byte and the tag, 49 bytes; the tag is the MAC of the RP ID's hash, the nonce and the level, so a changed level isn't a credential. authData's credential data grows by a byte (`AUTH_LENGTH` 181).
+- **makeCredential** reads `credProtect` (1 to 3; another number is `CTAP2_ERR_INVALID_OPTION`, a non-integer `CTAP2_ERR_UNEXPECTED_TYPE`); with it, authData gets the ED flag and `{"credProtect": level}` after the credential data, so its length varies. Without it the level is 1 and nothing is added. Unknown extensions are ignored.
+- **A level-3 credential** isn't there without user verification: getAssertion finds no credential, and excludeList doesn't exclude it.
+- **getInfo** lists `"extensions": ["credProtect"]`.
+- **Files:** `extensions.card` (credProtect) and `attestation.card` (packed self-attestation) split out of `make-credential.card`, which had grown past the style's 250 lines; `write_auth_data` keeps 5 parameters.
+- **Checks:** credProtect in `check.py` (each level, ED and the extension, a level-3 credential without and with the PIN, a changed level, invalid values, an unknown extension), on all four backends; the full local run; the guide's chapter 10 excerpts rebuilt, with a sentence on the level.
+- **Image:** 28,055 bytes with debug information, against 26,362 after step 0.

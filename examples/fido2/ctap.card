@@ -13,9 +13,11 @@ const CTAP_RESET: u8 = 0x07;
 // Where a message's CBOR parameters start.
 const CTAP_PARAMETERS: u32 = 1;
 
-// getInfo's answer: {1: versions, 3: aaguid, 4: options, 5: maxMsgSize, 6: pinProtocols}.
-const INFO_PAIRS: u32 = 5;
+// getInfo's answer: {1: versions, 2: extensions, 3: aaguid, 4: options, 5: maxMsgSize,
+// 6: pinProtocols}.
+const INFO_PAIRS: u32 = 6;
 const INFO_VERSIONS: i32 = 1;
+const INFO_EXTENSIONS: i32 = 2;
 const INFO_AAGUID: i32 = 3;
 const INFO_OPTIONS: i32 = 4;
 const INFO_MAX_MESSAGE_SIZE: i32 = 5;
@@ -42,21 +44,25 @@ const AUTH_AAGUID: u32 = 37;
 const AUTH_ID_LENGTH: u32 = 53;
 const AUTH_ID_LENGTH_LOW: u32 = 54;
 const AUTH_ID: u32 = 55;
-const AUTH_COSE_KEY: u32 = 103;
-const AUTH_LENGTH: u32 = 180;
+const AUTH_COSE_KEY: u32 = 104;
+const AUTH_LENGTH: u32 = 181;
+// The extensions that may follow, {"credProtect": level}: a map head, the key and the level.
+const EXTENSIONS_LENGTH: u32 = 14;
+const AUTH_MAX_LENGTH: u32 = AUTH_LENGTH + EXTENSIONS_LENGTH;
 // What a packed self-attestation signs: authData, then clientDataHash.
-const REGISTRATION_SIGNED_LENGTH: u32 = AUTH_LENGTH + SHA256_LENGTH;
+const REGISTRATION_SIGNED_MAX: u32 = AUTH_MAX_LENGTH + SHA256_LENGTH;
 // What getAssertion signs: the authenticator data without credential, then clientDataHash.
 const ASSERTION_AUTH_LENGTH: u32 = 37;
 const SIGNED_LENGTH: u32 = 69;
 // The flags: user present, user verified, attested credential data.
 const FLAG_UP: u8 = 0x01;
 const FLAG_UV: u8 = 0x04;
+const FLAG_ED: u8 = 0x80;
 const FLAGS_UP_AT: u8 = 0x41;
 const FLAGS_UP_UV_AT: u8 = 0x45;
 // The credential ID's length, big-endian on two bytes.
 const ID_LENGTH_HIGH: u8 = 0;
-const ID_LENGTH_LOW: u8 = 48;
+const ID_LENGTH_LOW: u8 = 49;
 
 // Dispatch one CTAP message: the command byte, then its CBOR parameters.
 function ctap(message: ref u8[], response: inout u8[]) -> u32 {
@@ -100,13 +106,20 @@ function get_info(response: inout u8[]) -> u32 {
     return Ok(written);
 }
 
-// getInfo's versions and AAGUID: 1: ["FIDO_2_0"], 3: AAGUID.
+// getInfo's versions, extensions and AAGUID: 1: ["FIDO_2_0"], 2: ["credProtect"], 3: AAGUID.
 function write_info_identity(out: inout u8[]) -> u32 {
     var written: u32 = attempt card.cbor.write_int(INFO_VERSIONS, inout out[0..out.length]);
     written += attempt card.cbor.write_head(CborMajor.Array, 1, inout out[written..out.length]);
     written += attempt card.cbor.write_string(
         CborMajor.Text,
         ref VERSION,
+        inout out[written..out.length],
+    );
+    written += attempt card.cbor.write_int(INFO_EXTENSIONS, inout out[written..out.length]);
+    written += attempt card.cbor.write_head(CborMajor.Array, 1, inout out[written..out.length]);
+    written += attempt card.cbor.write_string(
+        CborMajor.Text,
+        ref KEY_CRED_PROTECT,
         inout out[written..out.length],
     );
     written += attempt card.cbor.write_int(INFO_AAGUID, inout out[written..out.length]);

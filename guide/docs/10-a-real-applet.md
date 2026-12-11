@@ -78,7 +78,13 @@ function get_assertion(params: ref u8[], response: inout u8[]) -> u32 {
     require client_hash.length == SHA256_LENGTH else IsoError.CtapInvalidParameter;
     var flags: u8 = attempt assertion_flags(ref params, ref positions, client_hash);
     var rp_hash: u8[SHA256_LENGTH];
-    var id_start: u32 = attempt find_credential(ref params, ref positions, rp_id, inout rp_hash);
+    var id_start: u32 = attempt find_credential(
+        ref params,
+        ref positions,
+        rp_id,
+        (flags & FLAG_UV) != 0,
+        inout rp_hash,
+    );
 
     sign_count += 1;
     return answer_assertion(
@@ -136,12 +142,12 @@ An authenticator can hold credentials for any number of websites. This one store
 
 <!-- check: excerpt examples/fido2/credentials.card -->
 ```cardlang
-// Non-resident credentials with derived keys. A credential ID is nonce (32 bytes) || tag (16
-// bytes):
-//   tag = the first 16 bytes of HMAC(MAC_KEY, rpIdHash || nonce)
+// Non-resident credentials with derived keys. A credential ID is nonce (32 bytes) || level (1
+// byte) || tag (16 bytes), where the level is the credential's credProtect level (CTAP 2.1 §12.1):
+//   tag = the first 16 bytes of HMAC(MAC_KEY, rpIdHash || nonce || level)
 //   d   = HMAC(DERIVE_KEY, rpIdHash || nonce), the credential's P-256 private key
-// Nothing is stored per credential. Both HMAC keys are persistent Hmac256 keys that never leave
-// the platform.
+// Nothing is stored per credential, and the tag keeps the level from being changed. Both HMAC
+// keys are persistent Hmac256 keys that never leave the platform.
 ```
 
 <!-- check: excerpt examples/fido2/credentials.card -->
@@ -170,7 +176,7 @@ function load_credential_key(rp_hash: ref u8[], nonce: ref u8[]) -> bool {
 }
 ```
 
-All the secret state is two persistent keys, generated at installation. The tag proves that an ID was made by this authenticator for this website, and the private key is derived from the ID every time it's needed. The derived key is a `Command` key ([chapter 8](08-platform.md#keys-are-resources)), so it lasts only until the command ends, however it ends, even by a trap.
+All the secret state is two persistent keys, generated at installation. The tag proves that an ID was made by this authenticator for this website, with the protection level the website asked for (CTAP's credProtect extension), and the private key is derived from the ID every time it's needed. The derived key is a `Command` key ([chapter 8](08-platform.md#keys-are-resources)), so it lasts only until the command ends, however it ends, even by a trap.
 
 ### Not every HMAC is a key
 
@@ -180,10 +186,16 @@ What happens next depends on the command. When it's making a credential, the aut
 
 <!-- check: excerpt examples/fido2/make-credential.card -->
 ```cardlang
-// The credential: a random nonce whose derived key is valid, its tag, and the key's public point.
+// The credential: a random nonce whose derived key is valid, its credProtect level (1 when none
+// was asked for), its tag, and the key's public point.
 // A nonce is drawn again when its derived bytes are not a valid key (load_credential_key);
 // MAX_NONCE_DRAWS invalid draws in a row would mean a broken random generator, not bad luck.
-function new_credential(rp_hash: ref u8[], credential_id: inout u8[], point: inout u8[]) {
+function new_credential(
+    rp_hash: ref u8[],
+    protection: u32,
+    credential_id: inout u8[],
+    point: inout u8[],
+) {
     var loaded: bool = false;
     var draws: u32 = 0;
     while (not loaded) and (draws < MAX_NONCE_DRAWS) {
@@ -192,10 +204,16 @@ function new_credential(rp_hash: ref u8[], credential_id: inout u8[], point: ino
         draws += 1;
     }
     require loaded else IsoError.CtapOther;
+    var level: u8 = truncate<u8>(CRED_PROTECT_OPTIONAL);
+    if protection != 0 {
+        level = truncate<u8>(protection);
+    }
+    credential_id[ID_LEVEL] = level;
     attempt credential_tag(
         ref rp_hash,
         ref credential_id[0..NONCE_LENGTH],
-        inout credential_id[NONCE_LENGTH..CREDENTIAL_ID_LENGTH],
+        level,
+        inout credential_id[ID_TAG..CREDENTIAL_ID_LENGTH],
     );
     attempt _ = card.key.export_public(TEMP_KEY, inout point);
     return Ok();
