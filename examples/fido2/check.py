@@ -237,6 +237,35 @@ def main():
     check("makeCredential with rk: unsupported option (0x2B)", st == 0x2B, hex(st))
     st, _ = s.ctap(0x01, {1: cdh})
     check("makeCredential without rp: missing parameter (0x14)", st == 0x14, hex(st))
+    # Fields of the wrong type, or required ones missing: missing parameter (0x14) or unexpected
+    # type (0x11), as FIDO's conformance tests expect.
+    user = {"id": b"\x01", "name": "alice"}
+    allow = [{"id": cred, "type": "public-key"}]
+    malformed = [
+        ("makeCredential: extensions not a map", 0x01, {**mc, 6: []}, 0x11),
+        ("makeCredential: rp.name not text", 0x01, {**mc, 2: {"id": rp, "name": 1}}, 0x11),
+        ("makeCredential: rp.icon not text", 0x01, {**mc, 2: {"id": rp, "icon": b"x"}}, 0x11),
+        ("makeCredential: user.id missing", 0x01, {**mc, 3: {"name": "alice"}}, 0x14),
+        ("makeCredential: user.id not bytes", 0x01, {**mc, 3: {"id": "alice"}}, 0x11),
+        ("makeCredential: user.name not text", 0x01, {**mc, 3: {**user, "name": 1}}, 0x11),
+        ("makeCredential: user.displayName not text", 0x01, {**mc, 3: {**user, "displayName": 1}}, 0x11),
+        ("makeCredential: user.icon not text", 0x01, {**mc, 3: {**user, "icon": b"x"}}, 0x11),
+        ("makeCredential: pubKeyCredParams entry without alg", 0x01, {**mc, 4: [{"type": "public-key"}]}, 0x14),
+        ("makeCredential: pubKeyCredParams alg not an integer", 0x01,
+         {**mc, 4: [{"alg": "-7", "type": "public-key"}]}, 0x11),
+        ("makeCredential: excludeList entry without type", 0x01, {**mc, 5: [{"id": cred}]}, 0x14),
+        ("makeCredential: excludeList entry without id", 0x01, {**mc, 5: [{"type": "public-key"}]}, 0x14),
+        ("makeCredential: excludeList id not bytes", 0x01, {**mc, 5: [{"id": "x", "type": "public-key"}]}, 0x11),
+        ("getAssertion: allowList entry without type", 0x02, {1: rp, 2: cdh, 3: [{"id": cred}]}, 0x14),
+        ("getAssertion: allowList entry without id", 0x02, {1: rp, 2: cdh, 3: [{"type": "public-key"}]}, 0x14),
+        ("getAssertion: allowList id not bytes", 0x02, {1: rp, 2: cdh, 3: [{"id": "x", "type": "public-key"}]}, 0x11),
+        ("getAssertion: extensions not a map", 0x02, {1: rp, 2: cdh, 3: allow, 4: []}, 0x11),
+    ]
+    for name, code, params, want in malformed:
+        st, _ = s.ctap(code, params)
+        check(f"{name}: {want:#04x}", st == want, hex(st))
+    st, _ = s.ctap(0x02, {1: rp, 2: cdh, 3: [{"id": cred, "type": "other"}, *allow]})
+    check("getAssertion: an allowList entry of an unknown type is skipped", st == 0, hex(st))
     out = s.card.command(list(b"\x80\x10\x00\x00\x01" + bytes.fromhex("a1011805")), 1280)
     check("non-canonical CBOR: invalid CBOR (0x12)", out[0] == "ok" and out[1] == [0x12], str(out))
     st, _ = s.ctap(0x99)

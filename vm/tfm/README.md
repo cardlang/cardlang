@@ -129,7 +129,7 @@ Measured on 2026-12-06 for Cortex-M33, with Arm GNU Toolchain 14.3.rel1, the dev
 | CARDLANG_FLASH | 420 |
 | **Total** | **34,380** |
 
-The three applets' images take 20,136 bytes more: 7,248 for the device vault, 8,079 for FIDO2 and 4,809 for PIV. Debug information would add 42,747, which is why the build refuses it. The whole secure image, with TF-M, its crypto service and the applets, takes 161 KB of flash and 110 KB of RAM.
+The three applets' images take 20,515 bytes more: 7,248 for the device vault, 8,458 for FIDO2 and 4,809 for PIV. Debug information would add 42,496, which is why the build refuses it. The whole secure image, with TF-M, its crypto service and the applets, takes 161 KB of flash and 110 KB of RAM.
 
 | RAM of the CARDLANG partition | Bytes |
 |---|---|

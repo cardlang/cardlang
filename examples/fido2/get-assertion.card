@@ -4,6 +4,7 @@
 const GA_RP_ID: u32 = 1;
 const GA_CLIENT_DATA_HASH: u32 = 2;
 const GA_ALLOW_LIST: u32 = 3;
+const GA_EXTENSIONS: u32 = 4;
 const GA_OPTIONS: u32 = 5;
 const GA_PIN_AUTH: u32 = 6;
 const GA_PIN_PROTOCOL: u32 = 7;
@@ -58,6 +59,7 @@ function find_credential(
 // The flags of the assertion: user present unless the options say not, and user verified when the
 // pinUvAuthParam verifies with the token. Resident keys and built-in verification are refused.
 function assertion_flags(params: ref u8[], positions: ref u32[], client_hash: Span) -> u8 {
+    attempt check_optional_map(ref params, positions[GA_EXTENSIONS]);
     var options: Options = attempt read_options(ref params, positions[GA_OPTIONS]);
     require not options.rk else IsoError.CtapUnsupportedOption;
     require not options.uv else IsoError.CtapUnsupportedOption;
