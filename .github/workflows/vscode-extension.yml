@@ -95,9 +95,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      # CMake reads zip files and is on every runner image; unzip is no longer on Windows'.
       - name: Unpack the .vsix
         shell: bash
-        run: unzip -q "cardlang-${{ needs.extension.outputs.version }}.vsix" -d "$RUNNER_TEMP/vsix"
+        run: |
+          vsix="$PWD/cardlang-${{ needs.extension.outputs.version }}.vsix"
+          mkdir -p "$RUNNER_TEMP/vsix"
+          cd "$RUNNER_TEMP/vsix" && cmake -E tar xf "$vsix"
       - name: Run the extension's setup and use the toolchain
         shell: bash
         run: node repo/editors/vscode/selftest.js "$RUNNER_TEMP/vsix/extension" "$RUNNER_TEMP/storage"
