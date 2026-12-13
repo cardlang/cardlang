@@ -33,7 +33,7 @@ Behind a virtual smart card reader, the applet works with real FIDO2 clients. Yu
 
 ## Against FIDO's conformance tools
 
-The FIDO Alliance's conformance tools (version 1.9.3.5, the *CTAP2.0 Authenticator Tests*) test the applet behind the same virtual reader, over NFC. They need a metadata statement, which `metadata-statement.json` gives, and on Windows they must run as administrator, since Windows keeps FIDO commands over PC/SC for its own WebAuthn service. Of their 105 tests, 102 pass. The other three are attestation other than `"none"`, which the tools require to be `"packed"`; the credProtect extension, which they require of every CTAP 2.0 authenticator; and the NFC selection test, which passes when the card isn't restarted just before it, and is a matter of the test setup. Some of their tests unplug and plug in the authenticator, which `clc card` does when Enter is pressed.
+The FIDO Alliance's conformance tools (version 1.9.3.5, the *CTAP2.0 Authenticator Tests*) test the applet behind the same virtual reader, over NFC. They need a metadata statement, which `metadata-statement.json` gives, and on Windows they must run as administrator, since Windows keeps FIDO commands over PC/SC for its own WebAuthn service. Every test that applies passes: 113 of them, among them packed self-attestation, discoverable credentials with getNextAssertion, and credProtect. The tools skip 45 more, for HID and BLE, hmac-secret, built-in user verification, attestation certificates and displays. Some of their tests unplug and plug in the authenticator, which `clc card` does when Enter is pressed. The tools fetch long answers with GET RESPONSE in CTAP's class, `80 C0`, which the virtual card takes while an answer waits.
 
 ## Files
 
