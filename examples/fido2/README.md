@@ -7,17 +7,17 @@ A FIDO2 authenticator for CTAP 2.0 over NFC, written in CardLang against the Bas
 - **The commands:**
   - `authenticatorGetInfo`, built at runtime so that `clientPin` reflects whether a PIN is set;
   - `authenticatorMakeCredential`, with ES256 (P-256) and packed self-attestation: the new credential's own key signs the registration, with no certificate;
-  - `authenticatorGetAssertion`, with a signature counter;
+  - `authenticatorGetAssertion`, with a signature counter, and without an allowList for discoverable credentials, newest first;
+  - `authenticatorGetNextAssertion`, for the others. There's no 30-second limit, since the platform has no clock; any other command, or a power-off, ends the list;
   - `authenticatorClientPIN`: `getPINRetries`, `getKeyAgreement`, `setPIN`, `changePIN` and `getPinToken`;
   - `authenticatorReset`.
 - **PIN/UV auth protocols two and one,** with PIN-based user verification in `makeCredential` and `getAssertion`.
 - **Non-resident credentials.** The credential ID is a nonce and a MAC, and the credential's private key is derived from it, so nothing is stored per credential.
 - **The credProtect extension** (CTAP 2.1), levels 1 to 3. The level is part of the credential ID, under its MAC; a level-3 credential is found only with user verification.
-- **Discoverable (resident) credentials:** `rk: true` keeps the credential in one of 16 slots, with the user's ID (at most 64 bytes) and their name and display name, cut to 64 bytes. A new credential for the same website and user ID takes the old one's slot; with every slot taken, `makeCredential` answers `CTAP2_ERR_KEY_STORE_FULL`. `authenticatorReset` empties the slots.
+- **Discoverable (resident) credentials:** `rk: true` keeps the credential in one of 16 slots, with the user's ID (at most 64 bytes) and their name and display name, cut to 64 bytes. A new credential for the same website and user ID takes the old one's slot; with every slot taken, `makeCredential` answers `CTAP2_ERR_KEY_STORE_FULL`. `authenticatorReset` empties the slots. An assertion gives the user's ID, and their name and display name only with the PIN and more than one account.
 - **SELECT** returns the version string, `FIDO_2_0`.
 
 **Left out:**
-- `getAssertion` without an allowList, and `authenticatorGetNextAssertion`: discoverable credentials are kept, but only found through an allowList;
 - attestation with a certificate (*basic* attestation), which would need an attestation key and its certificate chain;
 - CTAP 2.1 additions, such as credential management and `authenticatorSelection`;
 - CTAP1/U2F;
@@ -53,6 +53,7 @@ In the order of `cardlang.json`:
 | `attestation.card` | makeCredential's packed self-attestation |
 | `make-credential.card` | `authenticatorMakeCredential` |
 | `get-assertion.card` | `authenticatorGetAssertion` |
+| `discoverable.card` | getAssertion without an allowList, and authenticatorGetNextAssertion |
 | `iso7816-entry.card` | The ISO 7816 entry point: SELECT, and CTAP errors turned into status words. It is the only binding-specific file |
 
 `getinfo.scenario` is a short session to run or debug: SELECT, `getInfo`, `reset`, a malformed `makeCredential`, and an unknown instruction.

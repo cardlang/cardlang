@@ -238,6 +238,89 @@ def resident_checks(mc):
     check("rk: authenticatorReset empties the store", st == 0 and make(b"\x12") == 0, hex(st))
 
 
+def discoverable_checks(mc):
+    """getAssertion without an allowList, and getNextAssertion (CTAP 2.1 §6.2, §6.3), without user verification."""
+    s = Session()
+    rp, cdh = mc[2]["id"], hashlib.sha256(b"discoverable").digest()
+    def make(user_id, rp_entity=mc[2], extra=None):
+        st, att = s.ctap(0x01, {**mc, 2: rp_entity, 3: {"id": user_id, "name": "user"}, 7: {"rk": True}, **(extra or {})})
+        if st != 0:
+            return st, None, None
+        cose, _ = dec(att[2], 104)
+        return st, att[2][55:104], (int.from_bytes(cose[-2], "big"), int.from_bytes(cose[-3], "big"))
+    def discover(params=None):
+        return s.ctap(0x02, {1: rp, 2: cdh, **(params or {})})
+    st, _ = discover()
+    check("discoverable: none for the RP: no credentials (0x2E)", st == 0x2E, hex(st))
+    keys = {}
+    for user in (b"u1", b"u2", b"u3"):
+        st, cred, q = make(user)
+        keys[user] = (cred, q)
+    make(b"u9", {"id": "other.example"})
+    s.ctap(0x01, mc)
+    st, ga = discover()
+    first = ga if st == 0 else {}
+    cred, q = keys[b"u3"]
+    ad = first.get(2, b"")
+    valid = st == 0 and first.get(1) == {"id": cred, "type": "public-key"} and len(ad) == 37 and testcrypto.ecdsa_verify(q, ad + cdh, der_to_raw(first[3]))
+    check("discoverable: the newest first, its signature verifies", valid, repr(ga)[:200])
+    check("discoverable: the user ID only, and 3 credentials", first.get(4) == {"id": b"u3"} and first.get(5) == 3, repr(ga)[:200])
+    counts = [int.from_bytes(ad[33:37], "big")] if st == 0 else []
+    users = []
+    for _ in range(2):
+        st, ga = s.ctap(0x08)
+        if st == 0:
+            cred, q = keys[ga[4]["id"]]
+            ok = ga[1]["id"] == cred and 5 not in ga and testcrypto.ecdsa_verify(q, ga[2] + cdh, der_to_raw(ga[3]))
+            users.append(ga[4]["id"] if ok else None)
+            counts.append(int.from_bytes(ga[2][33:37], "big"))
+    check("getNextAssertion: the older two, newest first, without the count; signatures verify", users == [b"u2", b"u1"], str(users))
+    check("getNextAssertion: the counter increases", counts == sorted(set(counts)) and len(counts) == 3, str(counts))
+    st, _ = s.ctap(0x08)
+    check("getNextAssertion after the last: not allowed (0x30)", st == 0x30, hex(st))
+    discover(); s.ctap(0x04)
+    st, _ = s.ctap(0x08)
+    check("getNextAssertion after another command: not allowed (0x30)", st == 0x30, hex(st))
+    discover(); s.card.reset(); s.card.session_start()
+    st, _ = s.ctap(0x08)
+    check("getNextAssertion after a power cycle: not allowed (0x30)", st == 0x30, hex(st))
+    make(b"u2")
+    st, ga = discover()
+    check("discoverable: an account made again is the newest", st == 0 and ga[4] == {"id": b"u2"} and ga[5] == 3, repr(ga)[:160])
+    make(b"u5", extra={6: {"credProtect": 2}}); make(b"u6", extra={6: {"credProtect": 3}})
+    st, ga = discover()
+    check("discoverable: credProtect 2 and 3 not listed without user verification", st == 0 and ga[5] == 3 and ga[4]["id"] == b"u2", repr(ga)[:160])
+    st, _ = discover({3: [{"id": keys[b"u1"][0], "type": "public-key"}]})
+    st2, _ = s.ctap(0x08)
+    check("getAssertion with an allowList keeps no list (0x30 next)", st == 0 and st2 == 0x30, f"{st:#x} {st2:#x}")
+
+
+def discoverable_uv_checks(mc):
+    """Discoverable credentials with the PIN: names cut to 64 bytes, given only for more than one account."""
+    s = Session(); h = PinHost(s, 2)
+    h.set_pin("1234"); st, token = h.get_token("1234")
+    rp, cdh = mc[2]["id"], hashlib.sha256(b"discoverable uv").digest()
+    def make(user, rp_entity=mc[2], extra=None):
+        c = hashlib.sha256(user["id"]).digest()
+        return s.ctap(0x01, {**mc, 1: c, 2: rp_entity, 3: user, 7: {"rk": True}, 8: h.authenticate(token, c), 9: 2, **(extra or {})})[0]
+    def discover(rp_id):
+        return s.ctap(0x02, {1: rp_id, 2: cdh, 6: h.authenticate(token, cdh), 7: 2})
+    long_name, cut_display = "n" * 70, "a" * 63 + "éé"
+    made = [make({"id": b"v1", "name": "short"}),
+            make({"id": b"v2", "name": long_name, "displayName": cut_display}, extra={6: {"credProtect": 3}})]
+    st, ga = discover(rp)
+    ok = made == [0, 0] and st == 0 and ga[2][32] == 0x05 and ga[5] == 2
+    check("discoverable with the PIN: UV set, credProtect 3 listed, 2 credentials", ok, f"{made} {st:#x} {repr(ga)[:160]}")
+    user = ga[4] if st == 0 else {}
+    check("discoverable with the PIN: name cut to 64 bytes, displayName cut before a split character",
+          user == {"id": b"v2", "name": "n" * 64, "displayName": "a" * 63}, repr(user))
+    st, ga = s.ctap(0x08)
+    check("getNextAssertion with the PIN: a user without displayName has none", st == 0 and ga[4] == {"id": b"v1", "name": "short"}, repr(ga)[:160])
+    make({"id": b"w1", "name": "solo"}, {"id": "solo.example"})
+    st, ga = discover("solo.example")
+    check("discoverable with the PIN, one account: the user ID only, no count", st == 0 and ga[4] == {"id": b"w1"} and 5 not in ga, repr(ga)[:160])
+
+
 def check(name, cond, detail=""):
     results.append(cond); print(("PASS " if cond else "FAIL ") + name + ("" if cond else " | " + detail))
 
@@ -325,6 +408,8 @@ def main():
     check("getAssertion: an allowList entry of an unknown type is skipped", st == 0, hex(st))
     cred_protect_checks(s, mc, rp, cdh)
     resident_checks(mc)
+    discoverable_checks(mc)
+    discoverable_uv_checks(mc)
     out = s.card.command(list(b"\x80\x10\x00\x00\x01" + bytes.fromhex("a1011805")), 1280)
     check("non-canonical CBOR: invalid CBOR (0x12)", out[0] == "ok" and out[1] == [0x12], str(out))
     st, _ = s.ctap(0x99)

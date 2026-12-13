@@ -91,6 +91,7 @@ errors IsoError {
     CtapUnsupportedOption = 0x912B;
     CtapInvalidOption = 0x912C;
     CtapNoCredentials = 0x912E;
+    CtapNotAllowed = 0x9130;
     CtapPinInvalid = 0x9131;
     CtapPinBlocked = 0x9132;
     CtapPinAuthInvalid = 0x9133;

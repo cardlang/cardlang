@@ -10,6 +10,7 @@ const CTAP_GET_ASSERTION: u8 = 0x02;
 const CTAP_GET_INFO: u8 = 0x04;
 const CTAP_CLIENT_PIN: u8 = 0x06;
 const CTAP_RESET: u8 = 0x07;
+const CTAP_GET_NEXT_ASSERTION: u8 = 0x08;
 // Where a message's CBOR parameters start.
 const CTAP_PARAMETERS: u32 = 1;
 
@@ -68,6 +69,10 @@ const ID_LENGTH_LOW: u8 = 49;
 function ctap(message: ref u8[], response: inout u8[]) -> u32 {
     require message.length >= 1 else IsoError.CtapInvalidLength;
     var code: u8 = message[0];
+    if code == CTAP_GET_NEXT_ASSERTION {
+        return get_next_assertion(inout response);
+    }
+    attempt forget_pending();
     if code == CTAP_GET_INFO {
         return get_info(inout response);
     }

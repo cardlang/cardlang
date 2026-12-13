@@ -4,19 +4,23 @@ The vault was written to teach. The applet in this chapter was written to do a j
 
 ## The map
 
-FIDO2 is the standard behind passkeys and security keys. A browser, through the operating system, asks the authenticator to create a credential for a website, and later asks it to prove that it still holds that credential by signing a challenge. The example implements CTAP 2.0, the protocol FIDO2 uses between host and authenticator, over NFC, so it's built for the ISO 7816 binding. It runs to about 780 lines in six files:
+FIDO2 is the standard behind passkeys and security keys. A browser, through the operating system, asks the authenticator to create a credential for a website, and later asks it to prove that it still holds that credential by signing a challenge. The example implements CTAP 2.0, the protocol FIDO2 uses between host and authenticator, over NFC, so it's built for the ISO 7816 binding. It runs to about 2,000 lines, comments included, in 14 files:
 
 | File | Holds |
 |---|---|
 | `constants.card` | The constants, the error set, and the persistent and session state |
 | `cbor.card` | Reading and writing CTAP's messages, which are CBOR, with `card.cbor` |
 | `credentials.card` | Credentials: making and checking their IDs, and deriving their keys |
+| `residents.card` | Discoverable credentials: the slots that keep them on the authenticator |
 | `pin.card` | The PIN protocols: the token, the shared secret, and the checks of `pinUvAuthParam` |
 | `pin-store.card` | The PIN itself: its counters, its checks, and storing a new one |
 | `client-pin.card` | The `clientPIN` command and its subcommands |
 | `ctap.card` | The dispatch between the CTAP commands, `getInfo` and `reset` |
+| `extensions.card` | The `credProtect` extension of `makeCredential` |
+| `attestation.card` | The packed self-attestation of a new credential |
 | `make-credential.card` | The `makeCredential` command |
 | `get-assertion.card` | The `getAssertion` command |
+| `discoverable.card` | `getAssertion` without a list of credentials, and `getNextAssertion` |
 | `iso7816-entry.card` | The entry point: `on_select`, and `process` |
 
 When you read an applet someone else wrote, start at the entry point, where the host's bytes arrive. Then follow one command all the way through, and read the state it touches. The helper functions can wait until you need them.
@@ -55,11 +59,11 @@ command process(request: ref u8[], response: inout u8[]) -> u32 {
 
 The error codes were chosen with this arm in mind. Every CTAP error is declared with a code made of `91` and its CTAP status byte, such as `CtapPinInvalid = 0x9131`, so `truncate<u8>(code)` gives the byte to send. ISO 7816 applets are allowed to use the `91xx` range (*BP-52*). `status` writes that byte as the response and returns `Ok(1)`. A CTAP error therefore reaches the host as data with `9000`, which is what the protocol requires. Only errors outside CTAP, such as an unknown instruction, become real status words. A platform error falls through to the last arm, is passed on unchanged, and arrives as `6Fxx`.
 
-Everywhere else, the applet uses its errors as [chapter 5](05-outcomes.md) describes, with `require` and `attempt`. This file is the only place where they're turned into CTAP's wire format, and it's also the only file that knows about ISO 7816. A raw-binding build would swap this file for another and keep the other five.
+Everywhere else, the applet uses its errors as [chapter 5](05-outcomes.md) describes, with `require` and `attempt`. This file is the only place where they're turned into CTAP's wire format, and it's also the only file that knows about ISO 7816. A raw-binding build would swap this file for another and keep all the others.
 
 ## Stop 2: one command, end to end
 
-`getAssertion` is the command in which the authenticator proves it holds a credential. It checks the request, looks through the request's list for a credential that belongs to this website, counts the assertion, puts together the data to sign, and signs it:
+`getAssertion` is the command in which the authenticator proves it holds a credential. It checks the request, looks through the request's list for a credential that belongs to this website, counts the assertion, puts together the data to sign, and signs it. A request without a list goes to `first_resident_assertion`, which looks among the credentials kept on the authenticator instead:
 
 <!-- check: excerpt examples/fido2/get-assertion.card -->
 ```cardlang
@@ -78,13 +82,22 @@ function get_assertion(params: ref u8[], response: inout u8[]) -> u32 {
     require client_hash.length == SHA256_LENGTH else IsoError.CtapInvalidParameter;
     var flags: u8 = attempt assertion_flags(ref params, ref positions, client_hash);
     var rp_hash: u8[SHA256_LENGTH];
-    var id_start: u32 = attempt find_credential(
+    attempt hash_rp_id(ref params, rp_id, inout rp_hash);
+    if positions[GA_ALLOW_LIST] == 0 {
+        return first_resident_assertion(
+            ref rp_hash,
+            flags,
+            ref params[client_hash.start..client_hash.start + SHA256_LENGTH],
+            inout response,
+        );
+    }
+    var id_start: u32 = attempt first_valid(
         ref params,
-        ref positions,
-        rp_id,
+        positions[GA_ALLOW_LIST],
+        ref rp_hash,
         (flags & FLAG_UV) != 0,
-        inout rp_hash,
     );
+    require id_start != 0 else IsoError.CtapNoCredentials;
 
     sign_count += 1;
     return answer_assertion(
@@ -134,7 +147,7 @@ The request is never copied. `index_map` records where each field of the request
 
 The counter goes up *before* the signature is made, the opposite of the vault in chapter 8, and for a reason. A website only needs the counter to keep increasing. If signing fails after the counter has gone up, one value is skipped, which does no harm, whereas a value used twice would. And because `+=` traps when the counter reaches its maximum, every assertion after that point fails, which for this counter is the safe way to stop.
 
-The signature is an ECDSA signature over the data, made with `card.crypto.sign`, which does the hashing itself. Its key is a credential key, loaded by the code at the next stop. `der_signature` converts the signature to the DER encoding CTAP expects. The functions left out of the excerpt read the options and the PIN into the flags (`assertion_flags`), look through the allowList (`find_credential`), and write the CBOR response, with one `card.cbor.write_…` call per item (`write_assertion`).
+The signature is an ECDSA signature over the data, made with `card.crypto.sign`, which does the hashing itself. Its key is a credential key, loaded by the code at the next stop. `der_signature` converts the signature to the DER encoding CTAP expects. The functions left out of the excerpt read the options and the PIN into the flags (`assertion_flags`), look through the allowList (`first_valid`), and write the CBOR response, with one `card.cbor.write_…` call per item (`write_assertion`).
 
 ## Stop 3: credentials without storage
 

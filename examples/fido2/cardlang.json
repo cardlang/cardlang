@@ -13,6 +13,7 @@
     "attestation.card",
     "make-credential.card",
     "get-assertion.card",
+    "discoverable.card",
     "iso7816-entry.card"
   ],
   "binding": "iso7816"
