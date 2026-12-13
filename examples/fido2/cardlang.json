@@ -4,12 +4,16 @@
     "constants.card",
     "cbor.card",
     "credentials.card",
+    "residents.card",
     "pin.card",
     "pin-store.card",
     "client-pin.card",
     "ctap.card",
+    "extensions.card",
+    "attestation.card",
     "make-credential.card",
     "get-assertion.card",
+    "discoverable.card",
     "iso7816-entry.card"
   ],
   "binding": "iso7816"

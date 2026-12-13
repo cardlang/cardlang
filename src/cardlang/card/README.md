@@ -113,6 +113,7 @@ Where the profile leaves a choice to the platform, the card makes these:
 | A command with no applet selected | `6985` |
 | A chain broken off by another command | `6883`, and the chain is dropped |
 | GET RESPONSE with nothing to send | `6985` |
+| GET RESPONSE with class `80` | Taken while a response waits to be fetched, as FIDO readers send it with CTAP's class; otherwise `80 C0` goes to the applet |
 | Logical channels | Only the basic channel. Another channel, or MANAGE CHANNEL, gets `6881` |
 | A malformed APDU | `6700` |
 

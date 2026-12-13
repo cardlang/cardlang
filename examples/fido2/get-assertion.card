@@ -1,9 +1,12 @@
-// authenticatorGetAssertion (CTAP 2.1 §6.2), for one credential from the allowList.
+// authenticatorGetAssertion (CTAP 2.1 §6.2): with an allowList, for its first credential that
+// this authenticator issued; without one, for the RP's discoverable credentials
+// (discoverable.card).
 
 // getAssertion's parameters, and the most keys of its map, plus one.
 const GA_RP_ID: u32 = 1;
 const GA_CLIENT_DATA_HASH: u32 = 2;
 const GA_ALLOW_LIST: u32 = 3;
+const GA_EXTENSIONS: u32 = 4;
 const GA_OPTIONS: u32 = 5;
 const GA_PIN_AUTH: u32 = 6;
 const GA_PIN_PROTOCOL: u32 = 7;
@@ -24,7 +27,22 @@ function get_assertion(params: ref u8[], response: inout u8[]) -> u32 {
     require client_hash.length == SHA256_LENGTH else IsoError.CtapInvalidParameter;
     var flags: u8 = attempt assertion_flags(ref params, ref positions, client_hash);
     var rp_hash: u8[SHA256_LENGTH];
-    var id_start: u32 = attempt find_credential(ref params, ref positions, rp_id, inout rp_hash);
+    attempt hash_rp_id(ref params, rp_id, inout rp_hash);
+    if positions[GA_ALLOW_LIST] == 0 {
+        return first_resident_assertion(
+            ref rp_hash,
+            flags,
+            ref params[client_hash.start..client_hash.start + SHA256_LENGTH],
+            inout response,
+        );
+    }
+    var id_start: u32 = attempt first_valid(
+        ref params,
+        positions[GA_ALLOW_LIST],
+        ref rp_hash,
+        (flags & FLAG_UV) != 0,
+    );
+    require id_start != 0 else IsoError.CtapNoCredentials;
 
     sign_count += 1;
     return answer_assertion(
@@ -36,28 +54,10 @@ function get_assertion(params: ref u8[], response: inout u8[]) -> u32 {
     );
 }
 
-// The RP ID's hash, into `rp_hash`, and where the ID of the first credential of the allowList that
-// this authenticator issued for the RP starts.
-function find_credential(
-    params: ref u8[],
-    positions: ref u32[],
-    rp_id: Span,
-    rp_hash: inout u8[],
-) -> u32 {
-    attempt _ = card.crypto.digest(
-        DigestAlgorithm.Sha256,
-        ref params[rp_id.start..rp_id.start + rp_id.length],
-        inout rp_hash,
-    );
-    require positions[GA_ALLOW_LIST] != 0 else IsoError.CtapNoCredentials;
-    var id_start: u32 = attempt first_valid(ref params, positions[GA_ALLOW_LIST], ref rp_hash);
-    require id_start != 0 else IsoError.CtapNoCredentials;
-    return Ok(id_start);
-}
-
 // The flags of the assertion: user present unless the options say not, and user verified when the
 // pinUvAuthParam verifies with the token. Resident keys and built-in verification are refused.
 function assertion_flags(params: ref u8[], positions: ref u32[], client_hash: Span) -> u8 {
+    attempt check_optional_map(ref params, positions[GA_EXTENSIONS]);
     var options: Options = attempt read_options(ref params, positions[GA_OPTIONS]);
     require not options.rk else IsoError.CtapUnsupportedOption;
     require not options.uv else IsoError.CtapUnsupportedOption;

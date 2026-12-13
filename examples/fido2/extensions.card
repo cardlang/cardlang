@@ -1,0 +1,50 @@
+// makeCredential's extensions: credProtect (CTAP 2.1 §12.1), the only one this authenticator
+// supports. Others are ignored, as CTAP says.
+
+// The credProtect level the extensions ask for (CTAP 2.1 §12.1), or 0 if they don't. A level
+// must be 1, 2 or 3.
+function read_cred_protect(params: ref u8[], extensions_at: u32) -> u32 {
+    if extensions_at == 0 {
+        return Ok(0);
+    }
+    var level_at: u32 = attempt find_text_key(ref params, extensions_at, ref KEY_CRED_PROTECT);
+    if level_at == 0 {
+        return Ok(0);
+    }
+    var level: CborHead = attempt card.cbor.head(ref params[level_at..params.length]);
+    require level.major == CborMajor.Unsigned else IsoError.CtapUnexpectedType;
+    require (level.argument >= CRED_PROTECT_OPTIONAL) and (level.argument <= CRED_PROTECT_REQUIRED)
+        else IsoError.CtapInvalidOption;
+    return Ok(level.argument);
+}
+
+// Adds the extensions to authData, whose fixed part write_auth_data wrote: when credProtect was
+// asked for, the ED flag and {"credProtect": level} after the attested credential data. Returns
+// authData's length.
+function add_extensions(protection: u32, auth: inout u8[]) -> u32 {
+    if protection == 0 {
+        return Ok(AUTH_LENGTH);
+    }
+    auth[AUTH_FLAGS] |= FLAG_ED;
+    var written: u32 = attempt write_extensions(
+        protection,
+        inout auth[AUTH_LENGTH..AUTH_MAX_LENGTH],
+    );
+    return Ok(AUTH_LENGTH + written);
+}
+
+// authData's extensions: {"credProtect": level}.
+function write_extensions(protection: u32, out: inout u8[]) -> u32 {
+    var written: u32 = attempt card.cbor.write_head(CborMajor.Map, 1, inout out[0..out.length]);
+    written += attempt card.cbor.write_string(
+        CborMajor.Text,
+        ref KEY_CRED_PROTECT,
+        inout out[written..out.length],
+    );
+    written += attempt card.cbor.write_head(
+        CborMajor.Unsigned,
+        protection,
+        inout out[written..out.length],
+    );
+    return Ok(written);
+}

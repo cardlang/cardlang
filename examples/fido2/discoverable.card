@@ -1,0 +1,200 @@
+// Assertions with discoverable credentials (CTAP 2.1 §6.2 and §6.3): getAssertion without an
+// allowList answers with the RP's newest discoverable credential, and keeps the others for
+// authenticatorGetNextAssertion. The list is session state, and any other command drops it; the
+// specification's 30-second limit isn't kept, since the platform has no clock.
+
+// The keys that a discoverable credential's answer adds: the user, and on the first answer the
+// number of credentials, when there is more than one.
+const ANSWER_USER: i32 = 4;
+const ANSWER_CREDENTIAL_COUNT: i32 = 5;
+
+// The credentials that getAssertion found and getNextAssertion hasn't returned yet: their slots,
+// newest first, how many there are, which is next, and what each assertion signs with them.
+session pending_slots: u8[RESIDENT_SLOTS];
+session pending_count: u32;
+session pending_next: u32;
+session pending_client_hash: u8[SHA256_LENGTH];
+session pending_flags: u8;
+
+// getAssertion without an allowList: the RP's discoverable credentials that `flags` lets through,
+// newest first; the first is answered, the rest kept for getNextAssertion.
+function first_resident_assertion(
+    rp_hash: ref u8[],
+    flags: u8,
+    client_hash: ref u8[],
+    response: inout u8[],
+) -> u32 {
+    attempt list_residents(ref rp_hash, (flags & FLAG_UV) != 0);
+    require pending_count != 0 else IsoError.CtapNoCredentials;
+    pending_client_hash[0..SHA256_LENGTH] = client_hash;
+    pending_flags = flags;
+    return next_resident_assertion(true, inout response);
+}
+
+// authenticatorGetNextAssertion (0x08): the next credential of the last getAssertion's list.
+function get_next_assertion(response: inout u8[]) -> u32 {
+    require pending_next < pending_count else IsoError.CtapNotAllowed;
+    return next_resident_assertion(false, inout response);
+}
+
+// Ends a getAssertion's list: called for every command except getNextAssertion.
+function forget_pending() {
+    pending_count = 0;
+    pending_next = 0;
+    return Ok();
+}
+
+// The RP's discoverable credentials that user verification `uv` lets through, as the pending list,
+// newest first.
+function list_residents(rp_hash: ref u8[], uv: bool) {
+    attempt forget_pending();
+    for slot: u32 in 0..RESIDENT_SLOTS {
+        var listed: bool = attempt is_listed(slot, ref rp_hash, uv);
+        if listed {
+            attempt add_pending(slot);
+        }
+    }
+    return Ok();
+}
+
+// Whether the slot keeps a credential of the RP whose ID's hash is `rp_hash` that may be used
+// without an allowList: without user verification, only one of credProtect level 1 (CTAP 2.1
+// §12.1).
+function is_listed(slot: u32, rp_hash: ref u8[], uv: bool) -> bool {
+    if not residents[slot].used {
+        return Ok(false);
+    }
+    var same_rp: bool = equal(ref residents[slot].rp_hash, ref rp_hash);
+    var level: u8 = residents[slot].credential_id[ID_LEVEL];
+    var open: bool = uv or (convert<u32>(level) == CRED_PROTECT_OPTIONAL);
+    return Ok(same_rp and open);
+}
+
+// Adds the slot to the pending list, moving it in front of the credentials made before it.
+function add_pending(slot: u32) {
+    var position: u32 = pending_count;
+    pending_slots[position] = truncate<u8>(slot);
+    pending_count += 1;
+    while position > 0 {
+        var newer: bool = attempt is_newer(position, position - 1);
+        if not newer {
+            return Ok();
+        }
+        var held: u8 = pending_slots[position];
+        pending_slots[position] = pending_slots[position - 1];
+        pending_slots[position - 1] = held;
+        position -= 1;
+    }
+    return Ok();
+}
+
+// Whether the pending list's entry `entry` was made after its entry `other`.
+function is_newer(entry: u32, other: u32) -> bool {
+    var entry_slot: u32 = convert<u32>(pending_slots[entry]);
+    var other_slot: u32 = convert<u32>(pending_slots[other]);
+    return Ok(residents[entry_slot].created > residents[other_slot].created);
+}
+
+// The assertion of the list's next credential, with its user; the first answer of a list of more
+// than one also says how many there are.
+function next_resident_assertion(first: bool, response: inout u8[]) -> u32 {
+    var slot: u32 = convert<u32>(pending_slots[pending_next]);
+    pending_next += 1;
+    sign_count += 1;
+    var written: u32 = attempt answer_assertion(
+        ref residents[slot].rp_hash,
+        pending_flags,
+        ref pending_client_hash,
+        ref residents[slot].credential_id,
+        inout response,
+    );
+    var with_count: bool = first and (pending_count > 1);
+    var pairs: u32 = ANSWER_PAIRS + 1;
+    if with_count {
+        pairs += 1;
+    }
+    // answer_assertion wrote a map of ANSWER_PAIRS; the head of a map of fewer than 24 pairs is
+    // one byte, so it is written again in place, with the pairs added here.
+    attempt _ = card.cbor.write_head(
+        CborMajor.Map,
+        pairs,
+        inout response[CTAP_BODY..CTAP_BODY + 1],
+    );
+    written += attempt write_user(slot, inout response[written..response.length]);
+    if with_count {
+        written += attempt card.cbor.write_int(
+            ANSWER_CREDENTIAL_COUNT,
+            inout response[written..response.length],
+        );
+        written += attempt card.cbor.write_head(
+            CborMajor.Unsigned,
+            pending_count,
+            inout response[written..response.length],
+        );
+    }
+    return Ok(written);
+}
+
+// 4: the slot's user, {"id": userId}, with "name" and "displayName" only when the user is verified
+// and the RP has more than one account here (CTAP 2.1 §6.2.2), and only those it was given.
+function write_user(slot: u32, out: inout u8[]) -> u32 {
+    var names: UserNames = resident_names[slot];
+    var named: bool = ((pending_flags & FLAG_UV) != 0) and (pending_count > 1);
+    if not named {
+        names.name.length = 0;
+        names.display_name.length = 0;
+    }
+    var pairs: u32 = 1;
+    if names.name.length != 0 {
+        pairs += 1;
+    }
+    if names.display_name.length != 0 {
+        pairs += 1;
+    }
+    var written: u32 = attempt card.cbor.write_int(ANSWER_USER, inout out[0..out.length]);
+    written += attempt card.cbor.write_head(CborMajor.Map, pairs, inout out[written..out.length]);
+    written += attempt write_user_field(
+        ref KEY_ID,
+        residents[slot].user_id,
+        CborMajor.Bytes,
+        inout out[written..out.length],
+    );
+    if names.name.length != 0 {
+        written += attempt write_user_field(
+            ref KEY_NAME,
+            names.name,
+            CborMajor.Text,
+            inout out[written..out.length],
+        );
+    }
+    if names.display_name.length != 0 {
+        written += attempt write_user_field(
+            ref KEY_DISPLAY_NAME,
+            names.display_name,
+            CborMajor.Text,
+            inout out[written..out.length],
+        );
+    }
+    return Ok(written);
+}
+
+// One pair of the user map: the text key `key`, and the field's bytes as a string of type `major`.
+function write_user_field(
+    key: ref u8[],
+    field: UserField,
+    major: CborMajor,
+    out: inout u8[],
+) -> u32 {
+    var written: u32 = attempt card.cbor.write_string(
+        CborMajor.Text,
+        ref key,
+        inout out[0..out.length],
+    );
+    var length: u32 = convert<u32>(field.length);
+    written += attempt card.cbor.write_string(
+        major,
+        ref field.bytes[0..length],
+        inout out[written..out.length],
+    );
+    return Ok(written);
+}

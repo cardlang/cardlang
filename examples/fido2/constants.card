@@ -20,11 +20,16 @@ const SS_AES_KEY: u32 = 7;
 const KEY_ID: u8[2] = b"id";
 const KEY_TYPE: u8[4] = b"type";
 const KEY_ALG: u8[3] = b"alg";
+const KEY_NAME: u8[4] = b"name";
+const KEY_ICON: u8[4] = b"icon";
+const KEY_DISPLAY_NAME: u8[11] = b"displayName";
 const KEY_RK: u8[2] = b"rk";
 const KEY_UP: u8[2] = b"up";
 const KEY_UV: u8[2] = b"uv";
 const PUBLIC_KEY: u8[10] = b"public-key";
-const FMT_NONE: u8[4] = b"none";
+const FMT_PACKED: u8[6] = b"packed";
+const KEY_SIG: u8[3] = b"sig";
+const KEY_CRED_PROTECT: u8[11] = b"credProtect";
 const KEY_PLAT: u8[4] = b"plat";
 const KEY_CLIENT_PIN: u8[9] = b"clientPin";
 const VERSION: u8[8] = b"FIDO_2_0";
@@ -50,6 +55,11 @@ const POINT_LENGTH: u32 = 65;
 const COORDINATE_LENGTH: u32 = 32;
 const RAW_SIGNATURE_LENGTH: u32 = 64;
 const MAX_DER_SIGNATURE: u32 = 72;
+
+// The credProtect levels (CTAP 2.1 §12.1): userVerificationOptional,
+// userVerificationOptionalWithCredentialIDList and userVerificationRequired.
+const CRED_PROTECT_OPTIONAL: u32 = 1;
+const CRED_PROTECT_REQUIRED: u32 = 3;
 
 // The success status of a CTAP response: its first byte.
 const CTAP_SUCCESS: u8 = 0;
@@ -77,9 +87,11 @@ errors IsoError {
     CtapMissingParameter = 0x9114;
     CtapCredentialExcluded = 0x9119;
     CtapUnsupportedAlgorithm = 0x9126;
+    CtapKeyStoreFull = 0x9128;
     CtapUnsupportedOption = 0x912B;
     CtapInvalidOption = 0x912C;
     CtapNoCredentials = 0x912E;
+    CtapNotAllowed = 0x9130;
     CtapPinInvalid = 0x9131;
     CtapPinBlocked = 0x9132;
     CtapPinAuthInvalid = 0x9133;

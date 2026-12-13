@@ -75,6 +75,24 @@ function read_string(data: ref u8[], offset: u32, major: CborMajor) -> Span {
     return Ok(Span { start: offset + head.size, length: head.argument });
 }
 
+// If the map at `offset` has text key `name`, its value must be text.
+function check_optional_text(data: ref u8[], offset: u32, name: ref u8[]) {
+    var value_at: u32 = attempt find_text_key(ref data, offset, ref name);
+    if value_at != 0 {
+        attempt _ = read_string(ref data, value_at, CborMajor.Text);
+    }
+    return Ok();
+}
+
+// The value at `offset` is a map, if there is one: an absent parameter has offset 0.
+function check_optional_map(data: ref u8[], offset: u32) {
+    if offset != 0 {
+        var head: CborHead = attempt card.cbor.head(ref data[offset..data.length]);
+        require head.major == CborMajor.Map else IsoError.CtapUnexpectedType;
+    }
+    return Ok();
+}
+
 // The Boolean at `offset`.
 function read_bool(data: ref u8[], offset: u32) -> bool {
     var head: CborHead = attempt card.cbor.head(ref data[offset..data.length]);
@@ -105,12 +123,11 @@ function read_options(data: ref u8[], offset: u32) -> Options {
     return Ok(options);
 }
 
-// Whether the map at `offset` has "type": "public-key".
+// Whether the map at `offset` has "type": "public-key". The type is required, and is text: a
+// type this authenticator doesn't know is not an error, and is false.
 function has_public_key_type(data: ref u8[], offset: u32) -> bool {
     var type_at: u32 = attempt find_text_key(ref data, offset, ref KEY_TYPE);
-    if type_at == 0 {
-        return Ok(false);
-    }
+    require type_at != 0 else IsoError.CtapMissingParameter;
     var name: Span = attempt read_string(ref data, type_at, CborMajor.Text);
     return Ok(equal(ref data[name.start..name.start + name.length], ref PUBLIC_KEY));
 }
@@ -133,14 +150,15 @@ function supports_es256(data: ref u8[], offset: u32) -> bool {
 }
 
 // Whether the PublicKeyCredentialParameters map at `offset` is {"alg": -7, "type": "public-key"}.
+// Both are required, "alg" an integer and "type" text.
 function offers_es256(data: ref u8[], offset: u32) -> bool {
     var alg_at: u32 = attempt find_text_key(ref data, offset, ref KEY_ALG);
-    var type_ok: bool = attempt has_public_key_type(ref data, offset);
-    if (alg_at == 0) or (not type_ok) {
-        return Ok(false);
-    }
+    require alg_at != 0 else IsoError.CtapMissingParameter;
     var alg: CborHead = attempt card.cbor.head(ref data[alg_at..data.length]);
-    return Ok((alg.major == CborMajor.Negative) and (alg.argument == ES256_ARGUMENT));
+    require (alg.major == CborMajor.Unsigned) or (alg.major == CborMajor.Negative)
+        else IsoError.CtapUnexpectedType;
+    var type_ok: bool = attempt has_public_key_type(ref data, offset);
+    return Ok(type_ok and (alg.major == CborMajor.Negative) and (alg.argument == ES256_ARGUMENT));
 }
 
 // Write the COSE key of a P-256 public point (65-byte SEC 1 form): {1: 2, 3: alg, -1: 1, -2: x,

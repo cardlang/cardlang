@@ -6,7 +6,7 @@ through a small CtapDevice that does what python-fido2's PC/SC device does. Wher
 dependency group), python-fido2's own PC/SC device runs too, over a stand-in for a reader connection.
 
 The checks are a WebAuthn registration and authentication, made by python-fido2's client and verified by its server,
-then the client PIN (both protocols), a wrong PIN, changing it, and authenticatorReset.
+a login with discoverable credentials of two accounts and no allowList, then the client PIN (both protocols), a wrong PIN, changing it, and authenticatorReset.
 
 Usage: uv run python -I tests/fido2_client_check.py . [--backend NAME]      (default: pyvm)
 """
@@ -102,6 +102,23 @@ def webauthn(device, pin=None, uv="discouraged"):
     server.authenticate_complete(state, [credential], selection.get_response(0))
     return auth_data, credential
 
+def discoverable_login(device):
+    """Two accounts with discoverable credentials, then a login without an allowList: python-fido2 gets both, the newest
+    first, through getNextAssertion, and its server verifies the first. Returns the user IDs in the order given."""
+    server = Fido2Server(PublicKeyCredentialRpEntity(name="Example", id=RP_ID))
+    client = Fido2Client(device, DefaultClientDataCollector(ORIGIN))
+    credentials = {}
+    for name in ("alice", "bob"):
+        user = PublicKeyCredentialUserEntity(id=name.encode(), name=name, display_name=name.title())
+        options, state = server.register_begin(user, resident_key_requirement="required", user_verification="discouraged")
+        response = client.make_credential(options["publicKey"])
+        credentials[name.encode()] = server.register_complete(state, response).credential_data
+    options, state = server.authenticate_begin(user_verification="discouraged")
+    selection = client.get_assertion(options["publicKey"])
+    users = [assertion.user["id"] for assertion in selection.get_assertions()]
+    server.authenticate_complete(state, list(credentials.values()), selection.get_response(0))
+    return users
+
 def checks(name, make):
     device = make()
     ctap = Ctap2(device)
@@ -124,6 +141,13 @@ def checks(name, make):
     except ClientError as e:
         refused = e.code == ClientError.ERR.DEVICE_INELIGIBLE or repr(e)
     check(f"{name}: an unknown credential is refused: no credential on this device", refused is True, refused)
+
+    try:
+        users = discoverable_login(make())
+    except Exception as e:
+        users = repr(e)
+    check(f"{name}: a login without an allowList: both accounts, newest first, verified by python-fido2's server",
+          users == [b"bob", b"alice"], users)
 
     for protocol in (PinProtocolV2(), PinProtocolV1()):
         p = protocol.VERSION

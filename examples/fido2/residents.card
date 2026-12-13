@@ -1,0 +1,168 @@
+// Discoverable (resident) credentials (CTAP 2.1 §6.1.2 step 15): makeCredential keeps a credential
+// when the options ask for rk, in a fixed number of slots, with the user it belongs to. The key is
+// still derived from the credential's ID (credentials.card); a slot only says it exists.
+
+// The most discoverable credentials this authenticator keeps, and the most bytes it keeps of a
+// user's ID, name and display name. A longer name is cut short, at a character's boundary, as
+// CTAP 2.1 §6.1.2 allows; a longer ID is refused.
+const RESIDENT_SLOTS: u32 = 16;
+const USER_FIELD_LENGTH: u32 = 64;
+// A UTF-8 continuation byte is 10xxxxxx: a name is never cut in front of one.
+const UTF8_CONTINUATION_MASK: u8 = 0xC0;
+const UTF8_CONTINUATION: u8 = 0x80;
+
+// A user field as a slot keeps it: its bytes, and how many of them count.
+struct UserField {
+    bytes: u8[USER_FIELD_LENGTH];
+    length: u8;
+}
+
+// A discoverable credential: the RP ID's hash, the user's ID, the credential's ID, and its place in
+// the order of the credentials made, as the count of those made before it.
+struct Resident {
+    used: bool;
+    rp_hash: u8[SHA256_LENGTH];
+    user_id: UserField;
+    credential_id: u8[CREDENTIAL_ID_LENGTH];
+    created: u32;
+}
+
+// The user's name and display name, kept for a discoverable credential in the slot of the same
+// number.
+struct UserNames {
+    name: UserField;
+    display_name: UserField;
+}
+
+// The names are kept apart from the credentials so that neither array is larger than what the
+// platform can update in one atomic step: a slot's two parts are written in one transaction.
+persistent residents: Resident[RESIDENT_SLOTS];
+persistent resident_names: UserNames[RESIDENT_SLOTS];
+persistent residents_made: u32;
+
+// When the request's options ask for a discoverable credential, keeps the credential with ID
+// `credential_id`, made for the RP whose ID's hash is `rp_hash`, with the request's user. A
+// credential of the same RP and user ID gives up its slot to it.
+function store_resident(
+    params: ref u8[],
+    positions: ref u32[],
+    rp_hash: ref u8[],
+    credential_id: ref u8[],
+) {
+    var options: Options = attempt read_options(ref params, positions[MC_OPTIONS]);
+    if not options.rk {
+        return Ok();
+    }
+    var resident: Resident;
+    resident.user_id = attempt read_user_id(ref params, positions[MC_USER]);
+    var names: UserNames = attempt read_user_names(ref params, positions[MC_USER]);
+    resident.used = true;
+    resident.rp_hash[0..SHA256_LENGTH] = rp_hash;
+    resident.credential_id[0..CREDENTIAL_ID_LENGTH] = credential_id;
+    resident.created = residents_made;
+    var user_id_length: u32 = convert<u32>(resident.user_id.length);
+    var slot: u32 = attempt find_slot(ref rp_hash, ref resident.user_id.bytes[0..user_id_length]);
+
+    // The slot's two parts and the count change together, so no two credentials ever get the same
+    // place in the order.
+    transaction {
+        residents[slot] = resident;
+        resident_names[slot] = names;
+        residents_made += 1;
+    }
+    return Ok();
+}
+
+// The user's ID, from the request's user map at `user_at`; at most USER_FIELD_LENGTH bytes.
+function read_user_id(params: ref u8[], user_at: u32) -> UserField {
+    var id_at: u32 = attempt find_text_key(ref params, user_at, ref KEY_ID);
+    var id: Span = attempt read_string(ref params, id_at, CborMajor.Bytes);
+    require id.length <= USER_FIELD_LENGTH else IsoError.CtapInvalidLength;
+    return read_user_field(ref params, user_at, ref KEY_ID, CborMajor.Bytes);
+}
+
+// The user's name and display name, from the request's user map at `user_at`, each cut short to
+// USER_FIELD_LENGTH bytes.
+function read_user_names(params: ref u8[], user_at: u32) -> UserNames {
+    var names: UserNames;
+    names.name = attempt read_user_field(ref params, user_at, ref KEY_NAME, CborMajor.Text);
+    names.display_name = attempt read_user_field(
+        ref params,
+        user_at,
+        ref KEY_DISPLAY_NAME,
+        CborMajor.Text,
+    );
+    return Ok(names);
+}
+
+// The value of key `name` in the user map at `user_at`, of the given major type, cut short to
+// USER_FIELD_LENGTH bytes; empty if the map has no such key.
+function read_user_field(
+    params: ref u8[],
+    user_at: u32,
+    name: ref u8[],
+    major: CborMajor,
+) -> UserField {
+    var field: UserField;
+    var value_at: u32 = attempt find_text_key(ref params, user_at, ref name);
+    if value_at == 0 {
+        return Ok(field);
+    }
+    var value: Span = attempt read_string(ref params, value_at, major);
+    var length: u32 = attempt cut_length(ref params[value.start..value.start + value.length]);
+    field.bytes[0..length] = params[value.start..value.start + length];
+    field.length = truncate<u8>(length);
+    return Ok(field);
+}
+
+// How much of `text` a slot keeps: all of it up to USER_FIELD_LENGTH bytes, or else the longest
+// part of that length that ends at a character's boundary.
+function cut_length(text: ref u8[]) -> u32 {
+    if text.length <= USER_FIELD_LENGTH {
+        return Ok(text.length);
+    }
+    var length: u32 = USER_FIELD_LENGTH;
+    while (length > 0) and ((text[length] & UTF8_CONTINUATION_MASK) == UTF8_CONTINUATION) {
+        length -= 1;
+    }
+    return Ok(length);
+}
+
+// The slot for a credential of the RP and user: the one already kept for them, or else the first
+// free one. With neither, the store is full (CTAP2_ERR_KEY_STORE_FULL).
+function find_slot(rp_hash: ref u8[], user_id: ref u8[]) -> u32 {
+    var free: u32 = RESIDENT_SLOTS;
+    for slot: u32 in 0..RESIDENT_SLOTS {
+        var same: bool = attempt is_same_account(slot, ref rp_hash, ref user_id);
+        if same {
+            return Ok(slot);
+        }
+        if (not residents[slot].used) and (free == RESIDENT_SLOTS) {
+            free = slot;
+        }
+    }
+    require free != RESIDENT_SLOTS else IsoError.CtapKeyStoreFull;
+    return Ok(free);
+}
+
+// Whether the slot keeps a credential of the RP whose ID's hash is `rp_hash`, for the user ID
+// `user_id`.
+function is_same_account(slot: u32, rp_hash: ref u8[], user_id: ref u8[]) -> bool {
+    if not residents[slot].used {
+        return Ok(false);
+    }
+    if convert<u32>(residents[slot].user_id.length) != user_id.length {
+        return Ok(false);
+    }
+    var same_rp: bool = equal(ref residents[slot].rp_hash, ref rp_hash);
+    var same_user: bool = equal(ref residents[slot].user_id.bytes[0..user_id.length], ref user_id);
+    return Ok(same_rp and same_user);
+}
+
+// Empties every slot, for authenticatorReset (CTAP 2.1 §6.6). Called in its transaction.
+function forget_residents() {
+    for slot: u32 in 0..RESIDENT_SLOTS {
+        residents[slot].used = false;
+    }
+    return Ok();
+}

@@ -29,6 +29,7 @@ SW_CLA_NOT_SUPPORTED = 0x6E00
 SW_TRAP = 0x6F00
 
 INS_SELECT, INS_GET_RESPONSE, INS_MANAGE_CHANNEL = 0xA4, 0xC0, 0x70
+CLA_CTAP = 0x80                         # CTAP's class over NFC, which some FIDO readers also give GET RESPONSE
 
 class Applet:
     """An applet on the card: its AID and its backend card."""
@@ -149,7 +150,7 @@ class VirtualCard:
         if c.cla == 0xFF: return self._sw(SW_CLA_NOT_SUPPORTED)
         if self._channel(c.cla) != 0 or c.ins == INS_MANAGE_CHANNEL:
             return self._sw(SW_CHANNEL_NOT_SUPPORTED, "only the basic channel")
-        if c.ins == INS_GET_RESPONSE and c.cla & ~0x10 == 0x00 and self.chain is None:
+        if c.ins == INS_GET_RESPONSE and self._is_get_response_class(c.cla) and self.chain is None:
             return self._get_response(c)
         self.pending = b""                              # any other command drops what was not fetched
         header = bytes([c.cla & ~0x10, c.ins, c.p1, c.p2])
@@ -212,6 +213,12 @@ class VirtualCard:
         part = data[:ne]
         self.pending = data[ne:]
         return apdu.response(part, 0x6100 | min(len(self.pending), 256) % 256)
+
+    def _is_get_response_class(self, cla):
+        """GET RESPONSE is interindustry (CLA 00). FIDO readers such as libfido2 and FIDO's conformance tools send it
+        with CTAP's class, 80, so that class is taken too while a response waits; otherwise 80 C0 is the applet's."""
+        cla &= ~0x10
+        return cla == 0x00 or (cla == CLA_CTAP and bool(self.pending))
 
     def _get_response(self, c):
         if not self.pending: return self._sw(SW_CONDITIONS, "GET RESPONSE with nothing to send")
