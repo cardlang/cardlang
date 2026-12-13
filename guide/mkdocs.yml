@@ -43,6 +43,10 @@ hooks:
 extra_css:
   - stylesheets/cardlang.css
 
+extra_javascript:
+  - path: javascripts/playground.js
+    type: module
+
 markdown_extensions:
   - admonition
   - attr_list
@@ -70,3 +74,4 @@ nav:
   - 11. Coming from C or Java Card: 11-coming-from-c.md
   - Reference:
       - Platform reference: reference-platform.md
+  - Playground: playground.md

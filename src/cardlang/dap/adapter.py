@@ -70,22 +70,15 @@ class ScenarioDriver:
     def run(self):
         """Run the scenario; return the exit status."""
         from cardlang.harness import scenario
-        from cardlang import cli as clc
         ad = self.adapter
         def before(lineno, step_name, words):
             self.line = lineno; ad.where = None
             if lineno in ad.scenario_breaks or ad.mode == "entry": ad.stop("breakpoint" if ad.mode != "entry" else "entry")
         def trace(lineno, step_name, words, outcome):
+            ad.out(scenario.trace_line(self.scenario.name, self.card, lineno, step_name, words, outcome))
             if step_name == "expect":
                 _, want, got = outcome
-                ad.out(f"{self.scenario.name}:{lineno}: {'ok  ' if want == got else 'FAIL'} expect {' '.join(words)}"
-                       + ("" if want == got else f"  (got {got})"))
                 if want != got and "expect" in ad.filters: ad.stop("exception", None, f"expect failed: got {got}")
-            else:
-                res = clc.describe(outcome)
-                if outcome and outcome[0] == "trap" and self.card.trap_position():
-                    f, l = self.card.trap_position(); res += f" at {pathlib.Path(f).name}:{l}"
-                ad.out(f"{self.scenario.name}:{lineno}: {step_name} {' '.join(words)[:60]}" + (f"  -> {res}" if res else ""))
         failed = scenario.run_scenario(self.card, self.scenario.read_text(encoding="utf-8"), trace, before)
         ad.out(f"{self.scenario.name}: " + ("passed" if failed is None else "FAILED, " + failed) + " (pyvm)")
         return 0 if failed is None else 1

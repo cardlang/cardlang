@@ -87,6 +87,43 @@ def declarations(text):
     out[-1][1] += "\n" + "\n".join(lines[last:])
     return [tuple(d) for d in out]
 
+def add_program(programs, words, text):
+    """Apply a `program NAME [remove=A,B] [binding=B]` block to programs (name -> {"decls", "binding"}): its
+    declarations replace those of the same names. Returns a problem, or None."""
+    if len(words) < 2: return "a program needs a name"
+    opts = dict(w.split("=", 1) for w in words[2:] if "=" in w)
+    try:
+        decls = declarations(text)
+    except ValueError as e:
+        return f"program {words[1]}: {e}"
+    prog = programs.setdefault(words[1], {"decls": {}, "binding": None})
+    gone = [n for n in opts.get("remove", "").split(",") if n]
+    missing = [n for n in gone if n not in prog["decls"]]
+    if missing: return f"program {words[1]}: nothing to remove called {', '.join(missing)}"
+    for n in gone: del prog["decls"][n]
+    prog["decls"].update(decls)
+    if "binding" in opts: prog["binding"] = opts["binding"]
+    return None
+
+def program_text(prog):
+    """A program's source as it stands: its declarations, one after another."""
+    return "\n\n".join(d.strip("\n") for d in prog["decls"].values()) + "\n"
+
+def examples(docs):
+    """Every checked scenario of the guide, with its program as it stands at that point (and its binding in a
+    first comment, as clc reads it), in the order the check reads them: [(path, line, name, program text, scenario text)]. The guide's site offers each in the playground."""
+    programs = {}; out = []
+    for md in sorted(docs.rglob("*.md")):
+        for line, lang, note, text, _ in blocks(md):
+            words = (note or "").split()
+            if lang == "cardlang" and words[:1] == ["program"]:
+                add_program(programs, words, text)
+            elif lang == "scenario" and words[:1] == ["scenario"] and len(words) > 1 and words[1] in programs:
+                prog = programs[words[1]]
+                head = f"// binding: {prog['binding']}\n" if prog["binding"] else ""
+                out.append((md, line, words[1], head + program_text(prog), text))
+    return out
+
 ELISION = "// ..."
 
 def excerpt_problem(block, source):
@@ -119,7 +156,7 @@ def main(repo):
     def build(name, where):
         """The program as it stands now: its file, or None, after reporting (once per version) whether it compiles."""
         prog = programs[name]
-        text = "\n\n".join(d.strip("\n") for d in prog["decls"].values()) + "\n"
+        text = program_text(prog)
         key = (name, text, prog["binding"])
         if key not in versions:
             f = tmp / f"{name}-{len(versions)}.card"; f.write_text(text, encoding="utf-8")
@@ -158,20 +195,8 @@ def main(repo):
             if (kind == "scenario") != (lang == "scenario"):
                 report(False, where, f"a {lang} block marked {kind}"); continue
             if kind == "program":
-                if len(words) < 2: report(False, where, "a program needs a name"); continue
-                opts = dict(w.split("=", 1) for w in words[2:] if "=" in w)
-                try:
-                    decls = declarations(text)
-                except ValueError as e:
-                    report(False, where, f"program {words[1]}: {e}"); continue
-                prog = programs.setdefault(words[1], {"decls": {}, "binding": None})
-                gone = [n for n in opts.get("remove", "").split(",") if n]
-                missing = [n for n in gone if n not in prog["decls"]]
-                if missing:
-                    report(False, where, f"program {words[1]}: nothing to remove called {', '.join(missing)}"); continue
-                for n in gone: del prog["decls"][n]
-                prog["decls"].update(decls)
-                if "binding" in opts: prog["binding"] = opts["binding"]
+                problem = add_program(programs, words, text)
+                if problem: report(False, where, problem); continue
                 shown[words[1]] = where
             elif kind == "excerpt":
                 source = (L.root / words[1]) if len(words) > 1 else None

@@ -101,13 +101,6 @@ def cmd_disasm(a):
         except compiler.InvalidProgram as e: print_diagnostics(e.diagnostics, False); return 1
     print(disasm.listing(img)); return 0
 
-def describe(outcome):
-    if outcome is None: return ""
-    if outcome[0] == "ok": return "ok " + " ".join(f"{b:02x}" for b in outcome[1]) if outcome[1] else "ok"
-    if outcome[0] == "err": return f"err {outcome[1]} {outcome[2] if isinstance(outcome[2], str) else hex(outcome[2])}"
-    if outcome[0] == "trap": return f"trap {outcome[1] or '(application unavailable)'}"
-    return " ".join(str(x) for x in outcome)
-
 def cmd_run(a):
     from cardlang.harness import backends, scenario
     sc = pathlib.Path(a.scenario)
@@ -116,14 +109,7 @@ def cmd_run(a):
     if ds: print_diagnostics(ds, False); return 1
     card = backends.build(a.backend, prog.files, prog.binding)
     def trace(lineno, step, words, outcome):
-        if step == "expect":
-            _, want, got = outcome; mark = "ok  " if want == got else "FAIL"
-            print(f"{sc.name}:{lineno}: {mark} expect {' '.join(words)}" + ("" if want == got else f"  (got {got})"))
-        else:
-            shown = " ".join(words); res = describe(outcome)
-            if outcome and outcome[0] == "trap" and hasattr(card, "trap_position") and card.trap_position():
-                f, line = card.trap_position(); res += f" at {pathlib.Path(f).name}:{line}"
-            print(f"{sc.name}:{lineno}: {step} {shown[:60]}{'...' if len(shown) > 60 else ''}" + (f"  -> {res}" if res else ""))
+        print(scenario.trace_line(sc.name, card, lineno, step, words, outcome))
     problem = scenario.run_scenario(card, sc.read_text(encoding="utf-8"), trace)
     print(f"{sc.name}: " + ("passed" if problem is None else "FAILED, " + problem) + f" ({a.backend})")
     return 0 if problem is None else 1

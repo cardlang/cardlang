@@ -51,6 +51,8 @@ command 07              # an operation the counter does not know
 expect err app 2
 ```
 
+You can run it yourself, and change it, with nothing installed: **Try it in the playground**, under the scenario, opens it in the [playground](playground.md), which checks, compiles and runs CardLang in your browser. Every scenario in the guide has that link.
+
 Every example in the guide is checked this way, so it compiles and behaves as the text says it does. Many mistakes never get as far as running. The compiler rejects this line, for instance, because it mixes two operators without parentheses:
 
 <!-- check: error CE-EXP-4 -->
