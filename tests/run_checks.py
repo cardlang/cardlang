@@ -60,6 +60,7 @@ RUNS = [
     ("tests/card_style.py", None, "the applets against language/style.md: layout, names, numbers, length, comments", QUICK),
     ("editors/vscode/check_extension.py", None, "VS Code extension: grammars, keywords and steps match the language", QUICK),
     ("tests/guidecheck.py", None, "the guide: every example compiles, fails as it says, or passes its scenario"),
+    ("tests/playground_check.py", None, "the guide's playground: clc's diagnostics, figures, listing and steps, from text"),
     ("tests/guide_reference.py", "--check", "the guide's platform reference matches the catalog, the types, CardError and RTF-4", QUICK),
     # References stay correct: links, anchors and named files in every document; paths only through layout.
     ("tests/linkcheck.py", None, "links, anchors and named files in every document; repository paths only through layout", QUICK),

@@ -30,6 +30,20 @@ serves a live preview, and `uv run mkdocs build --strict -f guide/mkdocs.yml` bu
 
 CardLang and scenario code is highlighted by the package's own Pygments lexers, in `src/cardlang/highlight.py`. Use `cardlang` and `scenario` as the language of a fenced block.
 
+## The playground
+
+[`docs/playground.md`](docs/playground.md) runs the toolchain in the reader's browser: [Pyodide](https://pyodide.org/) in a worker (`docs/javascripts/playground-worker.js`) runs `cardlang.playground` (`src/cardlang/playground.py`), which answers what `clc` would print, and `docs/javascripts/playground.js` draws the editors, from [CodeMirror](https://codemirror.net/), and the output. Pyodide comes from jsDelivr and CodeMirror from esm.sh; nothing the reader types leaves the page.
+
+The site's hook, `hooks.py`, gives it what it needs. Under each checked scenario it adds **Try it in the playground**, with the program as it stands there, built the way `tests/guidecheck.py` builds it. In the built site, next to the page, it writes `toolchain.zip` (the bundle of `editors/vscode/bundle.py`, laid out like the repository), `examples.json` (those programs and scenarios) and `language.json` (the word lists of the VS Code grammars, which the editor colours). `tests/playground_check.py` checks that the Python side answers what `clc` does, and that every example passes in it.
+
+`tests/playground_browser_check.py` runs the page itself in Chromium, with Playwright, on the built site served locally: Python starts, a run gives the Python side's lines, the tabs, a typed error, a share link and **Try it** work, and the console stays clean. GitHub runs it on every change to the guide; to run it here, which needs the network:
+
+```bash
+uv sync --group browser          # add --group reader to keep pyscard
+uv run --no-sync playwright install chromium
+uv run --no-sync python -I tests/playground_browser_check.py .
+```
+
 ## Every example is checked
 
 `tests/guidecheck.py`, run by `tests/run_checks.py` and by GitHub, checks every `cardlang` and `scenario` block. A comment on the line before each block says what it is:

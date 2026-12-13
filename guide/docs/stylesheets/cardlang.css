@@ -64,3 +64,39 @@
 
 .md-typeset .highlight:has(> span.filename.cl-fails) > pre { border-left: 0.2rem solid var(--cl-fails); }
 .md-typeset .highlight:has(> span.filename.cl-buggy) > pre { border-left: 0.2rem solid var(--cl-buggy); }
+
+/* The playground (playground.md, javascripts/playground.js): a bar, two editors side by side, and panels. */
+
+.md-typeset .cl-playground { margin: 1em 0; }
+
+.cl-pg-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin-bottom: 0.6rem; }
+.cl-pg-bar select { max-width: 32rem; font: inherit; padding: 0.3rem; color: var(--md-default-fg-color);
+  background: var(--md-default-bg-color); border: 1px solid var(--md-default-fg-color--lighter); border-radius: 0.2rem; }
+.md-typeset .cl-pg-bar .md-button { margin: 0; padding: 0.3em 1.2em; cursor: pointer; }
+.md-typeset .cl-pg-bar .md-button:disabled { opacity: 0.5; cursor: wait; }
+#cl-pg-status { color: var(--md-default-fg-color--light); font-size: 0.75rem; }
+
+.cl-pg-editors { display: grid; grid-template-columns: 3fr 2fr; gap: 0.6rem; }
+@media (max-width: 60em) { .cl-pg-editors { grid-template-columns: 1fr; } }
+.cl-pg-pane { display: flex; flex-direction: column; min-width: 0; }
+.cl-pg-label { font-family: var(--md-code-font-family); font-size: 0.7rem; color: var(--md-default-fg-color--light);
+  padding: 0.2rem 0.4rem; }
+.cl-pg-editor { height: 28rem; border: 1px solid var(--md-default-fg-color--lightest); border-radius: 0.2rem;
+  overflow: hidden; }
+
+.cl-pg-tabs { display: flex; gap: 0.2rem; margin-top: 0.8rem; border-bottom: 1px solid var(--md-default-fg-color--lightest); }
+.cl-pg-tabs button { font: inherit; font-size: 0.75rem; padding: 0.3rem 0.9rem; cursor: pointer; background: none;
+  color: var(--md-default-fg-color--light); border: none; border-bottom: 0.15rem solid transparent; }
+.cl-pg-tabs button[aria-selected="true"] { color: var(--md-typeset-a-color); border-bottom-color: var(--md-typeset-a-color); }
+.md-typeset pre.cl-pg-panel { margin-top: 0; padding: 0.8rem; min-height: 6rem; max-height: 32rem; overflow: auto;
+  font-size: 0.75rem; background: var(--md-code-bg-color); color: var(--md-code-fg-color); white-space: pre; }
+.md-typeset a.cl-pg-diagnostic { color: var(--cl-fails); }
+
+/* "Try it in the playground", under each of the guide's scenarios (guide/hooks.py). */
+.md-typeset a.cl-try { font-size: 0.75rem; }
+.md-typeset a.cl-try::before { content: "\25B6\00a0"; }
+.md-typeset pre.cl-pg-panel[hidden] { display: none; }
+[data-md-color-scheme="slate"] .md-typeset .cl-pg-bar .md-button { color: var(--md-typeset-a-color);
+  border-color: var(--md-typeset-a-color); }
+[data-md-color-scheme="slate"] .md-typeset .cl-pg-bar .md-button--primary { color: #102031;
+  background-color: var(--md-typeset-a-color); }

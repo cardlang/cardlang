@@ -45,6 +45,24 @@ def parse_expect(words):
     raise ValueError(words)
 
 # ------------------------------------------------------------------ the runner
+def describe(outcome):
+    """An outcome as `clc run` shows it: `ok 00 01`, `err app 0x3`, `trap OVERFLOW`."""
+    if outcome is None: return ""
+    if outcome[0] == "ok": return "ok " + " ".join(f"{b:02x}" for b in outcome[1]) if outcome[1] else "ok"
+    if outcome[0] == "err": return f"err {outcome[1]} {outcome[2] if isinstance(outcome[2], str) else hex(outcome[2])}"
+    if outcome[0] == "trap": return f"trap {outcome[1] or '(application unavailable)'}"
+    return " ".join(str(x) for x in outcome)
+
+def trace_line(name, card, lineno, step, words, outcome):
+    """The line `clc run` prints for a step of the scenario `name` run on `card`, from run_scenario's trace."""
+    if step == "expect":
+        _, want, got = outcome; mark = "ok  " if want == got else "FAIL"
+        return f"{name}:{lineno}: {mark} expect {' '.join(words)}" + ("" if want == got else f"  (got {got})")
+    shown = " ".join(words); res = describe(outcome)
+    if outcome and outcome[0] == "trap" and hasattr(card, "trap_position") and card.trap_position():
+        f, line = card.trap_position(); res += f" at {pathlib.Path(f).name}:{line}"
+    return f"{name}:{lineno}: {step} {shown[:60]}{'...' if len(shown) > 60 else ''}" + (f"  -> {res}" if res else "")
+
 def run_scenario(card, text, trace=None, before=None):
     """Run one scenario against a backend. Returns None on success, or a description of the first mismatch.
     trace, if given, is called after each step as trace(lineno, step, words, outcome); outcome is None for a step

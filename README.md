@@ -60,7 +60,7 @@ These leave out what the device's platform supplies itself: its hardware layer, 
 
 ## The CardLang Guide
 
-**[The CardLang Guide](https://cardlang.github.io/cardlang/)** teaches the language by building one applet, a small PIN-protected store for a secret, a chapter at a time. It starts with a counter and goes on through persistent state, transactions, signing keys, testing and debugging, to a guided reading of the FIDO2 example. Every example in it is compiled and run by the repository's checks. The last chapter is for readers who know C or Java Card, and a reference of the platform's APIs comes after it.
+**[The CardLang Guide](https://cardlang.github.io/cardlang/)** teaches the language by building one applet, a small PIN-protected store for a secret, a chapter at a time. It starts with a counter and goes on through persistent state, transactions, signing keys, testing and debugging, to a guided reading of the FIDO2 example. Every example in it is compiled and run by the repository's checks, and its [playground](https://cardlang.github.io/cardlang/playground/) runs them in the browser, where you can change them, with nothing installed. The last chapter is for readers who know C or Java Card, and a reference of the platform's APIs comes after it.
 
 ## The VS Code extension
 
