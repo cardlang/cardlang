@@ -14,6 +14,7 @@ A FIDO2 authenticator for CTAP 2.0 over NFC, written in CardLang against the Bas
 - **PIN/UV auth protocols two and one,** with PIN-based user verification in `makeCredential` and `getAssertion`.
 - **Non-resident credentials.** The credential ID is a nonce and a MAC, and the credential's private key is derived from it, so nothing is stored per credential.
 - **The credProtect extension** (CTAP 2.1), levels 1 to 3. The level is part of the credential ID, under its MAC; a level-3 credential is found only with user verification.
+- **The hmac-secret extension** (CTAP 2.1), which browsers offer as WebAuthn's `prf`: a secret per credential and salt, `HMAC-SHA-256(CredRandom, salt)`, encrypted for the platform with either PIN protocol. Every credential has its CredRandom, derived like its key, one with user verification and one without, so nothing is stored for it; reset ends them with the credentials.
 - **Discoverable (resident) credentials:** `rk: true` keeps the credential in one of 16 slots, with the user's ID (at most 64 bytes) and their name and display name, cut to 64 bytes. A new credential for the same website and user ID takes the old one's slot; with every slot taken, `makeCredential` answers `CTAP2_ERR_KEY_STORE_FULL`. `authenticatorReset` empties the slots. An assertion gives the user's ID, and their name and display name only with the PIN and more than one account.
 - **SELECT** returns the version string, `FIDO_2_0`.
 
@@ -33,7 +34,7 @@ Behind a virtual smart card reader, the applet works with real FIDO2 clients. Yu
 
 ## Against FIDO's conformance tools
 
-The FIDO Alliance's conformance tools (version 1.9.3.5, the *CTAP2.0 Authenticator Tests*) test the applet behind the same virtual reader, over NFC. They need a metadata statement, which `metadata-statement.json` gives, and on Windows they must run as administrator, since Windows keeps FIDO commands over PC/SC for its own WebAuthn service. Every test that applies passes: 113 of them, among them packed self-attestation, discoverable credentials with getNextAssertion, and credProtect. The tools skip 45 more, for HID and BLE, hmac-secret, built-in user verification, attestation certificates and displays. Some of their tests unplug and plug in the authenticator, which `clc card` does when Enter is pressed. The tools fetch long answers with GET RESPONSE in CTAP's class, `80 C0`, which the virtual card takes while an answer waits.
+The FIDO Alliance's conformance tools (version 1.9.3.5, the *CTAP2.0 Authenticator Tests*) test the applet behind the same virtual reader, over NFC. They need a metadata statement, which `metadata-statement.json` gives, and on Windows they must run as administrator, since Windows keeps FIDO commands over PC/SC for its own WebAuthn service. With the *full feature profile* (clientPIN, hmac-secret and discoverable credentials), 119 tests pass, among them packed self-attestation, discoverable credentials with getNextAssertion, credProtect and all seven of hmac-secret's. One fails without reaching the applet: Windows refuses the tools' first SELECT of the run with *the smart card has been reset*; the same test passed in an earlier run. The tools skip 38 more, for HID and BLE, built-in user verification, attestation certificates and displays. Some of their tests unplug and plug in the authenticator, which `clc card` does when Enter is pressed. The tools fetch long answers with GET RESPONSE in CTAP's class, `80 C0`, which the virtual card takes while an answer waits.
 
 ## Files
 
@@ -49,7 +50,7 @@ In the order of `cardlang.json`:
 | `pin-store.card` | The PIN itself: its counters, its checks, and storing a new one |
 | `client-pin.card` | `authenticatorClientPIN` and its subcommands |
 | `ctap.card` | The dispatch between the CTAP commands, `authenticatorGetInfo` and `authenticatorReset` |
-| `extensions.card` | makeCredential's extensions: credProtect |
+| `extensions.card` | makeCredential's extensions: credProtect and hmac-secret |
 | `attestation.card` | makeCredential's packed self-attestation |
 | `make-credential.card` | `authenticatorMakeCredential` |
 | `get-assertion.card` | `authenticatorGetAssertion` |

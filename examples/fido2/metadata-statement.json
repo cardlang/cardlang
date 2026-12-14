@@ -58,7 +58,8 @@
       "FIDO_2_0"
     ],
     "extensions": [
-      "credProtect"
+      "credProtect",
+      "hmac-secret"
     ],
     "aaguid": "436172644c616e674578616d706c6531",
     "options": {

@@ -87,3 +87,12 @@ Each step ends with its checks passing, and is committed when the user asks; the
 - **`check.py`,** for each PIN protocol: three discoverable credentials, getAssertion without an allowList then getNextAssertion twice; each answer's output is the one an allowList assertion gives for that credential, newest first. The allowList assertions come after the list, since any other command, getKeyAgreement too, ends it.
 - **`tests/fido2_client_check.py`:** python-fido2 offers hmac-secret to clients as WebAuthn's `prf` extension, by default. A credential registered with `prf` reports it enabled; three logins, each verified by python-fido2's server, give the same secret for the same input and another for another. Through both its devices.
 - All four backends and the full local run pass.
+
+**Step 4, 2026-12-14: done.** The conformance tools, the documents and the figures.
+- **The tools** (CTAP2.0 Authenticator Tests, 1.9.3.5), now with the *full feature profile* ticked: **119 passed, 1 failed, 38 skipped.** All seven HMAC-Secret tests pass (P-1 to P-4, F-1 to F-3), as do the discoverable-credential and credProtect suites. The failure, NFC-1 P-1, never reaches the applet: Windows refuses the tools' first SELECT with `SCardTransmit: the smart card has been reset` (0x80100068), in three runs in a row, after the card had been restarted for the previous run's replug or after the tools' Reset Devices; it passed in WP17's run. The first run also had GetRetries P-3 time out, because its replug dialog waited too long; it passes when the card is back before OK is clicked.
+- **Two CredRandoms (Q3)** passed the tools: their HMAC-Secret tests don't compare outputs with and without the PIN.
+- **Metadata statement:** `extensions` lists hmac-secret. **README:** the extension, the files table, the conformance result.
+- **Figures** (`vm/tfm/README.md`): FIDO2's image without debug information 12,760 bytes (11,460), the three applets 24,817, debug information 51,324; the arena 3,076 bytes (FIDO2's session 228, stack 1,407); flash about 165 KB, the measured 161 KB plus the images grown since, not a new measurement. TF-M's checks, with the four-key limit, run in CI.
+- Full local run: 78 rows pass.
+
+**WP18 done.**
