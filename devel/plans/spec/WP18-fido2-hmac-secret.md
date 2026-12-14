@@ -1,0 +1,74 @@
+# WP18: FIDO2 hmac-secret
+
+**Status: planned on 2026-12-14,** at the user's request, after WP17. The user took every recommendation of §3 the same day.
+
+## 1. The goal
+
+The FIDO2 example supports the **hmac-secret extension** (CTAP 2.1 §12.5): a platform gets a secret scoped to a credential, `HMAC-SHA-256(CredRandom, salt)`, without the authenticator ever revealing `CredRandom`. Password managers and disk unlocking use it. It is the last piece of the conformance tools' "full feature profile" (clientPIN, hmac-secret, discoverable credentials), and the 7 HMAC-Secret tests that were skipped in WP17's run pass.
+
+It stays CTAP 2.0 (`FIDO_2_0`) over NFC, with the PIN as its only user verification, and works for non-resident and discoverable credentials alike, as the extension requires.
+
+## 2. What the extension asks, and what the applet has
+
+**The extension (§12.5):**
+- **getInfo** lists `"hmac-secret"` in `extensions`.
+- **makeCredential** with `"hmac-secret": true`: the authenticator associates CredRandom with the credential and answers `"hmac-secret": true` in authData's extensions. CTAP 2.1 has two, CredRandomWithUV and CredRandomWithoutUV, and says to make them for every credential, asked or not.
+- **getAssertion** with `"hmac-secret": {1: keyAgreement, 2: saltEnc, 3: saltAuth, 4: pinUvAuthProtocol (optional, default 1)}`:
+  - `up: false` is `CTAP2_ERR_UNSUPPORTED_OPTION`;
+  - a shared secret from the platform's key, as in clientPIN; `saltAuth` must verify against `saltEnc`, or `CTAP2_ERR_PIN_AUTH_INVALID`;
+  - the decrypted salts must be 32 or 64 bytes, or `CTAP1_ERR_INVALID_PARAMETER`;
+  - `output1 = HMAC-SHA-256(CredRandom, salt1)`, and `output2` for `salt2`, with CredRandomWithUV when the assertion has UV, CredRandomWithoutUV otherwise;
+  - authData's extensions get `"hmac-secret": encrypt(shared secret, output1 [|| output2])`, with the ED flag.
+
+**The applet already has:**
+- The PIN protocols one and two (`pin.card`): `derive_shared_secret` (ECDH with the session's key-agreement key, then the protocol's KDF), `verify_param`, `decrypt_secret`, `encrypt_secret`. hmac-secret uses them as they are.
+- authData extensions on makeCredential, with the ED flag (credProtect, WP17); getAssertion's extensions map is checked and otherwise ignored.
+- Stateless credentials: the key is derived from the ID's nonce under a persistent HMAC key. Two persistent keys (`MAC_KEY`, `DERIVE_KEY`) of the 8 TF-M allows each applet.
+- getAssertion signs a fixed 37-byte authData (`ASSERTION_AUTH_LENGTH`, `SIGNED_LENGTH`); getNextAssertion keeps its list in session state.
+
+## 3. Questions
+
+| | Question | Options | Recommendation |
+|---|---|---|---|
+| Q1 | Where CredRandom comes from | (a) **derived,** like the credential's key: from a new persistent HMAC key, generated at install and at authenticatorReset, over the RP ID's hash, the nonce and a UV byte; (b) random, stored per credential | **(a):** credentials stay stateless, every credential has it (the spec's "SHOULD"), the ID doesn't change, and reset invalidates the secrets with the credentials. A third persistent key, of 8 on TF-M |
+| Q2 | How the outputs are computed | (a) **as written:** CredRandom derived into a buffer, imported as a Command key, then `HMAC(CredRandom, salt)`; (b) one MAC under the persistent key over the RP ID's hash, nonce, UV byte and salt | **(a):** the code reads like §12.5, and CredRandom's bytes live only in a frame that is erased when it ends (PLT-35), as the derived private key does today. (b) gives outputs no one can tell apart, with one MAC fewer, but needs an argument in a comment instead of matching the spec |
+| Q3 | One CredRandom or two | (a) **two,** with and without UV, as CTAP 2.1; (b) one, as CTAP 2.0 | **(a):** a platform can't get the UV secret without the PIN. The applet still says `FIDO_2_0`, and a CTAP 2.0 platform sees one secret per UV state; if the conformance tools expect the same output with and without the PIN, step 4 says so and we decide then |
+| Q4 | getNextAssertion with hmac-secret | (a) **the same outputs for each credential:** the platform's point, the protocol and the decrypted salts kept with the pending list in session state, and the ECDH done again per assertion; (b) no extension output after the first | **(a):** the platform asked for the secret of whichever account the user picks. About 130 bytes of session state more; no shared secret is kept, only what was in the request |
+
+## 4. How it's proven
+
+- **`examples/fido2/check.py`,** on all four backends: the extension in getInfo; makeCredential's answer (alone and with credProtect, in canonical order); for both PIN protocols and one or two salts, outputs that **decrypt** with the shared secret, are **stable** for a credential and a salt, **differ** between credentials, salts and UV states, and are the same through getNextAssertion (CredRandom never leaves the authenticator, so the check can't compute them itself); the errors (`up: false`, a wrong `saltAuth`, salts of the wrong length, a missing field, wrong types); a reset changing the outputs.
+- **`tests/fido2_client_check.py`:** python-fido2's `HmacSecretExtension`, through both devices: the same salt gives the same secret twice, and a different one for another credential.
+- **FIDO's conformance tools,** the CTAP2.0 module again: the HMAC-Secret tests, and nothing that passed before failing.
+- **The TF-M checks** through CI: a third persistent key, a bigger image.
+
+## 5. The steps
+
+1. **makeCredential and getInfo.** The new persistent key (install, reset), read `"hmac-secret"` (a boolean, else `CTAP2_ERR_UNEXPECTED_TYPE`), answer it in authData's extensions next to credProtect, getInfo's list. Checks.
+2. **getAssertion.** Read and check the extension's input; the shared secret, `saltAuth`, the salts; CredRandom and the outputs (Q1–Q3); authData with extensions, so the signed data gets a variable length, on both the allowList and the discoverable path. Checks.
+3. **getNextAssertion** (Q4), and python-fido2's client. Checks.
+4. **The end.** The conformance tools; the metadata statement (`extensions`); the README; the guide's chapter 10 excerpts if the quoted code changed; the figures (image, stack, session; TF-M's keys and partition).
+
+Each step ends with its checks passing, and is committed when the user asks; the branch goes to main through a pull request.
+
+## 6. Risks
+
+- **The conformance tools and two CredRandoms** (Q3): if a test compares outputs with and without the PIN, it fails; we'd then choose between CTAP 2.0's single secret and a known failure.
+- **Response size:** an assertion grows by up to about 100 bytes (two encrypted outputs with protocol two's IV, plus the map); still far below the 1280-byte message limit.
+- **Session state and stack:** Q4 adds about 130 bytes of session state; the ECDH and the extra buffers add to the deepest stack. Measured at each step.
+- **The style's limits:** getAssertion's files are near their lengths; hmac-secret goes in a file of its own.
+
+## 7. Not in this plan
+
+- CTAP 2.1's other extensions (credBlob, largeBlobKey, minPinLength) and `hmac-secret-mc` (CTAP 2.2).
+- Built-in user verification.
+- Credential management, U2F, attestation with a certificate.
+
+## 8. Progress
+
+**Step 1, 2026-12-14: done.** makeCredential and getInfo.
+- **A third persistent key,** `HMAC_SECRET_KEY` (identifier 8), generated with the other two by `generate_secret_keys` at installation and, after `delete_secret_keys`, at authenticatorReset (`credentials.card`). Their kind is one constant, `SECRET_KEY_SPEC`.
+- **makeCredential** reads the extensions into a struct, `Extensions` (the credProtect level and hmac-secret), which keeps `make_credential` within its locals. `"hmac-secret"` must be a Boolean (else `CTAP2_ERR_UNEXPECTED_TYPE`); `true` adds `"hmac-secret": true` to authData's extensions, after credProtect, in CTAP's canonical order; `false` adds nothing. `EXTENSIONS_LENGTH` 27.
+- **getInfo** lists `["credProtect", "hmac-secret"]`. Until step 2, getAssertion ignores the extension's input; the branch isn't merged before then.
+- **Checks:** the answer alone and with credProtect (their order in the bytes), `false`, a non-Boolean; the unknown-extension check now uses `largeBlobKey`. All four backends and the full local run pass. The guide's chapter 10 quotes `credentials.card`'s first comment; its excerpts are rebuilt, and its prose says three keys.
+- **Image:** 35,161 bytes with debug information (34,255 before); stack 1,407.

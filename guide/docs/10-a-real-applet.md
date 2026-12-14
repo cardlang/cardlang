@@ -159,8 +159,9 @@ An authenticator can hold credentials for any number of websites. This one store
 // byte) || tag (16 bytes), where the level is the credential's credProtect level (CTAP 2.1 §12.1):
 //   tag = the first 16 bytes of HMAC(MAC_KEY, rpIdHash || nonce || level)
 //   d   = HMAC(DERIVE_KEY, rpIdHash || nonce), the credential's P-256 private key
-// Nothing is stored per credential, and the tag keeps the level from being changed. Both HMAC
-// keys are persistent Hmac256 keys that never leave the platform.
+// Nothing is stored per credential, and the tag keeps the level from being changed. The HMAC keys
+// are persistent Hmac256 keys that never leave the platform; a third, HMAC_SECRET_KEY, derives
+// the credential's CredRandom for hmac-secret.
 ```
 
 <!-- check: excerpt examples/fido2/credentials.card -->
@@ -189,7 +190,7 @@ function load_credential_key(rp_hash: ref u8[], nonce: ref u8[]) -> bool {
 }
 ```
 
-All the secret state is two persistent keys, generated at installation. The tag proves that an ID was made by this authenticator for this website, with the protection level the website asked for (CTAP's credProtect extension), and the private key is derived from the ID every time it's needed. The derived key is a `Command` key ([chapter 8](08-platform.md#keys-are-resources)), so it lasts only until the command ends, however it ends, even by a trap.
+All the secret state is three persistent keys, generated at installation; the third is for the hmac-secret extension, which gives each credential a secret of its own. The tag proves that an ID was made by this authenticator for this website, with the protection level the website asked for (CTAP's credProtect extension), and the private key is derived from the ID every time it's needed. The derived key is a `Command` key ([chapter 8](08-platform.md#keys-are-resources)), so it lasts only until the command ends, however it ends, even by a trap.
 
 ### Not every HMAC is a key
 

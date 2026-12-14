@@ -215,8 +215,28 @@ def cred_protect_checks(s, mc, rp, cdh):
     check("credProtect 4: invalid option (0x2C)", st == 0x2C, hex(st))
     st, _ = s.ctap(0x01, {**mc, 6: {"credProtect": "3"}})
     check("credProtect as text: unexpected type (0x11)", st == 0x11, hex(st))
-    st, att = s.ctap(0x01, {**mc, 6: {"hmac-secret": True}})
+    st, att = s.ctap(0x01, {**mc, 6: {"largeBlobKey": True}})
     check("an unknown extension is ignored: no ED flag", st == 0 and not att[2][32] & 0x80, hex(st))
+    hmac_secret_registration_checks(s, mc)
+
+
+def hmac_secret_registration_checks(s, mc):
+    """makeCredential with the hmac-secret extension (CTAP 2.1 §12.5)."""
+    def extensions(params):
+        st, att = s.ctap(0x01, {**mc, 6: params})
+        if st != 0:
+            return st, None, b""
+        a = att[2]; _, end = dec(a, 104)
+        return st, (dec(a, end)[0] if a[32] & 0x80 else None), a[end:]
+    st, ext, _ = extensions({"hmac-secret": True})
+    check("hmac-secret: ED set, {\"hmac-secret\": true} in authData", st == 0 and ext == {"hmac-secret": True}, f"{st:#x} {ext}")
+    st, ext, raw = extensions({"hmac-secret": True, "credProtect": 2})
+    ok = st == 0 and ext == {"credProtect": 2, "hmac-secret": True} and raw.find(b"credProtect") < raw.find(b"hmac-secret")
+    check("hmac-secret with credProtect: both, credProtect first (canonical order)", ok, f"{st:#x} {ext}")
+    st, ext, _ = extensions({"hmac-secret": False})
+    check("hmac-secret false: not asked for, no extensions", st == 0 and ext is None, f"{st:#x} {ext}")
+    st, _, _ = extensions({"hmac-secret": 1})
+    check("hmac-secret not a Boolean: unexpected type (0x11)", st == 0x11, hex(st))
 
 
 def resident_checks(mc):
@@ -330,7 +350,7 @@ def main():
     check("SELECT returns FIDO_2_0", sel == ("ok", list(b"FIDO_2_0")), str(sel))
 
     st, info = s.ctap(0x04)
-    check("getInfo", st == 0 and info[1] == ["FIDO_2_0"] and info[2] == ["credProtect"]
+    check("getInfo", st == 0 and info[1] == ["FIDO_2_0"] and info[2] == ["credProtect", "hmac-secret"]
           and info[3] == b"CardLangExample1"
           and info[4] == {"rk": True, "up": True, "plat": False, "clientPin": False} and info[5] == 1280
           and info[6] == [2, 1], str(info))

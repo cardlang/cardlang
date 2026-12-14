@@ -2,9 +2,12 @@
 // Binding-independent; see iso7816-entry.card for the entry point.
 
 // Persistent key identifiers (profile §7). MAC_KEY authenticates credential IDs; DERIVE_KEY derives
-// credential keys.
+// credential keys; HMAC_SECRET_KEY derives each credential's CredRandom, for hmac-secret.
 const MAC_KEY: u32 = 1;
 const DERIVE_KEY: u32 = 2;
+const HMAC_SECRET_KEY: u32 = 8;
+// The three persistent keys' kind: HMAC-SHA-256 keys that never leave the platform.
+const SECRET_KEY_SPEC: KeySpec = KeySpec { type: KeyType.Hmac256, storage: KeyStorage.Persistent };
 // A Command key (BP-14) holding one credential's private key during the command that uses it.
 const TEMP_KEY: u32 = 3;
 // How many credential nonces make_credential draws before it gives up (see load_credential_key).
@@ -30,6 +33,7 @@ const PUBLIC_KEY: u8[10] = b"public-key";
 const FMT_PACKED: u8[6] = b"packed";
 const KEY_SIG: u8[3] = b"sig";
 const KEY_CRED_PROTECT: u8[11] = b"credProtect";
+const KEY_HMAC_SECRET: u8[11] = b"hmac-secret";
 const KEY_PLAT: u8[4] = b"plat";
 const KEY_CLIENT_PIN: u8[9] = b"clientPin";
 const VERSION: u8[8] = b"FIDO_2_0";
@@ -124,6 +128,13 @@ session token: u8[TOKEN_LENGTH];
 struct Span {
     start: u32;
     length: u32;
+}
+
+// The makeCredential extensions that this authenticator supports, as a request asks for them: a
+// credProtect level, or 0 for none, and whether hmac-secret is asked for.
+struct Extensions {
+    protection: u32;
+    hmac_secret: bool;
 }
 
 // The CTAP options that this authenticator interprets.

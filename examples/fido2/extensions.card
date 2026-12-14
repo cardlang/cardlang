@@ -1,12 +1,24 @@
-// makeCredential's extensions: credProtect (CTAP 2.1 §12.1), the only one this authenticator
-// supports. Others are ignored, as CTAP says.
+// makeCredential's extensions: credProtect (CTAP 2.1 §12.1) and hmac-secret (§12.5), the ones this
+// authenticator supports. Others are ignored, as CTAP says.
 
-// The credProtect level the extensions ask for (CTAP 2.1 §12.1), or 0 if they don't. A level
+// The supported extensions that the request's extensions map, at `extensions_at` (0 for none),
+// asks for.
+function read_extensions(params: ref u8[], extensions_at: u32) -> Extensions {
+    var requested: Extensions = Extensions { protection: 0, hmac_secret: false };
+    if extensions_at == 0 {
+        return Ok(requested);
+    }
+    requested.protection = attempt read_cred_protect(ref params, extensions_at);
+    var hmac_at: u32 = attempt find_text_key(ref params, extensions_at, ref KEY_HMAC_SECRET);
+    if hmac_at != 0 {
+        requested.hmac_secret = attempt read_bool(ref params, hmac_at);
+    }
+    return Ok(requested);
+}
+
+// The credProtect level the extensions map asks for (CTAP 2.1 §12.1), or 0 if it doesn't. A level
 // must be 1, 2 or 3.
 function read_cred_protect(params: ref u8[], extensions_at: u32) -> u32 {
-    if extensions_at == 0 {
-        return Ok(0);
-    }
     var level_at: u32 = attempt find_text_key(ref params, extensions_at, ref KEY_CRED_PROTECT);
     if level_at == 0 {
         return Ok(0);
@@ -18,33 +30,52 @@ function read_cred_protect(params: ref u8[], extensions_at: u32) -> u32 {
     return Ok(level.argument);
 }
 
-// Adds the extensions to authData, whose fixed part write_auth_data wrote: when credProtect was
-// asked for, the ED flag and {"credProtect": level} after the attested credential data. Returns
-// authData's length.
-function add_extensions(protection: u32, auth: inout u8[]) -> u32 {
-    if protection == 0 {
+// Adds the extensions to authData, whose fixed part write_auth_data wrote: when credProtect or
+// hmac-secret was asked for, the ED flag and their answers after the attested credential data.
+// Every credential has its CredRandom (hmac-secret.card), so hmac-secret always answers true.
+// Returns authData's length.
+function add_extensions(requested: Extensions, auth: inout u8[]) -> u32 {
+    if (requested.protection == 0) and (not requested.hmac_secret) {
         return Ok(AUTH_LENGTH);
     }
     auth[AUTH_FLAGS] |= FLAG_ED;
     var written: u32 = attempt write_extensions(
-        protection,
+        requested,
         inout auth[AUTH_LENGTH..AUTH_MAX_LENGTH],
     );
     return Ok(AUTH_LENGTH + written);
 }
 
-// authData's extensions: {"credProtect": level}.
-function write_extensions(protection: u32, out: inout u8[]) -> u32 {
-    var written: u32 = attempt card.cbor.write_head(CborMajor.Map, 1, inout out[0..out.length]);
-    written += attempt card.cbor.write_string(
-        CborMajor.Text,
-        ref KEY_CRED_PROTECT,
-        inout out[written..out.length],
-    );
-    written += attempt card.cbor.write_head(
-        CborMajor.Unsigned,
-        protection,
-        inout out[written..out.length],
-    );
+// authData's extensions: {"credProtect": level, "hmac-secret": true}, each only when asked for, in
+// CTAP's canonical order (keys of the same length, compared byte by byte).
+function write_extensions(requested: Extensions, out: inout u8[]) -> u32 {
+    var pairs: u32 = 0;
+    if requested.protection != 0 {
+        pairs += 1;
+    }
+    if requested.hmac_secret {
+        pairs += 1;
+    }
+    var written: u32 = attempt card.cbor.write_head(CborMajor.Map, pairs, inout out[0..out.length]);
+    if requested.protection != 0 {
+        written += attempt card.cbor.write_string(
+            CborMajor.Text,
+            ref KEY_CRED_PROTECT,
+            inout out[written..out.length],
+        );
+        written += attempt card.cbor.write_head(
+            CborMajor.Unsigned,
+            requested.protection,
+            inout out[written..out.length],
+        );
+    }
+    if requested.hmac_secret {
+        written += attempt card.cbor.write_string(
+            CborMajor.Text,
+            ref KEY_HMAC_SECRET,
+            inout out[written..out.length],
+        );
+        written += attempt card.cbor.write_bool(true, inout out[written..out.length]);
+    }
     return Ok(written);
 }
