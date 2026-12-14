@@ -79,12 +79,18 @@ function read_cose_point(data: ref u8[], offset: u32, point: inout u8[]) {
     return Ok();
 }
 
-// The shared secret with the platform's key: SS_HMAC_KEY and SS_AES_KEY.
-// Protocol one: both are SHA-256(Z). Protocol two: HKDF(Z, "CTAP2 HMAC key") and HKDF(Z, "CTAP2
-// AES key").
+// The shared secret with the platform's COSE key at `cose_at`: SS_HMAC_KEY and SS_AES_KEY.
 function derive_shared_secret(protocol: u32, data: ref u8[], cose_at: u32) {
     var point: u8[POINT_LENGTH];
     attempt read_cose_point(ref data, cose_at, inout point);
+    attempt agree_shared_secret(protocol, ref point);
+    return Ok();
+}
+
+// The shared secret with the platform's key-agreement point: SS_HMAC_KEY and SS_AES_KEY.
+// Protocol one: both are SHA-256(Z). Protocol two: HKDF(Z, "CTAP2 HMAC key") and HKDF(Z, "CTAP2
+// AES key").
+function agree_shared_secret(protocol: u32, point: ref u8[]) {
     var z: u8[COORDINATE_LENGTH];
     attempt _ = card.crypto.agree(KA_KEY, ref point, inout z) else IsoError.CtapInvalidParameter;
     var hmac_part: u8[SECRET_HALF_LENGTH];

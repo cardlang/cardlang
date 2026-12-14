@@ -239,6 +239,59 @@ def hmac_secret_registration_checks(s, mc):
     check("hmac-secret not a Boolean: unexpected type (0x11)", st == 0x11, hex(st))
 
 
+def hmac_secret_checks(mc, protocol):
+    """getAssertion with the hmac-secret extension (CTAP 2.1 §12.5), with one PIN/UV auth protocol."""
+    tag = f"hmac-secret, protocol {protocol}: "
+    s = Session(); h = PinHost(s, protocol)
+    rp, cdh = mc[2]["id"], hashlib.sha256(b"hmac-secret assertion").digest()
+    made = []
+    for user, extensions in ((b"h1", {"hmac-secret": True}), (b"h2", {"hmac-secret": True}), (b"h3", None)):
+        params = {**mc, 3: {"id": user, "name": "u"}, 7: {"rk": True}}
+        if extensions: params[6] = extensions
+        st, att = s.ctap(0x01, params)
+        cose, _ = dec(att[2], 104)
+        made.append((att[2][55:104], (int.from_bytes(cose[-2], "big"), int.from_bytes(cose[-3], "big"))))
+    salt1, salt2 = hashlib.sha256(b"salt one").digest(), hashlib.sha256(b"salt two").digest()
+    def ask(cred, salts, change=None, params=None, allow=True):
+        h.agree()
+        enc = h.encrypt(salts)
+        given = {1: h.cose, 2: enc, 3: h.authenticate(h.secret, enc)}
+        if protocol == 2: given[4] = 2
+        if change: change(given)
+        request = {1: rp, 2: cdh, 4: {"hmac-secret": given}, **(params or {})}
+        if allow: request[3] = [{"id": cred, "type": "public-key"}]
+        st, ga = s.ctap(0x02, request)
+        if st != 0: return st, None, None
+        a = ga[2]
+        ext = dec(a, 37)[0] if a[32] & 0x80 else {}
+        return st, (h.decrypt(ext["hmac-secret"]) if "hmac-secret" in ext else None), ga
+    (c1, q1), (c2, _), (c3, _) = made
+    st, one, ga = ask(c1, salt1)
+    valid = st == 0 and testcrypto.ecdsa_verify(q1, ga[2] + cdh, der_to_raw(ga[3]))
+    check(tag + "one salt: ED, a 32-byte output, and the signature over the longer authData verifies",
+          valid and one is not None and len(one) == 32, f"{st:#x}")
+    check(tag + "the same salt again: the same output", ask(c1, salt1)[1] == one)
+    st, two, _ = ask(c1, salt1 + salt2)
+    check(tag + "two salts: 64 bytes, the first output the same", st == 0 and two is not None and len(two) == 64 and two[:32] == one, f"{st:#x}")
+    check(tag + "another salt: another output", two is not None and two[32:] != one)
+    check(tag + "another credential: another output", ask(c2, salt1)[1] not in (None, one))
+    check(tag + "a credential made without the extension has a CredRandom too", ask(c3, salt1)[1] not in (None, one))
+    check(tag + "without an allowList (discoverable): the newest credential's output",
+          ask(None, salt1, allow=False)[1] == ask(c3, salt1)[1])
+    h.set_pin("1234"); st, token = h.get_token("1234")
+    st, verified, ga = ask(c1, salt1, params={6: h.authenticate(token, cdh), 7: protocol})
+    check(tag + "with the PIN: UV, and CredRandomWithUV's output, not the one without",
+          st == 0 and ga[2][32] & 0x04 and verified not in (None, one), f"{st:#x}")
+    check(tag + "up false: unsupported option (0x2B)", ask(c1, salt1, params={5: {"up": False}})[0] == 0x2B)
+    def wrong_auth(given): given[3] = bytes(len(given[3]))
+    check(tag + "a wrong saltAuth: PIN auth invalid (0x33)", ask(c1, salt1, wrong_auth)[0] == 0x33)
+    check(tag + "48 bytes of salts: invalid parameter (0x02)", ask(c1, salt1 + salt2[:16])[0] == 0x02)
+    def no_auth(given): del given[3]
+    check(tag + "no saltAuth: missing parameter (0x14)", ask(c1, salt1, no_auth)[0] == 0x14)
+    st, _ = s.ctap(0x02, {1: rp, 2: cdh, 3: [{"id": c1, "type": "public-key"}], 4: {"hmac-secret": 5}})
+    check(tag + "an input that isn't a map: unexpected type (0x11)", st == 0x11, hex(st))
+
+
 def resident_checks(mc):
     """Discoverable credentials (CTAP 2.1 §6.1.2): keeping them, a full store, power cycles and reset."""
     s = Session()
@@ -430,6 +483,8 @@ def main():
     resident_checks(mc)
     discoverable_checks(mc)
     discoverable_uv_checks(mc)
+    hmac_secret_checks(mc, 1)
+    hmac_secret_checks(mc, 2)
     out = s.card.command(list(b"\x80\x10\x00\x00\x01" + bytes.fromhex("a1011805")), 1280)
     check("non-canonical CBOR: invalid CBOR (0x12)", out[0] == "ok" and out[1] == [0x12], str(out))
     st, _ = s.ctap(0x99)

@@ -109,8 +109,8 @@ function get_assertion(params: ref u8[], response: inout u8[]) -> u32 {
     );
 }
 // ...
-// Signs the authenticator data (rpIdHash, flags, signCount) and clientDataHash with the
-// credential's key, and writes the answer.
+// Signs the authenticator data (assertion_auth) and clientDataHash with the credential's key, and
+// writes the answer.
 function answer_assertion(
     rp_hash: ref u8[],
     flags: u8,
@@ -118,25 +118,29 @@ function answer_assertion(
     credential_id: ref u8[],
     response: inout u8[],
 ) -> u32 {
-    var signed: u8[SIGNED_LENGTH];
-    signed[0..SHA256_LENGTH] = rp_hash;
-    signed[AUTH_FLAGS] = flags;
-    signed[AUTH_SIGN_COUNT..AUTH_AAGUID] = encode_be(sign_count);
-    signed[ASSERTION_AUTH_LENGTH..SIGNED_LENGTH] = client_hash;
+    var signed: u8[SIGNED_MAX_LENGTH];
+    var auth_length: u32 = attempt assertion_auth(
+        ref rp_hash,
+        flags,
+        ref credential_id,
+        inout signed,
+    );
+    var signed_length: u32 = auth_length + SHA256_LENGTH;
+    signed[auth_length..signed_length] = client_hash;
     var loaded: bool = attempt load_credential_key(ref rp_hash, ref credential_id[0..NONCE_LENGTH]);
     require loaded else IsoError.CtapOther;
     var raw: u8[RAW_SIGNATURE_LENGTH];
     attempt _ = card.crypto.sign(
         TEMP_KEY,
         SignatureAlgorithm.EcdsaP256Sha256,
-        ref signed,
+        ref signed[0..signed_length],
         inout raw,
     );
     var der: u8[MAX_DER_SIGNATURE];
     var der_size: u32 = attempt der_signature(ref raw, inout der);
     return write_assertion(
         ref credential_id,
-        ref signed[0..ASSERTION_AUTH_LENGTH],
+        ref signed[0..auth_length],
         ref der[0..der_size],
         inout response,
     );
@@ -147,7 +151,7 @@ The request is never copied. `index_map` records where each field of the request
 
 The counter goes up *before* the signature is made, the opposite of the vault in chapter 8, and for a reason. A website only needs the counter to keep increasing. If signing fails after the counter has gone up, one value is skipped, which does no harm, whereas a value used twice would. And because `+=` traps when the counter reaches its maximum, every assertion after that point fails, which for this counter is the safe way to stop.
 
-The signature is an ECDSA signature over the data, made with `card.crypto.sign`, which does the hashing itself. Its key is a credential key, loaded by the code at the next stop. `der_signature` converts the signature to the DER encoding CTAP expects. The functions left out of the excerpt read the options and the PIN into the flags (`assertion_flags`), look through the allowList (`first_valid`), and write the CBOR response, with one `card.cbor.write_…` call per item (`write_assertion`).
+The signature is an ECDSA signature over the data, made with `card.crypto.sign`, which does the hashing itself. Its key is a credential key, loaded by the code at the next stop. `der_signature` converts the signature to the DER encoding CTAP expects. The functions left out of the excerpt read the options and the PIN into the flags (`assertion_flags`), look through the allowList (`first_valid`), put together the authenticator data, with the hmac-secret extension's answer when the request asks for it (`assertion_auth`), and write the CBOR response, with one `card.cbor.write_…` call per item (`write_assertion`).
 
 ## Stop 3: credentials without storage
 

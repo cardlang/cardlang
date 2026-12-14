@@ -41,13 +41,16 @@ function get_next_assertion(response: inout u8[]) -> u32 {
 function forget_pending() {
     pending_count = 0;
     pending_next = 0;
+    hmac_request.asked = false;
     return Ok();
 }
 
 // The RP's discoverable credentials that user verification `uv` lets through, as the pending list,
 // newest first.
 function list_residents(rp_hash: ref u8[], uv: bool) {
-    attempt forget_pending();
+    // Not forget_pending: that also ends the request's hmac-secret input, which this list uses.
+    pending_count = 0;
+    pending_next = 0;
     for slot: u32 in 0..RESIDENT_SLOTS {
         var listed: bool = attempt is_listed(slot, ref rp_hash, uv);
         if listed {

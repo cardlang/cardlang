@@ -53,6 +53,7 @@ In the order of `cardlang.json`:
 | `attestation.card` | makeCredential's packed self-attestation |
 | `make-credential.card` | `authenticatorMakeCredential` |
 | `get-assertion.card` | `authenticatorGetAssertion` |
+| `hmac-secret.card` | getAssertion's hmac-secret extension: the salts, CredRandom and the outputs |
 | `discoverable.card` | getAssertion without an allowList, and authenticatorGetNextAssertion |
 | `iso7816-entry.card` | The ISO 7816 entry point: SELECT, and CTAP errors turned into status words. It is the only binding-specific file |
 

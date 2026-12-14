@@ -56,6 +56,7 @@ function get_assertion(params: ref u8[], response: inout u8[]) -> u32 {
 
 // The flags of the assertion: user present unless the options say not, and user verified when the
 // pinUvAuthParam verifies with the token. Resident keys and built-in verification are refused.
+// The hmac-secret input, which needs the flags, is read here too (hmac-secret.card).
 function assertion_flags(params: ref u8[], positions: ref u32[], client_hash: Span) -> u8 {
     attempt check_optional_map(ref params, positions[GA_EXTENSIONS]);
     var options: Options = attempt read_options(ref params, positions[GA_OPTIONS]);
@@ -74,11 +75,35 @@ function assertion_flags(params: ref u8[], positions: ref u32[], client_hash: Sp
     if uv {
         flags |= FLAG_UV;
     }
+    attempt read_hmac_secret(ref params, positions[GA_EXTENSIONS], flags);
     return Ok(flags);
 }
 
-// Signs the authenticator data (rpIdHash, flags, signCount) and clientDataHash with the
-// credential's key, and writes the answer.
+// The assertion's authenticator data, into `auth`: rpIdHash, flags, signCount, and when
+// hmac-secret was asked for, the ED flag and its extensions (hmac-secret.card). Returns its length.
+function assertion_auth(
+    rp_hash: ref u8[],
+    flags: u8,
+    credential_id: ref u8[],
+    auth: inout u8[],
+) -> u32 {
+    auth[0..SHA256_LENGTH] = rp_hash;
+    auth[AUTH_FLAGS] = flags;
+    auth[AUTH_SIGN_COUNT..AUTH_AAGUID] = encode_be(sign_count);
+    var extensions_length: u32 = attempt write_hmac_secret(
+        ref rp_hash,
+        ref credential_id[0..NONCE_LENGTH],
+        (flags & FLAG_UV) != 0,
+        inout auth[ASSERTION_AUTH_LENGTH..auth.length],
+    );
+    if extensions_length != 0 {
+        auth[AUTH_FLAGS] |= FLAG_ED;
+    }
+    return Ok(ASSERTION_AUTH_LENGTH + extensions_length);
+}
+
+// Signs the authenticator data (assertion_auth) and clientDataHash with the credential's key, and
+// writes the answer.
 function answer_assertion(
     rp_hash: ref u8[],
     flags: u8,
@@ -86,25 +111,29 @@ function answer_assertion(
     credential_id: ref u8[],
     response: inout u8[],
 ) -> u32 {
-    var signed: u8[SIGNED_LENGTH];
-    signed[0..SHA256_LENGTH] = rp_hash;
-    signed[AUTH_FLAGS] = flags;
-    signed[AUTH_SIGN_COUNT..AUTH_AAGUID] = encode_be(sign_count);
-    signed[ASSERTION_AUTH_LENGTH..SIGNED_LENGTH] = client_hash;
+    var signed: u8[SIGNED_MAX_LENGTH];
+    var auth_length: u32 = attempt assertion_auth(
+        ref rp_hash,
+        flags,
+        ref credential_id,
+        inout signed,
+    );
+    var signed_length: u32 = auth_length + SHA256_LENGTH;
+    signed[auth_length..signed_length] = client_hash;
     var loaded: bool = attempt load_credential_key(ref rp_hash, ref credential_id[0..NONCE_LENGTH]);
     require loaded else IsoError.CtapOther;
     var raw: u8[RAW_SIGNATURE_LENGTH];
     attempt _ = card.crypto.sign(
         TEMP_KEY,
         SignatureAlgorithm.EcdsaP256Sha256,
-        ref signed,
+        ref signed[0..signed_length],
         inout raw,
     );
     var der: u8[MAX_DER_SIGNATURE];
     var der_size: u32 = attempt der_signature(ref raw, inout der);
     return write_assertion(
         ref credential_id,
-        ref signed[0..ASSERTION_AUTH_LENGTH],
+        ref signed[0..auth_length],
         ref der[0..der_size],
         inout response,
     );

@@ -54,9 +54,12 @@ const EXTENSIONS_LENGTH: u32 = 27;
 const AUTH_MAX_LENGTH: u32 = AUTH_LENGTH + EXTENSIONS_LENGTH;
 // What a packed self-attestation signs: authData, then clientDataHash.
 const REGISTRATION_SIGNED_MAX: u32 = AUTH_MAX_LENGTH + SHA256_LENGTH;
-// What getAssertion signs: the authenticator data without credential, then clientDataHash.
+// What getAssertion signs: the authenticator data without credential, its extensions if any,
+// then clientDataHash. The extensions are at most {"hmac-secret": 80 bytes}: a map head, the key
+// (a head and 11 bytes), and the string's two-byte head.
 const ASSERTION_AUTH_LENGTH: u32 = 37;
-const SIGNED_LENGTH: u32 = 69;
+const ASSERTION_EXTENSIONS_LENGTH: u32 = 95;
+const SIGNED_MAX_LENGTH: u32 = ASSERTION_AUTH_LENGTH + ASSERTION_EXTENSIONS_LENGTH + SHA256_LENGTH;
 // The flags: user present, user verified, attested credential data.
 const FLAG_UP: u8 = 0x01;
 const FLAG_UV: u8 = 0x04;
