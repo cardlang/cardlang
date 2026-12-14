@@ -13,6 +13,7 @@
     "attestation.card",
     "make-credential.card",
     "get-assertion.card",
+    "hmac-secret.card",
     "discoverable.card",
     "iso7816-entry.card"
   ],

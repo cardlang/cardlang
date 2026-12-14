@@ -19,6 +19,7 @@ const CTAP_PARAMETERS: u32 = 1;
 const INFO_PAIRS: u32 = 6;
 const INFO_VERSIONS: i32 = 1;
 const INFO_EXTENSIONS: i32 = 2;
+const INFO_EXTENSION_COUNT: u32 = 2;
 const INFO_AAGUID: i32 = 3;
 const INFO_OPTIONS: i32 = 4;
 const INFO_MAX_MESSAGE_SIZE: i32 = 5;
@@ -47,14 +48,18 @@ const AUTH_ID_LENGTH_LOW: u32 = 54;
 const AUTH_ID: u32 = 55;
 const AUTH_COSE_KEY: u32 = 104;
 const AUTH_LENGTH: u32 = 181;
-// The extensions that may follow, {"credProtect": level}: a map head, the key and the level.
-const EXTENSIONS_LENGTH: u32 = 14;
+// The extensions that may follow, {"credProtect": level, "hmac-secret": true}: a map head, then
+// each key (a head and 11 bytes) and its one-byte value.
+const EXTENSIONS_LENGTH: u32 = 27;
 const AUTH_MAX_LENGTH: u32 = AUTH_LENGTH + EXTENSIONS_LENGTH;
 // What a packed self-attestation signs: authData, then clientDataHash.
 const REGISTRATION_SIGNED_MAX: u32 = AUTH_MAX_LENGTH + SHA256_LENGTH;
-// What getAssertion signs: the authenticator data without credential, then clientDataHash.
+// What getAssertion signs: the authenticator data without credential, its extensions if any,
+// then clientDataHash. The extensions are at most {"hmac-secret": 80 bytes}: a map head, the key
+// (a head and 11 bytes), and the string's two-byte head.
 const ASSERTION_AUTH_LENGTH: u32 = 37;
-const SIGNED_LENGTH: u32 = 69;
+const ASSERTION_EXTENSIONS_LENGTH: u32 = 95;
+const SIGNED_MAX_LENGTH: u32 = ASSERTION_AUTH_LENGTH + ASSERTION_EXTENSIONS_LENGTH + SHA256_LENGTH;
 // The flags: user present, user verified, attested credential data.
 const FLAG_UP: u8 = 0x01;
 const FLAG_UV: u8 = 0x04;
@@ -95,7 +100,7 @@ function ctap(message: ref u8[], response: inout u8[]) -> u32 {
 }
 
 // authenticatorGetInfo (0x04):
-// {1: ["FIDO_2_0"], 2: ["credProtect"], 3: AAGUID,
+// {1: ["FIDO_2_0"], 2: ["credProtect", "hmac-secret"], 3: AAGUID,
 // 4: {"rk": true, "up": true, "plat": false, "clientPin": pin_set},
 // 5: 1280, 6: [2, 1]}
 function get_info(response: inout u8[]) -> u32 {
@@ -122,10 +127,19 @@ function write_info_identity(out: inout u8[]) -> u32 {
         inout out[written..out.length],
     );
     written += attempt card.cbor.write_int(INFO_EXTENSIONS, inout out[written..out.length]);
-    written += attempt card.cbor.write_head(CborMajor.Array, 1, inout out[written..out.length]);
+    written += attempt card.cbor.write_head(
+        CborMajor.Array,
+        INFO_EXTENSION_COUNT,
+        inout out[written..out.length],
+    );
     written += attempt card.cbor.write_string(
         CborMajor.Text,
         ref KEY_CRED_PROTECT,
+        inout out[written..out.length],
+    );
+    written += attempt card.cbor.write_string(
+        CborMajor.Text,
+        ref KEY_HMAC_SECRET,
         inout out[written..out.length],
     );
     written += attempt card.cbor.write_int(INFO_AAGUID, inout out[written..out.length]);
@@ -191,16 +205,8 @@ function write_info_limits(out: inout u8[]) -> u32 {
 // discoverable credentials' slots are emptied.
 function reset_authenticator(response: inout u8[]) -> u32 {
     transaction {
-        attempt card.key.delete(MAC_KEY);
-        attempt card.key.delete(DERIVE_KEY);
-        attempt card.key.generate(
-            MAC_KEY,
-            KeySpec { type: KeyType.Hmac256, storage: KeyStorage.Persistent },
-        );
-        attempt card.key.generate(
-            DERIVE_KEY,
-            KeySpec { type: KeyType.Hmac256, storage: KeyStorage.Persistent },
-        );
+        attempt delete_secret_keys();
+        attempt generate_secret_keys();
         sign_count = 0;
         attempt forget_residents();
         pin_set = false;
