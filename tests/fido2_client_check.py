@@ -6,7 +6,8 @@ through a small CtapDevice that does what python-fido2's PC/SC device does. Wher
 dependency group), python-fido2's own PC/SC device runs too, over a stand-in for a reader connection.
 
 The checks are a WebAuthn registration and authentication, made by python-fido2's client and verified by its server,
-a login with discoverable credentials of two accounts and no allowList, then the client PIN (both protocols), a wrong PIN, changing it, and authenticatorReset.
+a login with discoverable credentials of two accounts and no allowList, the prf extension (hmac-secret on the
+authenticator), then the client PIN (both protocols), a wrong PIN, changing it, and authenticatorReset.
 
 Usage: uv run python -I tests/fido2_client_check.py . [--backend NAME]      (default: pyvm)
 """
@@ -119,6 +120,25 @@ def discoverable_login(device):
     server.authenticate_complete(state, list(credentials.values()), selection.get_response(0))
     return users
 
+def prf_outputs(device):
+    """A credential registered with WebAuthn's prf extension, which python-fido2 runs on the authenticator's
+    hmac-secret; then three logins asking for a secret, twice with one input and once with another, each verified by
+    the server. Returns whether prf is enabled, and the three outputs."""
+    server = Fido2Server(PublicKeyCredentialRpEntity(name="Example", id=RP_ID))
+    client = Fido2Client(device, DefaultClientDataCollector(ORIGIN))
+    user = PublicKeyCredentialUserEntity(id=b"prf", name="prf")
+    options, state = server.register_begin(user, user_verification="discouraged", extensions={"prf": {}})
+    response = client.make_credential(options["publicKey"])
+    credential = server.register_complete(state, response).credential_data
+    enabled = response.client_extension_results.get("prf", {}).get("enabled")
+    def secret(salt):
+        extensions = {"prf": {"eval": {"first": salt}}}
+        options, state = server.authenticate_begin([credential], user_verification="discouraged", extensions=extensions)
+        answer = client.get_assertion(options["publicKey"]).get_response(0)
+        server.authenticate_complete(state, [credential], answer)
+        return answer.client_extension_results["prf"]["results"]["first"]
+    return enabled, [secret(b"one" * 8), secret(b"one" * 8), secret(b"two" * 8)]
+
 def checks(name, make):
     device = make()
     ctap = Ctap2(device)
@@ -148,6 +168,13 @@ def checks(name, make):
         users = repr(e)
     check(f"{name}: a login without an allowList: both accounts, newest first, verified by python-fido2's server",
           users == [b"bob", b"alice"], users)
+
+    try:
+        enabled, outputs = prf_outputs(make())
+    except Exception as e:
+        enabled, outputs = repr(e), []
+    check(f"{name}: prf (hmac-secret): enabled; the same secret for the same input, another for another",
+          enabled is True and len(outputs) == 3 and outputs[0] == outputs[1] != outputs[2], f"{enabled} {outputs}")
 
     for protocol in (PinProtocolV2(), PinProtocolV1()):
         p = protocol.VERSION

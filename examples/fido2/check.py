@@ -276,8 +276,16 @@ def hmac_secret_checks(mc, protocol):
     check(tag + "another salt: another output", two is not None and two[32:] != one)
     check(tag + "another credential: another output", ask(c2, salt1)[1] not in (None, one))
     check(tag + "a credential made without the extension has a CredRandom too", ask(c3, salt1)[1] not in (None, one))
-    check(tag + "without an allowList (discoverable): the newest credential's output",
-          ask(None, salt1, allow=False)[1] == ask(c3, salt1)[1])
+    st, first, ga = ask(None, salt1, allow=False)
+    users, outputs = [ga[4]["id"] if st == 0 else None], [first]
+    for _ in range(2):
+        st, ga = s.ctap(0x08)
+        ext = dec(ga[2], 37)[0] if st == 0 and ga[2][32] & 0x80 else {}
+        users.append(ga[4]["id"] if st == 0 else None)
+        outputs.append(h.decrypt(ext["hmac-secret"]) if "hmac-secret" in ext else None)
+    want = [ask(c, salt1)[1] for c in (c3, c2, c1)]      # after the list: any other command ends it
+    check(tag + "without an allowList, then getNextAssertion: each credential's own output, newest first",
+          users == [b"h3", b"h2", b"h1"] and outputs == want and None not in want, f"{users}")
     h.set_pin("1234"); st, token = h.get_token("1234")
     st, verified, ga = ask(c1, salt1, params={6: h.authenticate(token, cdh), 7: protocol})
     check(tag + "with the PIN: UV, and CredRandomWithUV's output, not the one without",

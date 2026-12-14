@@ -81,3 +81,9 @@ Each step ends with its checks passing, and is committed when the user asks; the
 - **getNextAssertion already answers with the outputs,** through the same `answer_assertion`; step 3 checks it.
 - **Checks,** for each PIN protocol: one salt and two, the signature over the longer authData, the same output again, different outputs for another salt, another credential and with the PIN (CredRandomWithUV), a credential made without the extension, the discoverable path; `up: false`, a wrong `saltAuth`, 48 bytes of salts, no `saltAuth`, an input that isn't a map. All four backends and the full local run pass. Chapter 10's excerpts rebuilt, and its prose names `assertion_auth`.
 - **Image:** 38,420 bytes with debug information (35,161 after step 1); session state 228 bytes (90); stack 1,407.
+
+**Step 3, 2026-12-14: done.** getNextAssertion and python-fido2.
+- **getNextAssertion** needed no new code: step 2's `answer_assertion` path gives each credential of the list its own outputs, from the input kept in `hmac_request` and a shared secret agreed again from the kept point (Q4).
+- **`check.py`,** for each PIN protocol: three discoverable credentials, getAssertion without an allowList then getNextAssertion twice; each answer's output is the one an allowList assertion gives for that credential, newest first. The allowList assertions come after the list, since any other command, getKeyAgreement too, ends it.
+- **`tests/fido2_client_check.py`:** python-fido2 offers hmac-secret to clients as WebAuthn's `prf` extension, by default. A credential registered with `prf` reports it enabled; three logins, each verified by python-fido2's server, give the same secret for the same input and another for another. Through both its devices.
+- All four backends and the full local run pass.
