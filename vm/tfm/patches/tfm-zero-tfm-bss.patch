@@ -1,0 +1,25 @@
+TF-M 2.3.1's GNU linker script leaves .TFM_BSS out of the zero table, and the GNU C runtime start (crt_start.c) clears
+nothing itself, so the SPM's own zero-initialised data starts with whatever the RAM held. QEMU's RAM starts at zero;
+a real chip's doesn't, and TF-M panics in its MPU set-up. Upstream fixed it after 2.3.1 ("platform: include .TFM_BSS in
+zero table of GCC common linker script"); this is the same change. vm/tfm/build.sh applies it unless it's there.
+
+--- a/platform/ext/common/gcc/tfm_common_s.ld.template
++++ b/platform/ext/common/gcc/tfm_common_s.ld.template
+@@ -270,6 +270,9 @@
+         /* .zero.table */
+         . = ALIGN(4);
+         __zero_table_start__ = .;
++        LONG (ADDR(.TFM_BSS))
++        LONG (SIZEOF(.TFM_BSS) / 4)    /* Aligment checked after the section */
++
+         LONG (ADDR(.TFM_PSA_ROT_LINKER_BSS))
+         LONG (SIZEOF(.TFM_PSA_ROT_LINKER_BSS) / 4)    /* Aligment checked after the section */
+ 
+@@ -298,6 +301,7 @@
+ #if defined (S_RAM_CODE_START)
+     CHECK_ALIGNMENT_4(SIZEOF(.ER_CODE_SRAM))
+ #endif
++    CHECK_ALIGNMENT_4(SIZEOF(.TFM_BSS))
+     CHECK_ALIGNMENT_4(SIZEOF(.TFM_PSA_ROT_LINKER_BSS))
+     CHECK_ALIGNMENT_4(SIZEOF(.TFM_APP_ROT_LINKER_BSS))
+ #if defined(CONFIG_TFM_PARTITION_META)

@@ -8,6 +8,7 @@
 - the keys the HAL generates are not those of the test hooks' generator.
 
 The projects must be those the firmware holds. Not a row of run_checks: it runs in the TF-M workflow, on Linux.
+On a board (src/cardlang/harness/tfm_bridge.py), each start makes it a new device, which CARDLANG_TFM_NEW_DEVICE does.
 """
 import argparse
 import sys

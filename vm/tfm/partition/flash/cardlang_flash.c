@@ -3,12 +3,14 @@
  * CARDLANG partition alone (cardlang_tfm.h).
  *
  * The region follows the platform's own areas in its flash_layout.h, unless the build names one with
- * CARDLANG_FLASH_OFFSET and CARDLANG_FLASH_SECTORS.
+ * CARDLANG_FLASH_OFFSET and CARDLANG_FLASH_SECTORS, as for the nRF54L15, whose non-secure image follows those areas.
+ * The flash driver is the platform's FLASH_DEV_NAME, or the one its internal trusted storage uses.
  *
  * The region is flash, erase memory to the journal (vm/journal.md JNL-1). With CARDLANG_FLASH_OVERWRITE, it acts as
  * overwrite memory instead, written in lines of CARDLANG_FLASH_LINE bytes and never erased, as RRAM and MRAM are. That
  * needs a flash driver that writes over what is there, as AN521's on QEMU does, since its flash is RAM; it's how the
- * journal's overwrite mode is checked on TF-M.
+ * journal's overwrite mode is checked on TF-M. With CARDLANG_FLASH_NRF_RRAM, on Nordic's nRF54L, writes go through
+ * rram_nrf.c, whole lines at a time, rather than the flash driver, which writes 4 bytes at a time.
  */
 #include <limits.h>
 #include <stddef.h>
@@ -20,8 +22,14 @@
 #include "psa_manifest/cardlang_flash.h"
 #include "psa_manifest/pid.h"
 #include "cardlang_tfm.h"
+#ifdef CARDLANG_FLASH_NRF_RRAM
+#include "rram_nrf.h"
+#endif
 
 #define SECTOR FLASH_AREA_IMAGE_SECTOR_SIZE
+#ifndef FLASH_DEV_NAME
+#define FLASH_DEV_NAME TFM_HAL_ITS_FLASH_DRIVER
+#endif
 #ifndef CARDLANG_FLASH_OFFSET
 #define CARDLANG_FLASH_OFFSET (FLASH_OTP_NV_COUNTERS_AREA_OFFSET + FLASH_OTP_NV_COUNTERS_AREA_SIZE)
 #endif
@@ -46,6 +54,9 @@ _Static_assert(CARDLANG_FLASH_OFFSET + CARDLANG_FLASH_SECTORS * SECTOR <= FLASH_
 _Static_assert(SECTOR % CARDLANG_FLASH_LINE == 0, "a sector is whole lines");
 #else
 #define MEMORY_KIND ERASE_MEMORY
+#endif
+#if defined(CARDLANG_FLASH_NRF_RRAM) && (MEMORY_KIND != OVERWRITE_MEMORY || CARDLANG_FLASH_LINE != CL_RRAM_LINE)
+#error "Nordic's RRAM is overwrite memory, in lines of CL_RRAM_LINE bytes"
 #endif
 
 /* A number in a request or an answer: 4 bytes, little-endian. */
@@ -75,7 +86,11 @@ enum {
 /* NOLINTNEXTLINE(readability-identifier-naming): the platform names its flash driver. */
 extern ARM_DRIVER_FLASH FLASH_DEV_NAME;
 
-static uint8_t chunk[CHUNK];
+/* A piece of a read or a program, in whole words, as the RRAM's writes want them. */
+static union {
+	uint8_t bytes[CHUNK];
+	uint32_t words[CHUNK / sizeof(uint32_t)];
+} chunk;
 
 static uint32_t get_le32(const uint8_t *bytes)
 {
@@ -131,13 +146,24 @@ static psa_status_t read(const psa_msg_t *msg)
 	}
 	for (uint32_t done = 0; done < length;) {
 		uint32_t chunk_length = length - done < CHUNK ? length - done : CHUNK;
-		if (FLASH_DEV_NAME.ReadData(CARDLANG_FLASH_OFFSET + offset + done, chunk, chunk_length) < 0) {
+		if (FLASH_DEV_NAME.ReadData(CARDLANG_FLASH_OFFSET + offset + done, chunk.bytes, chunk_length) < 0) {
 			return PSA_ERROR_STORAGE_FAILURE;
 		}
-		psa_write(msg->handle, 0, chunk, chunk_length);
+		psa_write(msg->handle, 0, chunk.bytes, chunk_length);
 		done += chunk_length;
 	}
 	return PSA_SUCCESS;
+}
+
+/* Writes the chunk's first length bytes at an address of the flash. Returns whether it did. */
+static int write_chunk(uint32_t address, uint32_t length)
+{
+#ifdef CARDLANG_FLASH_NRF_RRAM
+	cl_rram_write(address, chunk.words, length);
+	return 1;
+#else
+	return FLASH_DEV_NAME.ProgramData(address, chunk.bytes, length) >= 0;
+#endif
 }
 
 static psa_status_t program(const psa_msg_t *msg)
@@ -152,10 +178,16 @@ static psa_status_t program(const psa_msg_t *msg)
 	if (!in_region(offset, length)) {
 		return PSA_ERROR_INVALID_ARGUMENT;
 	}
+#ifdef CARDLANG_FLASH_OVERWRITE
+	/* Overwrite memory is written in whole lines (vm/journal.md JNL-2). */
+	if (offset % CARDLANG_FLASH_LINE != 0 || length % CARDLANG_FLASH_LINE != 0) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+#endif
 	for (uint32_t done = 0; done < length;) {
 		uint32_t chunk_length = length - done < CHUNK ? length - done : CHUNK;
-		if (psa_read(msg->handle, 1, chunk, chunk_length) != chunk_length ||
-		    FLASH_DEV_NAME.ProgramData(CARDLANG_FLASH_OFFSET + offset + done, chunk, chunk_length) < 0) {
+		if (psa_read(msg->handle, 1, chunk.bytes, chunk_length) != chunk_length ||
+		    !write_chunk(CARDLANG_FLASH_OFFSET + offset + done, chunk_length)) {
 			return PSA_ERROR_STORAGE_FAILURE;
 		}
 		done += chunk_length;
@@ -206,6 +238,9 @@ void cardlang_flash_main(void)
 	psa_msg_t msg;
 
 	(void)FLASH_DEV_NAME.Initialize(NULL);
+#ifdef CARDLANG_FLASH_NRF_RRAM
+	cl_rram_init();
+#endif
 	for (;;) {
 		psa_signal_t signals = psa_wait(PSA_WAIT_ANY, PSA_BLOCK);
 		if ((signals & CARDLANG_FLASH_SERVICE_SIGNAL) != 0 &&
