@@ -39,3 +39,16 @@ target_include_directories(platform_region_defs BEFORE
     INTERFACE
         ${CMAKE_CURRENT_LIST_DIR}/cardlang
 )
+
+# The UART of the non-secure side: UARTE20 as on the DK, or UARTE30 (CARDLANG_NRF_NS_UART=30) on a board that bridges only
+# that one, as the Connect Kit. The platform takes UARTE30 for the non-secure side when the secure side has UARTE20, so
+# that's what it's told. The secure side then has no UART at all (vm/tfm/build.sh).
+set(CARDLANG_NRF_NS_UART 20 CACHE STRING "The UARTE instance of the non-secure side: 20 or 30")
+if(CARDLANG_NRF_NS_UART EQUAL 30)
+    target_compile_definitions(platform_ns
+        PUBLIC
+            NRF_SECURE_UART_INSTANCE=20
+    )
+elseif(NOT CARDLANG_NRF_NS_UART EQUAL 20)
+    message(FATAL_ERROR "CARDLANG_NRF_NS_UART is 20 or 30, not ${CARDLANG_NRF_NS_UART}")
+endif()

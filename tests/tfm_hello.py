@@ -2,9 +2,11 @@
 
     python tests/tfm_hello.py <build folder of vm/tfm/build.sh>
 
-Needs qemu-system-arm. Not a row of run_checks: it runs in the TF-M workflow, on Linux.
+Needs qemu-system-arm, or a board with the firmware on it (CARDLANG_TFM_PORT, src/cardlang/harness/tfm_bridge.py),
+where the build folder isn't read. Not a row of run_checks: it runs in the TF-M workflow, on Linux.
 """
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -20,8 +22,10 @@ def main():
     ap.add_argument("--qemu", default="qemu-system-arm")
     args = ap.parse_args()
     bins = [args.build / "spe" / "bin", args.build / "ns" / "bin"]
-    bl2 = next(p for p in (b / "bl2.axf" for b in bins) if p.exists())
-    image = next(p for p in (b / "tfm_s_ns_signed.bin" for b in bins) if p.exists())
+    bl2 = next((p for p in (b / "bl2.axf" for b in bins) if p.exists()), None)
+    image = next((p for p in (b / "tfm_s_ns_signed.bin" for b in bins) if p.exists()), None)
+    if not os.environ.get("CARDLANG_TFM_PORT") and not (bl2 and image):    # a board has its firmware already
+        sys.exit(f"no bl2.axf and tfm_s_ns_signed.bin in {args.build}")
 
     failures = 0
     def check(name, ok, detail=""):

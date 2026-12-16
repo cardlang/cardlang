@@ -21,14 +21,16 @@ extern ARM_DRIVER_USART NS_DRIVER_STDIO;
 
 /* A response frame's head: the magic, the status, the response's length and the result's (cardlang_tfm.h). */
 #define RESPONSE_HEAD 9u
-/* A request frame's head after the magic: the type and the request's length. */
-#define REQUEST_HEAD  3u
+/* A request frame's head: the magic, the type and the request's length. */
+#define REQUEST_HEAD  5u
 /* The vectors of a call: the request in, then the response and the result out. */
 #define IN_VECTORS    1u
 #define OUT_VECTORS   2u
 
-/* The bytes of a request frame's head after the magic. */
+/* The bytes of a request frame's head. */
 enum {
+	REQUEST_MAGIC0,
+	REQUEST_MAGIC1,
 	REQUEST_TYPE,
 	REQUEST_LENGTH_HIGH,
 	REQUEST_LENGTH_LOW
@@ -45,6 +47,11 @@ static uint8_t request[CARDLANG_TFM_MAX_MSG + CARDLANG_TFM_HEADROOM];
 static uint8_t response[CARDLANG_TFM_MAX_MSG + CARDLANG_TFM_HEADROOM];
 static uint8_t result[CARDLANG_TFM_RESULT];
 
+/*
+ * Each receive takes its bytes in one transfer. On a real UART (Nordic's driver), bytes that arrive between two
+ * receives are lost, so a frame is read in two receives, its head then its request, and the host pauses between the
+ * two (tfm_bridge.py). On QEMU nothing is lost either way.
+ */
 static void receive(uint8_t *destination, uint32_t length)
 {
 	if (length != 0u) {
@@ -79,32 +86,36 @@ static void send_response(psa_status_t status, const uint8_t *data, uint32_t dat
 	send(call_result, result_length);
 }
 
-/* Reads up to the next frame's magic, skipping anything else, then its header. */
+/*
+ * Reads a frame's head in one receive. If it doesn't open with the magic, the bytes are slid along one at a time until
+ * it does: that skips stray bytes on the line, though a real UART may lose more of the frame doing so.
+ */
 static void receive_header(uint8_t *type, uint32_t *length)
 {
-	uint8_t byte = 0;
 	uint8_t head[REQUEST_HEAD];
 
-	for (;;) {
-		receive(&byte, 1);
-		if (byte != CARDLANG_BRIDGE_MAGIC0) {
-			continue;
-		}
-		receive(&byte, 1);
-		if (byte == CARDLANG_BRIDGE_MAGIC1) {
-			break;
-		}
-	}
 	receive(head, sizeof head);
+	while (head[REQUEST_MAGIC0] != CARDLANG_BRIDGE_MAGIC0 || head[REQUEST_MAGIC1] != CARDLANG_BRIDGE_MAGIC1) {
+		for (uint32_t index = 1; index < sizeof head; index++) {
+			head[index - 1u] = head[index];
+		}
+		receive(&head[sizeof head - 1u], 1);
+	}
 	*type = head[REQUEST_TYPE];
 	*length = ((uint32_t)head[REQUEST_LENGTH_HIGH] << CHAR_BIT) | head[REQUEST_LENGTH_LOW];
 }
 
-/* Reads and drops a request that is too long, so that the next frame is read from its start. */
+/*
+ * Reads and drops a request that is too long, so that the next frame is read from its start. On a real UART the gaps
+ * between the pieces lose bytes, and the bridge then waits for more; the host never sends one (tfm_bridge.py).
+ */
 static void drain(uint32_t length)
 {
-	for (uint32_t index = 0; index < length; index++) {
-		receive(request, 1);
+	while (length != 0u) {
+		uint32_t piece = length < sizeof request ? length : (uint32_t)sizeof request;
+
+		receive(request, piece);
+		length -= piece;
 	}
 }
 
