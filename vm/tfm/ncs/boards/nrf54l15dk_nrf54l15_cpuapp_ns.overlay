@@ -1,0 +1,42 @@
+/*
+ * The nRF54L15's memory for the CARDLANG partitions: as NCS lays it out, with two changes.
+ *
+ * - The secure side gets 192 KiB of the 256 KiB of RAM, since the test build needs more than half.
+ * - The storage journal's 128 KiB, 32 sectors of 4 KiB, are the end of the secure image's 512 KiB. The image's own
+ *   partition ends before them, so the build refuses one that would reach them.
+ */
+/delete-node/ &sram0_s;
+/delete-node/ &sram0_ns;
+/delete-node/ &slot0_partition;
+
+&cpuapp_sram {
+	sram0_s: image_s@0 {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		reg = <0x0 DT_SIZE_K(192)>;
+		ranges = <0x0 0x0 DT_SIZE_K(192)>;
+	};
+
+	sram0_ns: image_ns@30000 {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		reg = <0x30000 DT_SIZE_K(64)>;
+		ranges = <0x0 0x30000 DT_SIZE_K(64)>;
+	};
+};
+
+&cpuapp_rram {
+	partitions {
+		slot0_partition: partition@0 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-0";
+			reg = <0x0 DT_SIZE_K(384)>;
+		};
+
+		cardlang_journal_partition: partition@60000 {
+			compatible = "zephyr,mapped-partition";
+			label = "cardlang-journal";
+			reg = <0x60000 DT_SIZE_K(128)>;
+		};
+	};
+};

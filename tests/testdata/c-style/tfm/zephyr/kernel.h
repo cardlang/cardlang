@@ -1,0 +1,26 @@
+/*
+ * A stand-in for Zephyr's zephyr/kernel.h, so that tests/c_style.py can check vm/tfm/ncs/ without Zephyr: the names it
+ * uses, with their types.
+ */
+#ifndef ZEPHYR_KERNEL_H
+#define ZEPHYR_KERNEL_H
+
+#include <stdint.h>
+
+typedef struct {
+	int64_t ticks;
+} k_timeout_t;
+
+#define K_FOREVER ((k_timeout_t){-1})
+
+struct k_sem {
+	unsigned int count;
+	unsigned int limit;
+};
+
+#define K_SEM_DEFINE(name, initial, most) struct k_sem name = {initial, most}
+
+int k_sem_take(struct k_sem *sem, k_timeout_t timeout);
+void k_sem_give(struct k_sem *sem);
+
+#endif

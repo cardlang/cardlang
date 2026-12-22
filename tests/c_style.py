@@ -84,7 +84,7 @@ def compile_flags(path=None):
     flags = ["-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Wvla", "-DCL_HAL_OP_CTX_SIZE=416u"]
     if path is not None and (VM / "tfm") in pathlib.Path(path).resolve().parents:
         include = [VM / "c" / d for d in ("include", "journal", "test")]
-        include += [VM / "tfm" / d for d in ("include", "hal", "partition")] + [SAMPLES / "tfm"]
+        include += [VM / "tfm" / d for d in ("include", "hal", "partition", "ns")] + [SAMPLES / "tfm"]
         flags.append("-DCL_TFM_TEST_HOOKS=1")
     else:
         flags.append("-DCL_TEST_CATALOG=1")

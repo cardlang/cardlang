@@ -114,6 +114,9 @@ cl_status cl_tfm_write_result(const cl_out *output, const uint8_t *source, uint3
 cl_status cl_tfm_verify_hash(cl_hal *hal, const cl_tfm_key *key, const uint8_t *hash, uint32_t length,
 			     const cl_in *signature, bool *valid);
 
+/** Whether a 32-byte big-endian number is a P-256 private scalar: from 1 to n - 1. */
+bool cl_tfm_is_scalar(const uint8_t number[CL_TFM_SCALAR]);
+
 #ifdef CL_TFM_TEST_HOOKS
 /** length bytes of the deterministic generator (HAL-31). */
 cl_status cl_tfm_generate(cl_hal *hal, uint8_t *destination, uint32_t length);
