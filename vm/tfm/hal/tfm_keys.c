@@ -222,9 +222,8 @@ static cl_status commit_persistent_key(cl_hal *hal, cl_tfm_key *key, uint32_t sl
 }
 
 /*
- * Whether a P-256 public key is a point on the curve. Not every crypto service looks when it imports a key for
- * verification (CRACEN's driver doesn't), but one must for key agreement: so the point is imported for that, and
- * dropped.
+ * Whether a P-256 public key is a point on the curve. A crypto service must look when it imports a key for key
+ * agreement: so the point is imported for that, and dropped.
  */
 static cl_status check_point(const uint8_t *point, uint32_t length)
 {
@@ -254,8 +253,13 @@ static cl_status add_key(cl_hal *hal, uint32_t id, cl_key_type type, cl_key_stor
 		/* BP-25 */
 		return CL_ERR_CAPACITY;
 	}
+	/* Not every crypto service checks these when it imports a key (CRACEN's driver doesn't). */
 	if (type == CL_KEY_EC_P256_PUBLIC && material != NULL) {
 		TRY(check_point(material, length));
+	}
+	if (type == CL_KEY_EC_P256_PRIVATE && material != NULL &&
+	    (length != CL_TFM_SCALAR || !cl_tfm_is_scalar(material))) {
+		return CL_ERR_MALFORMED;
 	}
 	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
 	set_policy(&attributes, (uint8_t)type, length);

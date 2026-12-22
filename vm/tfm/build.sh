@@ -67,6 +67,7 @@ cmake -S "$TFM_PATH" -B "$out/spe" -G Ninja \
     -DCONFIG_TFM_HALT_ON_CORE_PANIC=OFF \
     -DTFM_PARTITION_CRYPTO=ON \
     -DTFM_PARTITION_INTERNAL_TRUSTED_STORAGE=ON \
+    -DPROJECT_CONFIG_HEADER_FILE="$here/include/cardlang_tfm_config.h" \
     -DTFM_EXTRA_MANIFEST_LIST_FILES="$here/partition/manifest_list.yaml" \
     -DTFM_EXTRA_PARTITION_PATHS="$here/partition" \
     -DCARDLANG_TFM_IMAGES="${CARDLANG_TFM_IMAGES:-}" \

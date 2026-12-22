@@ -23,6 +23,38 @@ cl_status cl_hal_random(cl_hal *hal, const cl_out *output)
 	return cl_tfm_write_result(output, hal->result, output->cap, NULL);
 }
 
+/* The order of P-256, less one. */
+static const uint8_t P256_N_MINUS_1[CL_TFM_SCALAR] = {0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF,
+						      0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xBC, 0xE6, 0xFA, 0xAD, 0xA7, 0x17,
+						      0x9E, 0x84, 0xF3, 0xB9, 0xCA, 0xC2, 0xFC, 0x63, 0x25, 0x50};
+
+/* A 256-bit number in 32-bit words, the lowest first. */
+#define MODULUS_WORDS  8u
+#define BORROW_BIT     63u
+#define BYTES_PER_WORD 4u
+
+/* The big-endian bytes of word index of a 32-byte number, as a little-endian word. */
+static uint32_t word_of(const uint8_t *number, uint32_t index)
+{
+	const uint8_t *word = number + CL_TFM_SCALAR - BYTES_PER_WORD * (index + 1);
+	const uint8_t bytes[BYTES_PER_WORD] = {word[CL_TFM_FOURTH], word[CL_TFM_THIRD], word[CL_TFM_SECOND], word[0]};
+	return cl_tfm_get_le32(bytes);
+}
+
+/* Every word is looked at, whatever the number, as it's a secret. */
+bool cl_tfm_is_scalar(const uint8_t number[CL_TFM_SCALAR])
+{
+	uint32_t any = 0;
+	uint32_t borrow = 0;
+	for (uint32_t i = 0; i < MODULUS_WORDS; i++) {
+		uint32_t word = word_of(number, i);
+		uint64_t difference = (uint64_t)word_of(P256_N_MINUS_1, i) - word - borrow;
+		borrow = (uint32_t)(difference >> BORROW_BIT);
+		any |= word;
+	}
+	return any != 0 && borrow == 0;
+}
+
 #ifdef CL_TFM_TEST_HOOKS
 #define SHA256_SIZE  32u
 /* The generator's counter, big-endian after the seed. */
@@ -52,26 +84,10 @@ cl_status cl_tfm_generate(cl_hal *hal, uint8_t *destination, uint32_t length)
 	return CL_OK;
 }
 
-/* The order of P-256, less one. */
-static const uint8_t P256_N_MINUS_1[CL_TFM_SCALAR] = {0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF,
-						      0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xBC, 0xE6, 0xFA, 0xAD, 0xA7, 0x17,
-						      0x9E, 0x84, 0xF3, 0xB9, 0xCA, 0xC2, 0xFC, 0x63, 0x25, 0x50};
-
-/* A 288-bit number in 32-bit words, the lowest first: room for twice the modulus. */
-#define WORDS          9u
-#define MODULUS_WORDS  8u
-#define SOURCE_BITS    (CL_TFM_SCALAR_SOURCE * CHAR_BIT)
-#define TOP_BIT        31u
-#define BORROW_BIT     63u
-#define BYTES_PER_WORD 4u
-
-/* The big-endian bytes of word index of a 32-byte number, as a little-endian word. */
-static uint32_t word_of(const uint8_t *number, uint32_t index)
-{
-	const uint8_t *word = number + CL_TFM_SCALAR - BYTES_PER_WORD * (index + 1);
-	const uint8_t bytes[BYTES_PER_WORD] = {word[CL_TFM_FOURTH], word[CL_TFM_THIRD], word[CL_TFM_SECOND], word[0]};
-	return cl_tfm_get_le32(bytes);
-}
+/* A 288-bit number, in words as above: room for twice the modulus. */
+#define WORDS       9u
+#define SOURCE_BITS (CL_TFM_SCALAR_SOURCE * CHAR_BIT)
+#define TOP_BIT     31u
 
 /* number = 2 * number + bit. */
 static void shift_in(uint32_t number[WORDS], uint32_t bit)
