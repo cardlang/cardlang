@@ -26,6 +26,7 @@ import sys
 import time
 from pathlib import Path
 
+from cardlang import layout
 from cardlang.harness import tfm_bridge as tfm
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -98,7 +99,7 @@ def commands():
         saved, sys.argv = sys.argv, ["check.py", str(ROOT), "--backend", "tfm"]
         try:
             with contextlib.redirect_stdout(text), contextlib.suppress(SystemExit):
-                runpy.run_path(str(ROOT / "examples" / current / "check.py"), run_name="__main__")
+                runpy.run_path(str(layout.at(ROOT).examples / current / "check.py"), run_name="__main__")
         finally:
             sys.argv = saved
         print(current, text.getvalue().strip().splitlines()[-1])
