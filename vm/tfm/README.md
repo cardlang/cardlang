@@ -6,8 +6,9 @@ The C VM as a secure partition of Trusted Firmware-M (TF-M), on Armv8-M with Tru
 - `partition/flash/`: the CARDLANG_FLASH partition, a PSA Root of Trust, which owns the flash region of the storage journal. At level 2 an Application RoT can't reach the flash, so this partition reads, programs and erases the region for CARDLANG alone (`vm/decisions.md` V-56). On AN521 the region is 32 sectors of 4 KiB, after the platform's own areas. It tells the journal what kind of memory the region is: flash, or overwrite memory in a build that asks for it (below). Its code is `cardlang_flash.c`.
 - `partition/applets.cmake`: makes the applet table from the images the build names, as constant arrays the VM reads in place.
 - `hal/`: the HAL on TF-M (`hal_tfm.h`), described below.
-- `ns/`: the non-secure image. TF-M's bare test application (`app_broker`, from tf-m-tests) runs the bridge as its thread. The bridge, `bridge.c`, reads request frames from the UART, makes each a call to the partition, and writes back the response.
-- `include/cardlang_tfm.h`: the service's calls and the bridge's frames, shared by both worlds.
+- `ns/`: the non-secure image. TF-M's bare test application (`app_broker`, from tf-m-tests) runs the bridge as its thread. The bridge, `bridge.c`, reads request frames from the UART, makes each a call to the partition, and writes back the response. Its UART is in `uart_cmsis.c`, the platform's CMSIS driver.
+- `ncs/`: the same partitions in the TF-M of the nRF Connect SDK (NCS) v3.4.3, for Nordic's nRF54L15, with the crypto service on the chip's CRACEN accelerator. The non-secure image is a Zephyr application with the same bridge. NCS is fetched, never part of this repository, and its licence allows its use on Nordic's chips only.
+- `include/cardlang_tfm.h`: the service's calls and the bridge's frames, shared by both worlds. `include/cardlang_tfm_config.h`: the TF-M options the partition needs, which is room in the internal trusted storage for every applet's persistent keys.
 - `build.sh`: builds both images.
 - `src/cardlang/harness/tfm_bridge.py`: the host side. It starts QEMU and exchanges frames with the bridge.
 

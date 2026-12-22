@@ -488,11 +488,6 @@ def main():
     st, _ = s.ctap(0x02, {1: rp, 2: cdh, 3: [{"id": cred, "type": "other"}, *allow]})
     check("getAssertion: an allowList entry of an unknown type is skipped", st == 0, hex(st))
     cred_protect_checks(s, mc, rp, cdh)
-    resident_checks(mc)
-    discoverable_checks(mc)
-    discoverable_uv_checks(mc)
-    hmac_secret_checks(mc, 1)
-    hmac_secret_checks(mc, 2)
     out = s.card.command(list(b"\x80\x10\x00\x00\x01" + bytes.fromhex("a1011805")), 1280)
     check("non-canonical CBOR: invalid CBOR (0x12)", out[0] == "ok" and out[1] == [0x12], str(out))
     st, _ = s.ctap(0x99)
@@ -513,6 +508,12 @@ def main():
     st2, _ = assertion(rp, cred2, cdh)
     check("after a security reset, credentials still work (persistent HMAC keys)", st == 0 and st2 == 0, f"{st} {st2}")
 
+    # These start cards of their own, and a board is one card at a time: the first isn't used after.
+    resident_checks(mc)
+    discoverable_checks(mc)
+    discoverable_uv_checks(mc)
+    hmac_secret_checks(mc, 1)
+    hmac_secret_checks(mc, 2)
     for protocol in (2, 1):
         pin_checks(protocol, (mc, rp, cdh), assertion)
     print("ALL PASS" if all(results) else "FAILURES")

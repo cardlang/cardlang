@@ -34,6 +34,7 @@ add_subdirectory(${TFM_TESTS_PATH}/app_broker ${CMAKE_BINARY_DIR}/app_broker)
 target_sources(tfm_ns
     PRIVATE
         bridge.c
+        uart_cmsis.c
         $<$<C_COMPILER_ID:GNU>:${TFM_TESTS_PATH}/app_broker/syscalls_stub.c>
 )
 

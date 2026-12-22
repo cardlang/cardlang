@@ -31,5 +31,5 @@ set(CARDLANG_TFM_FLASH_OFFSET "@journal_address@" CACHE STRING "" FORCE)
 ]])
 set_property(TARGET zephyr_property_target APPEND PROPERTY TFM_CMAKE_OPTIONS -C ${settings})
 
-target_sources(app PRIVATE src/main.c)
-target_include_directories(app PRIVATE ../include)
+target_sources(app PRIVATE src/main.c ../ns/bridge.c)
+target_include_directories(app PRIVATE ../include ../ns)

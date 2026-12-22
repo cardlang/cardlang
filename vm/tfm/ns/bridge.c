@@ -1,23 +1,16 @@
 /*
  * bridge.c - the non-secure bridge: it reads request frames from the UART, makes each a call to the CARDLANG
- * partition, and writes back the response frame (cardlang_tfm.h).
- *
- * It's the thread that TF-M's non-secure test application starts (app_broker, in tf-m-tests).
+ * partition, and writes back the response frame (cardlang_tfm.h). The UART is the platform's side (bridge.h).
  */
+#include "bridge.h"
+
 #include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#include "Driver_USART.h"
-#include "target_cfg.h"
 #include "psa/client.h"
 #include "psa_manifest/sid.h"
-#include "test_app.h"
 #include "cardlang_tfm.h"
-
-/* NOLINTNEXTLINE(readability-identifier-naming): the platform names its UART's driver. */
-extern ARM_DRIVER_USART NS_DRIVER_STDIO;
-#define UART NS_DRIVER_STDIO
 
 /* A response frame's head: the magic, the status, the response's length and the result's (cardlang_tfm.h). */
 #define RESPONSE_HEAD 9u
@@ -47,24 +40,18 @@ static uint8_t request[CARDLANG_TFM_MAX_MSG + CARDLANG_TFM_HEADROOM];
 static uint8_t response[CARDLANG_TFM_MAX_MSG + CARDLANG_TFM_HEADROOM];
 static uint8_t result[CARDLANG_TFM_RESULT];
 
-/*
- * Each receive takes its bytes in one transfer. On a real UART (Nordic's driver), bytes that arrive between two
- * receives are lost, so a frame is read in two receives, its head then its request, and the host pauses between the
- * two (tfm_bridge.py). On QEMU nothing is lost either way.
- */
+/* A frame is read in two receives, its head then its request, as cl_bridge_receive asks (bridge.h). */
 static void receive(uint8_t *destination, uint32_t length)
 {
 	if (length != 0u) {
-		(void)UART.Receive(destination, length);
+		cl_bridge_receive(destination, length);
 	}
 }
 
 static void send(const uint8_t *source, uint32_t length)
 {
 	if (length != 0u) {
-		(void)UART.Send(source, length);
-		while (UART.GetStatus().tx_busy) {
-		}
+		cl_bridge_send(source, length);
 	}
 }
 
@@ -133,10 +120,8 @@ static void call_partition(uint8_t type, uint32_t length)
 	}
 }
 
-__attribute__((noreturn)) void test_app(void *argument)
+void cl_bridge_run(void)
 {
-	(void)argument;
-	(void)UART.Control(ARM_USART_CONTROL_RX, 1);
 	send_response(PSA_SUCCESS, (const uint8_t *)CARDLANG_BRIDGE_READY, sizeof CARDLANG_BRIDGE_READY - 1u, NULL, 0);
 
 	for (;;) {
