@@ -2,3 +2,5 @@
 language/conformance/**/*.card -text
 # Shell scripts run under bash, also from a Windows checkout through WSL.
 *.sh text eol=lf
+# Patches to other checkouts apply to their LF files, also from a Windows checkout through WSL.
+*.patch text eol=lf

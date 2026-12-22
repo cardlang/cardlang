@@ -18,6 +18,7 @@ On a test build too:
   that.
 
 Not a row of run_checks: it runs in the TF-M workflow, on Linux.
+On a board (src/cardlang/harness/tfm_bridge.py), each start makes it a new device, which CARDLANG_TFM_NEW_DEVICE does.
 """
 import argparse
 import sys
@@ -68,7 +69,7 @@ def main():
 
     def start():
         return tfm.Bridge(args.build / "spe" / "bin" / "bl2.axf", args.build / "ns" / "bin" / "tfm_s_ns_signed.bin",
-                          qemu=args.qemu)
+                          qemu=args.qemu, new_device=True)
 
     def states(bridge):
         return [state for _, _, _, state in tfm.applets(bridge)]
