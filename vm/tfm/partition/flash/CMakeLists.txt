@@ -29,8 +29,8 @@ target_include_directories(tfm_partitions
         ${CARDLANG_FLASH_GENERATED}
 )
 
-# On Nordic's nRF54L15, writes go to the RRAM whole lines at a time (rram_nrf.c).
-if(TFM_PLATFORM MATCHES "nrf54l15dk_nrf54l15_cpuapp")
+# On Nordic's nRF54L15, in TF-M's tree and in NCS's, writes go to the RRAM whole lines at a time (rram_nrf.c).
+if(TFM_PLATFORM MATCHES "nrf54l15_cpuapp")
     target_sources(tfm_psa_rot_partition_cardlang_flash PRIVATE rram_nrf.c)
     target_compile_definitions(tfm_psa_rot_partition_cardlang_flash PRIVATE CARDLANG_FLASH_NRF_RRAM)
 endif()
