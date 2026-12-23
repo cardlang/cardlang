@@ -1,6 +1,6 @@
 # VM16: The ports out of `vm/`
 
-**Status: agreed on 2026-12-23,** with Q1 to Q6 as recommended. Nothing is moved yet: step 0 waits for the board section of `vm/tfm/README.md` to be merged.
+**Status: done on 2026-12-23,** with Q1 to Q6 as recommended, but for the check on the kit, which wasn't connected (section 9).
 
 ## 1. The goal
 
@@ -115,3 +115,12 @@ Two more:
 - Any change to what the code does. Shrinking flash and RAM comes after, in the new places.
 - The Python side, `tests/` and the scripts in `devel/`.
 - Building NCS in CI.
+
+## 9. Progress
+
+**2026-12-23: the move is done,** on the branch `ports-folder`, whose first commit is the board section of the TF-M README, rather than a pull request of its own (the user's decision).
+
+- **The same firmware, byte for byte:** the secure images of the four AN521 builds and of the two kit builds with upstream TF-M, and both NCS firmwares, are identical before and after. So are the non-secure images compared (three builds), and the machine code of all 33 object files of the PC build with gcc.
+- **The PC:** `tests/run_checks.py --require-cvm` passes on Windows with MSVC, 78 rows with the same counts as before, plus the three new READMEs in the link check. The C style check still covers the same 76 files, and `vm/c/warnings.cmake` is the one file section 3 didn't foresee.
+- **QEMU:** every TF-M check passes, in both memory modes, on both firmwares.
+- **Not yet:** a run on the kit from the new paths. The firmware is the same, so what it would check is the two scripts in `boards/`, which moved without a change of what they do.
