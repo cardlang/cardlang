@@ -1,0 +1,30 @@
+# The parts of the nRF Connect SDK v3.4.3 that vm/tfm/ncs/ needs: 16 repositories, without Matter, Wi-Fi, OpenThread and
+# the rest. A west manifest: vm/tfm/README.md says how to make a workspace from it.
+manifest:
+  remotes:
+    - name: ncs
+      url-base: https://github.com/nrfconnect
+  projects:
+    - name: nrf
+      remote: ncs
+      repo-path: sdk-nrf
+      revision: v3.4.3
+      import:
+        name-allowlist:
+          - zephyr
+          - nrfxlib
+          - trusted-firmware-m
+          - mbedtls
+          - oberon-psa-crypto
+          - mcuboot
+          - hal_nordic
+          - qcbor
+          - t_cose
+          - cmsis
+          - cmsis_6
+          - tf-m-tests
+          - tf-psa-crypto
+          - zcbor
+          - segger
+  self:
+    path: manifest
