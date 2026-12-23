@@ -1,5 +1,5 @@
 /*
- * A stand-in for Zephyr's zephyr/sys/ring_buffer.h, so that tests/c_style.py can check vm/tfm/ncs/ without Zephyr: the
+ * A stand-in for Zephyr's zephyr/sys/ring_buffer.h, so that tests/c_style.py can check ports/tfm/ncs/ without Zephyr: the
  * names it uses, with their types.
  */
 #ifndef ZEPHYR_SYS_RING_BUFFER_H

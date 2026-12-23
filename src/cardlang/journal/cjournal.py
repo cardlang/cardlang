@@ -1,9 +1,9 @@
-"""The C storage journal (vm/c/journal/), with the interface of the Python model in journal.py, through cffi.
+"""The C storage journal (ports/journal/), with the interface of the Python model in journal.py, through cffi.
 
 The C journal reads, programs and erases through callbacks into the Python memory simulators (flash.py), so
 tests/journal_check.py checks it exactly as it checks the model: `--journal c`. A power cut inside a callback stops
 the C journal, which returns CL_JOURNAL_FATAL, and this wrapper raises the PowerCut instead. It needs the C VM's
-shared library built (vm/c/README.md), which carries the journal.
+shared library built (ports/host/README.md), which carries the journal.
 """
 from cffi import FFI
 from cardlang.journal.flash import PowerCut

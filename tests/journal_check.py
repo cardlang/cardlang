@@ -1,4 +1,4 @@
-"""The storage journal's model (src/cardlang/journal/) against power cuts at every flash operation (vm/journal.md JNL-30).
+"""The storage journal's model (src/cardlang/journal/) against power cuts at every flash operation (ports/journal/README.md JNL-30).
 
 For each layout and seed, a random sequence of operations runs against a model kept in memory. The sequence mixes
 updates on their own and transactions, aborted updates and transactions, idle checkpoints, updates as large as the
@@ -22,7 +22,7 @@ itself in one commit. Then:
 
 Usage: uv run python -I tests/journal_check.py [--seeds N] [--ops N] [--journal model|c] [--part I/N] [--trace]
 
-`--journal c` checks the C journal (vm/c/journal/) instead of the Python model, through cffi; it needs the C VM's shared
+`--journal c` checks the C journal (ports/journal/) instead of the Python model, through cffi; it needs the C VM's shared
 library built. `--part 2/4` does every fourth run of each layout, starting with the second, so that four processes can
 share the work: the four parts together do exactly the runs of the whole.
 

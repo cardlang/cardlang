@@ -45,4 +45,4 @@ uv run python -I devel/measure/revision.py .
 uv run python -I devel/measure/cvm_measure.py > measurements.json
 ```
 
-`cvm_measure.py` needs the C VM built first (`vm/c/build.py all`).
+`cvm_measure.py` needs the C VM built first (`ports/host/README.md`).

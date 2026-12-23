@@ -47,8 +47,8 @@ jobs:
         shell: bash
         run: |
           if [ -n "${{ matrix.cc }}" ]; then export CC="${{ matrix.cc }}"; fi
-          cmake -S vm/c -B vm/c/build -DCARDLANG_DOWNLOADS="$CARDLANG_DOWNLOADS"
+          cmake -S ports/host -B ports/host/build -DCARDLANG_DOWNLOADS="$CARDLANG_DOWNLOADS"
       - name: Build the C VM
-        run: cmake --build vm/c/build --config Release
+        run: cmake --build ports/host/build --config Release
       - name: Run every check
         run: uv run python -I tests/run_checks.py --require-cvm

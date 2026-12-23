@@ -1,4 +1,4 @@
-"""Simulated memory for the storage journal (vm/journal.md, JNL-1 to JNL-3, JNL-31): NOR flash, and overwrite memory.
+"""Simulated memory for the storage journal (ports/journal/README.md, JNL-1 to JNL-3, JNL-31): NOR flash, and overwrite memory.
 
 It keeps its contents in memory, enforces the journal's rules about the flash, and can cut the power at any program or
 erase, leaving the worst JNL-3 allows. Bits only move towards the erase value (JNL-3):
@@ -184,7 +184,7 @@ class Flash:
             self.used[u] = 0
 
 class OverwriteMemory(Flash):
-    """A simulated RRAM or MRAM for the journal on overwrite memory (vm/journal.md JNL-1, JNL-31).
+    """A simulated RRAM or MRAM for the journal on overwrite memory (ports/journal/README.md JNL-1, JNL-31).
 
     It has no erase: any line can be written at any time, with any value, and a write always covers whole lines. Its
     power cuts are as bad as JNL-31 allows, with no physics to lean on:

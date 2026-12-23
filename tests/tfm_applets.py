@@ -1,8 +1,8 @@
-"""Applets in the CARDLANG partition on QEMU (vm/tfm/README.md): compiles their images for the firmware, then runs
+"""Applets in the CARDLANG partition on QEMU (ports/tfm/README.md): compiles their images for the firmware, then runs
 their scenarios.
 
     python tests/tfm_applets.py images <folder> examples/device-vault examples/fido2 ...
-    python tests/tfm_applets.py run <build folder of vm/tfm/build.sh> examples/device-vault examples/fido2 ...
+    python tests/tfm_applets.py run <build folder of ports/tfm/upstream/build.sh> examples/device-vault examples/fido2 ...
 
 `images` writes <folder>/<project>.clvm for each project, and prints their paths as CARDLANG_TFM_IMAGES takes them.
 `run` starts a firmware that holds those images, and runs every *.scenario of each project on it, each on a newly

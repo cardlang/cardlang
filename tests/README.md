@@ -20,11 +20,11 @@ uv run python -I tests/run_checks.py journal cvmj
 
 `--jobs` changes how many rows run at a time, which is 8 at most by default. With more, the full run was slower.
 
-The runs on the C VM need it built first, with `cmake -S vm/c -B vm/c/build` and `cmake --build vm/c/build` (`vm/c/README.md`). Without it, they are skipped and counted as skipped; `--require-cvm` makes them required, as CI does on every push.
+The runs on the C VM need it built first, with `cmake -S ports/host -B ports/host/build` and `cmake --build ports/host/build` (`ports/host/README.md`). Without it, they are skipped and counted as skipped; `--require-cvm` makes them required, as CI does on every push.
 
 It prints one line per run, with the number of tests that passed and the time it took, and exits non-zero on any failure. A run of all the rows ends with `ALL CHECKS PASSED`, and the quick run with `QUICK CHECKS PASSED`. A new row is in the quick run only if the table marks it `QUICK`, which is for checks that take a second or two. A single check runs on its own with `uv run python -I tests/<check>.py .`, or, for a module of the package, `uv run python -I -m cardlang.<module> .`.
 
-**The checks of the VM on TF-M** aren't part of either run, because they need a Linux build of TF-M (`vm/tfm/README.md`). CI builds it from scratch and runs all of them on every push that can affect them. Run them yourself after a change to `vm/tfm/`, or to the C code it uses.
+**The checks of the VM on TF-M** aren't part of either run, because they need a Linux build of TF-M (`ports/tfm/README.md`). CI builds it from scratch and runs all of them on every push that can affect them. Run them yourself after a change to `ports/tfm/`, or to the C code it uses.
 
 ## What it runs
 
@@ -69,8 +69,8 @@ It prints one line per run, with the number of tests that passed and the time it
 | `fido2_client_check.py` | The FIDO2 example against Yubico's python-fido2, through the virtual card. Its client registers and authenticates and its server verifies the result. Then come both PIN protocols, a wrong PIN, a PIN change, and a reset. With pyscard installed (`uv sync --group reader`), python-fido2's own PC/SC device runs too |
 | `reader_check.py` | The security key behind vsmartcard's virtual reader and the system's PC/SC service, driven by python-fido2 over PC/SC and by OpenSC (`piv-tool`, `pkcs11-tool`), across a restart of `clc card`. It needs a reader, so `run_checks` leaves it out, and the *Virtual reader* workflow runs it on Linux |
 | `crypto_check.py` | The test-only crypto against `cryptography` on random inputs: AES-GCM and AES-CBC with both key sizes, and every GCM tag failing after a change |
-| `journal_check.py` | The storage journal's model (`vm/journal.md`) on a simulated flash: random sequences replayed with a power cut at every program and erase, and again during recovery, failed read-backs, and failing closed. `run_checks` shares its runs among several rows, with `--part`. Larger runs: `--seeds` and `--ops`. With `--journal c`, it checks the C journal (`vm/c/journal/`) the same way. `--trace` adds a hash of every flash operation, to prove that two versions of the journal do the same |
-| `tfm_hello.py` | Not in `run_checks`: boots TF-M with the CARDLANG partition on QEMU and calls it through the bridge (`vm/tfm/README.md`). It needs a Linux build of TF-M, and runs in the TF-M workflow |
+| `journal_check.py` | The storage journal's model (`ports/journal/README.md`) on a simulated flash: random sequences replayed with a power cut at every program and erase, and again during recovery, failed read-backs, and failing closed. `run_checks` shares its runs among several rows, with `--part`. Larger runs: `--seeds` and `--ops`. With `--journal c`, it checks the C journal (`ports/journal/`) the same way. `--trace` adds a hash of every flash operation, to prove that two versions of the journal do the same |
+| `tfm_hello.py` | Not in `run_checks`: boots TF-M with the CARDLANG partition on QEMU and calls it through the bridge (`ports/tfm/README.md`). It needs a Linux build of TF-M, and runs in the TF-M workflow |
 | `tfm_hal_check.py` | Not in `run_checks`: runs the HAL check (`vm/c/test/hal_check.h`) on the HAL of TF-M, on QEMU, and compares its report with the host HAL's. It runs in the TF-M workflow |
 | `tfm_applets.py` | Not in `run_checks`: compiles applets' images for the firmware, and runs their scenarios in the CARDLANG partition on QEMU. It runs in the TF-M workflow, with the device vault, FIDO2 and PIV |
 | `tfm_suite.py` | Not in `run_checks`: the scenario corpus, each example applet's check and the example scenarios on the backend `tfm`, the C VM in TF-M's partition on QEMU, several at a time. It runs in the TF-M workflow |

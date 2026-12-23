@@ -1,7 +1,7 @@
 """Checks on QEMU that applets survive a restart of the device (vm/execution-model.md VEX-43), on a firmware that holds
-the projects' images (vm/tfm/README.md).
+the projects' images (ports/tfm/README.md).
 
-    python tests/tfm_restart.py <build folder of vm/tfm/build.sh> examples/device-vault examples/fido2 examples/piv
+    python tests/tfm_restart.py <build folder of ports/tfm/upstream/build.sh> examples/device-vault examples/fido2 examples/piv
 
 On any build, with the applets built in:
 - an applet that was installed is installed after a restart, with its data and keys and no session, and the others

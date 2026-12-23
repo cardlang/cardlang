@@ -54,7 +54,7 @@ uv run python -I examples/piv/check.py . --backend interp
 ```
 
 - `build` writes the image to `examples/piv/build/piv.clvm`.
-- `run` accepts `--backend interp`, `pyvm` or `cvm`, the C VM, once it is built (`vm/c/README.md`).
+- `run` accepts `--backend interp`, `pyvm` or `cvm`, the C VM, once it is built (`ports/host/README.md`).
 - In VS Code, with the CardLang extension, open `basic.scenario` and use **CardLang: Run Scenario**, or **CardLang: Debug Scenario** to step through the applet.
 
 ## The independent check

@@ -95,7 +95,7 @@ uv run python -I examples/device-vault/check.py . --backend interp
 ```
 
 - `build` writes the image to `examples/device-vault/build/device-vault.clvm`. It's about 23 KB, with 6.3 KB of code, and the applet needs 685 bytes of stack, 42 bytes of persistent state and 128 bytes of session state.
-- `run` accepts `--backend interp`, `pyvm` or `cvm`, the C VM, once it is built (`vm/c/README.md`).
+- `run` accepts `--backend interp`, `pyvm` or `cvm`, the C VM, once it is built (`ports/host/README.md`).
 - In VS Code, with the CardLang extension, open `basic.scenario` and use **CardLang: Run Scenario**, or **CardLang: Debug Scenario** to step through the applet.
 
 ## The independent check

@@ -2,7 +2,7 @@
 
 **Status: agreed on 2026-12-04, and followed by all of the code since 2026-12-05.** `tests/c_style.py` checks them.
 
-They apply to all C code of this repository: the VM, the HALs, the storage journal and the TF-M partitions. The C tests in `vm/c/test/` only have their layout: their numbers are test data, and naming them wouldn't make the tests clearer. Code from other projects isn't covered.
+They apply to all C code of this repository: the VM, the HALs, the storage journal and the TF-M partitions. The C tests, in `vm/c/test/` and the two programs of `ports/host/`, only have their layout: their numbers are test data, and naming them wouldn't make the tests clearer. Code from other projects isn't covered.
 
 **The aim:** a C programmer who doesn't know the project can read a function from top to bottom once, and say what it does and how it fails. When a rule works against that aim in some place, the aim wins (CS-40).
 
@@ -134,8 +134,8 @@ The kernel's script `checkpatch` isn't used. It doesn't run on Windows, and it c
 
 | By | Rules |
 |---|---|
-| clang-format, with `vm/.clang-format` | The layout: CS-11, CS-13, and statements in CS-9 |
-| clang-tidy, with `vm/.clang-tidy` | CS-2, CS-4, CS-5, CS-14 for upper and lower case, CS-15, CS-19, CS-29, CS-31, recursion and variable-length arrays in CS-32, the number of locals in CS-6, nested choices in CS-7, declarations in CS-9, and assignments in conditions in CS-10 |
+| clang-format, with `.clang-format` | The layout: CS-11, CS-13, and statements in CS-9 |
+| clang-tidy, with `.clang-tidy` | CS-2, CS-4, CS-5, CS-14 for upper and lower case, CS-15, CS-19, CS-29, CS-31, recursion and variable-length arrays in CS-32, the number of locals in CS-6, nested choices in CS-7, declarations in CS-9, and assignments in conditions in CS-10 |
 | Checks of our own | CS-3, CS-23, CS-39, CS-40, comments and long words over the width in CS-13, struct members in CS-9 and CS-15, and pointers in CS-24 |
 | The compilers, with warnings as errors | CS-35 |
 | A reader | The rest: one job, good names, useful comments, and conditions as truth values |

@@ -1,5 +1,5 @@
-"""The host side of the TF-M bridge (vm/tfm/): TF-M with the CARDLANG partition, on QEMU's MPS2 AN521 or on a board, and
-the frames of vm/tfm/include/cardlang_tfm.h over its UART.
+"""The host side of the TF-M bridge (ports/tfm/): TF-M with the CARDLANG partition, on QEMU's MPS2 AN521 or on a board, and
+the frames of ports/tfm/include/cardlang_tfm.h over its UART.
 
 The bridge is reached one of three ways:
 - **QEMU, through its standard input and output** (the default), where its UART is. Standard library only.
@@ -10,7 +10,7 @@ The bridge is reached one of three ways:
   already, and its storage stays as it is from one start to the next, where each start of QEMU is a new device. A check
   that needs a new device, or gives a flash file, has the board made one by CARDLANG_TFM_NEW_DEVICE: a command given the
   build folder, the firmware of which it writes on a blank board, then the flash file if there is one, which it writes
-  over CARDLANG_FLASH's region (vm/tfm/platforms/nrf54l15-connectkit/new_device.py).
+  over CARDLANG_FLASH's region (ports/tfm/boards/nrf54l15-connectkit/new_device.py).
 
 TF-M's boot log comes first on the UART; frames open with two magic bytes, so everything else is skipped.
 """
@@ -301,7 +301,7 @@ class Bridge:
         self.close()
 
 
-# ------------------------------------------------------------------ the applets (vm/tfm/include/cardlang_tfm.h)
+# ------------------------------------------------------------------ the applets (ports/tfm/include/cardlang_tfm.h)
 INSTALL, SESSION_START, SESSION_END, RESET, COMMAND, SELECT, DESELECT, APPLETS, SEED, INTERRUPT, BUDGET, LOAD, START = \
     range(2, 15)
 STACK = 15
@@ -345,7 +345,7 @@ def load(bridge, image, keep=False):
 class TfmCard:
     """An applet in the CARDLANG partition, with the card interface of src/cardlang/harness/README.md. With
     loaded=True, the image is loaded into the partition's RAM. Otherwise the applet is the one built from exactly this
-    image: the firmware must hold it (vm/tfm/build.sh, CARDLANG_TFM_IMAGES)."""
+    image: the firmware must hold it (ports/tfm/upstream/build.sh, CARDLANG_TFM_IMAGES)."""
 
     def __init__(self, bridge, image, loaded=False):
         import hashlib
@@ -424,11 +424,11 @@ class TfmCard:
 
 # ------------------------------------------------------------------ the harness backend `tfm`
 def build_tree():
-    """The build folder of vm/tfm/build.sh: CARDLANG_TFM_BUILD, or vm/tfm/build."""
+    """The build folder of ports/tfm/upstream/build.sh: CARDLANG_TFM_BUILD, or ports/tfm/upstream/build."""
     import pathlib
     from cardlang import layout
-    root = layout.at().root
-    return root / pathlib.Path(os.environ.get("CARDLANG_TFM_BUILD") or "vm/tfm/build").expanduser()
+    L = layout.at(); named = os.environ.get("CARDLANG_TFM_BUILD")
+    return L.root / pathlib.Path(named).expanduser() if named else L.tfm / "upstream" / "build"
 
 
 _board_card = None                       # the finaliser of the card a board is, while there is one
@@ -444,7 +444,7 @@ def build(files, binding):
     tree = build_tree()
     bl2, firmware = tree / "spe" / "bin" / "bl2.axf", tree / "ns" / "bin" / "tfm_s_ns_signed.bin"
     if not os.environ.get("CARDLANG_TFM_PORT") and not (bl2.exists() and firmware.exists()):
-        raise SystemExit(f"TF-M with the CARDLANG partition is not built in {tree}: see vm/tfm/README.md")
+        raise SystemExit(f"TF-M with the CARDLANG partition is not built in {tree}: see ports/tfm/README.md")
     if os.environ.get("CARDLANG_TFM_PORT") and _board_card is not None:
         _board_card()                        # it holds the board's port
     bridge = Bridge(bl2, firmware, qemu=os.environ.get("CARDLANG_QEMU", "qemu-system-arm"))

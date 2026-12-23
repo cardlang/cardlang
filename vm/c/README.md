@@ -1,6 +1,6 @@
 # The CardLang VM in C11
 
-The product VM in portable C11, a host HAL, and a shared library through which the test harness drives it. The specification is in `vm/` (execution model, HAL, bytecode version 1, image format 1). The Python VM in `src/cardlang/pyvm/` is its working model, and runs the same images.
+The product VM in portable C11. It's a library: a port in `ports/` gives it a HAL and builds it. The specification is in `vm/` (execution model, HAL, bytecode version 1, image format 1). The Python VM in `src/cardlang/pyvm/` is its working model, and runs the same images.
 
 ## The VM's sources
 
@@ -28,56 +28,15 @@ The product VM in portable C11, a host HAL, and a shared library through which t
 
 Each `.c` file has a header of the same name for the others. `vm_internal.h` has what the whole VM shares, `native_catalog.h` the numbers of the natives, and `native_result.h` what the native library's functions return.
 
-`hal-host/` holds the host HAL (`hal_host.h`), which the HAL on TF-M follows file by file:
+`include/` has the interfaces: `cl_vm.h`, which the platform calls, `cl_hal.h`, which a port implements, and `cl_hal_test.h`, the test hooks. `sources.cmake` lists the source files, for every build.
 
-| File | What it has |
-|---|---|
-| `host_storage.c` | The partitions, in RAM or in the journal, with atomic updates and transactions |
-| `host_keys.c` | The key slots and the key calls |
-| `host_crypto.c` | Inputs and results, and one-shot cryptography |
-| `host_operations.c` | Multi-part cryptography |
-| `host_random.c` | The deterministic generator and the other test hooks |
-
-`journal/` holds the storage journal (`cl_journal.h`, `vm/journal.md`), whose files share `journal_internal.h`:
-
-| File | What it has |
-|---|---|
-| `cl_journal.c` | The public calls |
-| `journal_flash.c` | The access to the flash |
-| `journal_record.c` | The headers and records as bytes |
-| `journal_layout.c` | What follows from the flash and the layout |
-| `journal_log.c` | The log: its free sectors, and appending records |
-| `journal_index.c` | The index of what the pages don't have yet |
-| `journal_checkpoint.c` | Writing pages: checkpoints, and formatting a new region |
-| `journal_recovery.c` | Recovery: what is in the region, and which copy of each page counts |
-| `journal_replay.c` | Reading the log at a start |
-
-`test/` holds `cvm.c`, the shared library through which the harness drives the VM, and the HAL check (`hal_check.c`), which `hal_check_host.c` runs on the host HAL.
+`test/` holds the HAL check (below), and `bench.card`, a benchmark.
 
 The code follows [`vm/c-style.md`](../c-style.md). The C tests only have its layout.
 
 ## Building
 
-With CMake 3.25 or later and any C11 compiler, from the repository root:
-
-```bash
-cmake -S vm/c -B vm/c/build
-cmake --build vm/c/build
-```
-
-- **CMake picks the compiler:** MSVC on Windows with Visual Studio, and gcc or clang on Linux and macOS. The VM builds warning-free on all of them, which CI checks on every push with gcc, clang and MSVC.
-- **An optimised build:** generators that build one configuration, such as Ninja and Make, build `Release` by default. Visual Studio's builds `Debug` unless you add `--config Release` to the build command. The tests pass with either.
-- **The output:** `cvm.dll`, `cvm.so` or `cvm.dylib`, in `vm/c/build/lib/`, which the harness's `cvm` backend loads. The library must match Python's architecture, which is 64-bit almost everywhere: a compiler that targets 32-bit gives a library the harness cannot load, and it says so.
-- **Mbed TLS:** the first configure downloads Mbed TLS 3.6.8, the LTS release archive (5.6 MB), from its GitHub releases into the build tree's `downloads/`, and checks it against the SHA-256 the release publishes. `-DCARDLANG_DOWNLOADS=<folder>` keeps it elsewhere, so that several build trees share one copy.
-
-**A second build tree,** with another compiler, is named at configure time, and chosen with `CARDLANG_CVM_BUILD`:
-
-```bash
-cmake -S vm/c -B vm/c/build-clang -DCMAKE_C_COMPILER=clang -DCARDLANG_DOWNLOADS=vm/c/build/downloads
-cmake --build vm/c/build-clang
-```
-
-Then set `CARDLANG_CVM_BUILD=vm/c/build-clang`, a path from the repository root, and the `cvm` backend and every tool use that build instead. Build trees other than `vm/c/build` are named `vm/c/build-*`, which git ignores.
+On a PC, build `ports/host/` (`ports/host/README.md`), which adds a HAL and the library that the tests drive. A port's CMake project adds this folder with `add_subdirectory()`, or includes `sources.cmake` to compile the files itself, as the partition on TF-M does.
 
 ## Rules
 
@@ -97,8 +56,6 @@ The VM is complete, and meets V-12: as the backend `cvm`, it passes every runtim
 - **Its C stack** is at most 856 bytes on Cortex-M4 and 904 on Cortex-M0+.
 - **Its code** is 16.3 KB on Cortex-M4.
 
-These figures come from cross-compiling for the targets. The VM also runs on a 32-bit target, a secure partition of Trusted Firmware-M on an emulated Cortex-M33, where it passes the same tests (`vm/tfm/README.md`, with the figures of the whole partition). It has not yet run on hardware.
+These figures come from cross-compiling for the targets. The VM also runs on a 32-bit target, a secure partition of Trusted Firmware-M on an emulated Cortex-M33, where it passes the same tests (`ports/tfm/README.md`, with the figures of the whole partition). It runs on hardware too, Nordic's nRF54L15.
 
-**The storage journal** (`journal/`, `vm/journal.md`) keeps a HAL's partitions and keys on raw flash, or on memory written over in place such as RRAM and MRAM, with atomic updates, transactions and recovery after a power cut. It's a port of the Python model in `src/cardlang/journal/`, and `tests/journal_check.py --journal c` checks it the same way, through the test library: a power cut at every flash operation, on both kinds of memory, cuts during recovery, failed read-backs, and failing closed. The host HAL keeps its storage in RAM by default. `cl_host_use_journal` switches it to the journal over a simulated flash of 32 sectors of 4 KiB: one region per partition, holding the application's partition and a key map, so that keys commit with the data. In that mode every session start recovers the journal from the flash, as after a restart, and the commit hook (`interrupt_next_commit`) stops the flash right before the program that would commit, so a test's interrupted commit is a real power cut. The key map holds the key material itself, which only a host test HAL may do. The harness runs this mode as the `cvmj` backend.
-
-**The HAL check** (`test/hal_check.h`) makes one fixed sequence of calls to every function of `cl_hal.h`, with the deterministic generator of the test hooks, and reports a hash of each section's results. Two HALs that agree on every section compute the same results. The build's `hal_check` program prints the host HAL's report, with its storage in the journal, and `tests/tfm_hal_check.py` compares it with the HAL on TF-M (`vm/tfm/README.md`).
+**The HAL check** (`test/hal_check.h`) makes one fixed sequence of calls to every function of `cl_hal.h`, with the deterministic generator of the test hooks, and reports a hash of each section's results. Two HALs that agree on every section compute the same results. The `hal_check` program of `ports/host/` prints the host HAL's report, with its storage in the journal, and `tests/tfm_hal_check.py` compares it with the HAL on TF-M (`ports/tfm/README.md`).
