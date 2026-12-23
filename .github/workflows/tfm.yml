@@ -1,4 +1,4 @@
-# Builds Trusted Firmware-M with the CARDLANG partition and the non-secure bridge (vm/tfm/), and calls the partition
+# Builds Trusted Firmware-M with the CARDLANG partition and the non-secure bridge (ports/tfm/), and calls the partition
 # on QEMU's MPS2 AN521. A push or pull request that touches the VM, the partition or this workflow. It runs twice: with
 # the journal's region as flash, and as overwrite memory, as RRAM and MRAM (CARDLANG_TFM_OVERWRITE).
 name: TF-M on QEMU
@@ -7,7 +7,7 @@ on:
   push:
     paths:
       - "vm/c/**"
-      - "vm/tfm/**"
+      - "ports/**"
       - "src/cardlang/**"
       - "examples/**"
       - "language/conformance/**"
@@ -16,7 +16,7 @@ on:
   pull_request:
     paths:
       - "vm/c/**"
-      - "vm/tfm/**"
+      - "ports/**"
       - "src/cardlang/**"
       - "examples/**"
       - "language/conformance/**"
@@ -95,9 +95,9 @@ jobs:
           images=$(python3 tests/tfm_applets.py images "$RUNNER_TEMP/images" $APPLETS)
           echo "CARDLANG_TFM_IMAGES=$images" >> "$GITHUB_ENV"
       - name: Build for the test harness
-        run: CARDLANG_TFM_TEST=ON vm/tfm/build.sh "$RUNNER_TEMP/build"
+        run: CARDLANG_TFM_TEST=ON ports/tfm/upstream/build.sh "$RUNNER_TEMP/build"
       - name: Build without the test calls
-        run: CARDLANG_TFM_BUILD_TYPE=MinSizeRel vm/tfm/build.sh "$RUNNER_TEMP/build-production"
+        run: CARDLANG_TFM_BUILD_TYPE=MinSizeRel ports/tfm/upstream/build.sh "$RUNNER_TEMP/build-production"
       - name: Call the partition on QEMU
         run: python3 tests/tfm_hello.py "$RUNNER_TEMP/build"
       - name: Compare the HAL on TF-M with the host HAL

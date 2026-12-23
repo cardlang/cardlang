@@ -1,7 +1,7 @@
-"""The harness's tests on the backend `tfm`, the C VM in a secure partition of TF-M on QEMU (vm/tfm/README.md): the
+"""The harness's tests on the backend `tfm`, the C VM in a secure partition of TF-M on QEMU (ports/tfm/README.md): the
 scenario corpus, each example applet's own check, and the example scenarios.
 
-    CARDLANG_TFM_BUILD=<build folder of vm/tfm/build.sh> python -I tests/tfm_suite.py [--jobs N]
+    CARDLANG_TFM_BUILD=<build folder of ports/tfm/upstream/build.sh> python -I tests/tfm_suite.py [--jobs N]
 
 Each test starts QEMUs of its own, so several run at a time: as many as there are processors, and at most 8, or N. A test
 passes if it exits with 0, its last line is ALL PASS, and it reports at least one PASS: some of them report failures

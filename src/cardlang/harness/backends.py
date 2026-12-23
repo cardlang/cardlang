@@ -46,7 +46,7 @@ BACKENDS = {
     "pyvm": _pyvm,        # the compiler and the Python VM (cardlang.pyvm)
     "cvm": _cvm,                # the C VM (vm/c/), as built by CMake, through cffi
     "cvmj": _cvmj,              # the C VM with its storage in the journal (ports/journal/README.md) on a simulated flash
-    "tfm": _tfm,                # the C VM in a secure partition of TF-M, on QEMU (vm/tfm/)
+    "tfm": _tfm,                # the C VM in a secure partition of TF-M, on QEMU (ports/tfm/)
 }
 
 def build(name, files, binding=None):

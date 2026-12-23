@@ -1,7 +1,7 @@
 TF-M 2.3.1's GNU linker script leaves .TFM_BSS out of the zero table, and the GNU C runtime start (crt_start.c) clears
 nothing itself, so the SPM's own zero-initialised data starts with whatever the RAM held. QEMU's RAM starts at zero;
 a real chip's doesn't, and TF-M panics in its MPU set-up. Upstream fixed it after 2.3.1 ("platform: include .TFM_BSS in
-zero table of GCC common linker script"); this is the same change. vm/tfm/build.sh applies it unless it's there.
+zero table of GCC common linker script"); this is the same change. ports/tfm/upstream/build.sh applies it unless it's there.
 
 --- a/platform/ext/common/gcc/tfm_common_s.ld.template
 +++ b/platform/ext/common/gcc/tfm_common_s.ld.template

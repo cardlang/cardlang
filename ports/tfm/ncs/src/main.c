@@ -1,5 +1,5 @@
 /*
- * main.c - the non-secure application on Zephyr: the bridge (../ns/bridge.c), with its UART through Zephyr's
+ * main.c - the non-secure application on Zephyr: the bridge (../bridge/bridge.c), with its UART through Zephyr's
  * asynchronous API.
  *
  * The receiver never stops: the driver fills one buffer while the other waits, and what arrives goes to a ring that

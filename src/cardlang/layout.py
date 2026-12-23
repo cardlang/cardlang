@@ -45,6 +45,7 @@ class Layout:
         self.ports = r / "ports"                      # what the VM runs on, and the storage journal
         self.journal = self.ports / "journal"
         self.host = self.ports / "host"               # the PC, for the tests
+        self.tfm = self.ports / "tfm"                 # Trusted Firmware-M
         self.guide = r / "guide"                      # the language guide, and its site
         self.editors = r / "editors"
         self.vscode = self.editors / "vscode"         # the VS Code extension

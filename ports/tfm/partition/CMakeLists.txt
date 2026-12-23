@@ -7,8 +7,8 @@
 
 cmake_minimum_required(VERSION 3.21)
 
-get_filename_component(CARDLANG_VM ${CMAKE_CURRENT_SOURCE_DIR}/../../c ABSOLUTE)
-get_filename_component(CARDLANG_JOURNAL ${CMAKE_CURRENT_SOURCE_DIR}/../../../ports/journal ABSOLUTE)
+get_filename_component(CARDLANG_VM ${CMAKE_CURRENT_SOURCE_DIR}/../../../vm/c ABSOLUTE)
+get_filename_component(CARDLANG_JOURNAL ${CMAKE_CURRENT_SOURCE_DIR}/../../journal ABSOLUTE)
 include(${CARDLANG_VM}/sources.cmake)
 include(${CARDLANG_JOURNAL}/sources.cmake)
 set(CARDLANG_GENERATED ${CMAKE_BINARY_DIR}/generated/partitions/cardlang)
@@ -21,7 +21,7 @@ set(CARDLANG_TFM_FLASH_OFFSET "" CACHE STRING "Where the journal's region starts
 # the platform's targets after these partitions, so the call waits for the end of TF-M's configuration.
 if(TFM_PLATFORM MATCHES "nrf54l15dk_nrf54l15_cpuapp")
     # The path is expanded now: a deferred call expands its arguments only when it runs, in TF-M's own folder.
-    get_filename_component(CARDLANG_REGION_DEFS ${CMAKE_CURRENT_SOURCE_DIR}/../platforms/nrf54l15dk/include ABSOLUTE)
+    get_filename_component(CARDLANG_REGION_DEFS ${CMAKE_CURRENT_SOURCE_DIR}/../upstream/nrf54l15dk/include ABSOLUTE)
     cmake_language(EVAL CODE "cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL target_include_directories
         platform_region_defs BEFORE INTERFACE [[${CARDLANG_REGION_DEFS}]])")
 endif()

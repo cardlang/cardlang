@@ -1,8 +1,8 @@
 #-------------------------------------------------------------------------------
 # The CARDLANG partitions on Nordic's nRF54L15 with the nRF Connect SDK (NCS): its TF-M, whose crypto service uses the
-# chip's CRACEN accelerator, with a Zephyr application on the non-secure side. vm/tfm/ncs/build.sh builds it.
+# chip's CRACEN accelerator, with a Zephyr application on the non-secure side. ports/tfm/ncs/build.sh builds it.
 #
-# CARDLANG_TFM_IMAGES, CARDLANG_TFM_TEST: as for vm/tfm/build.sh.
+# CARDLANG_TFM_IMAGES, CARDLANG_TFM_TEST: as for ports/tfm/upstream/build.sh.
 #-------------------------------------------------------------------------------
 
 cmake_minimum_required(VERSION 3.21)
@@ -31,5 +31,5 @@ set(CARDLANG_TFM_FLASH_OFFSET "@journal_address@" CACHE STRING "" FORCE)
 ]])
 set_property(TARGET zephyr_property_target APPEND PROPERTY TFM_CMAKE_OPTIONS -C ${settings})
 
-target_sources(app PRIVATE src/main.c ../ns/bridge.c)
-target_include_directories(app PRIVATE ../include ../ns)
+target_sources(app PRIVATE src/main.c ../bridge/bridge.c)
+target_include_directories(app PRIVATE ../include ../bridge)

@@ -1,6 +1,6 @@
-"""Checks a firmware built without the test calls (CARDLANG_TFM_TEST off, vm/tfm/README.md) on QEMU, from blank flash.
+"""Checks a firmware built without the test calls (CARDLANG_TFM_TEST off, ports/tfm/README.md) on QEMU, from blank flash.
 
-    python tests/tfm_production.py <build folder of vm/tfm/build.sh> examples/device-vault examples/fido2 examples/piv
+    python tests/tfm_production.py <build folder of ports/tfm/upstream/build.sh> examples/device-vault examples/fido2 examples/piv
 
 - every test call is refused;
 - storage that holds a journal for other partitions isn't used: no applet starts (JNL-24);

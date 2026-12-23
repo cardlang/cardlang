@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Builds the CARDLANG partitions with the nRF Connect SDK, v3.4.3, for the nRF54L15 on Makerdiary's Connect Kit.
 #
-#   NCS=<west workspace> [CARDLANG_TFM_IMAGES="<a.clvm>;<b.clvm>"] [CARDLANG_TFM_TEST=ON] vm/tfm/ncs/build.sh <build folder>
+#   NCS=<west workspace> [CARDLANG_TFM_IMAGES="<a.clvm>;<b.clvm>"] [CARDLANG_TFM_TEST=ON] ports/tfm/ncs/build.sh <build folder>
 #
 # West, NCS's Python packages and the host tools must be on the path, and ZEPHYR_TOOLCHAIN_VARIANT and
-# ZEPHYR_SDK_INSTALL_DIR set, as for any NCS build. The images are as for vm/tfm/build.sh. It ends with
+# ZEPHYR_SDK_INSTALL_DIR set, as for any NCS build. The images are as for ports/tfm/upstream/build.sh. It ends with
 # <build folder>/zephyr/tfm_merged.hex, both sides in one file. NCS is fetched, never part of this repository: its
 # licence is for use on Nordic's chips only.
 set -euo pipefail

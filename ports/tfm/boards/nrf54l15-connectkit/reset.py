@@ -1,6 +1,6 @@
 """Restarts the nRF54L15 on Makerdiary's nRF54L15 Connect Kit through its interface MCU's shell, for CARDLANG_TFM_RESET.
 
-    python vm/tfm/platforms/nrf54l15-connectkit/reset.py <the shell's serial port, such as COM8>
+    python ports/tfm/boards/nrf54l15-connectkit/reset.py <the shell's serial port, such as COM8>
 
 The kit's interface MCU has two serial ports: the nRF54L15's UART, and its own shell, whose `reset nrf54l15` restarts
 the chip. A restart through the debug probe (pyocd reset) works too, but the console then misses what the chip prints

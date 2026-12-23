@@ -73,7 +73,7 @@ def mbedtls():
 
 
 def needs_mbedtls(name):
-    return name.startswith(("ports/host/", "vm/c/test/", "vm/tfm/"))
+    return name.startswith(("ports/host/", "vm/c/test/", "ports/tfm/"))
 
 
 
@@ -82,9 +82,9 @@ def compile_flags(path=None):
     PSA operations are Mbed TLS's here, which are larger than TF-M's handles, so it gets the host's context size."""
     include = [L.vm_c / "include", L.vm_c / "src", L.vm_c / "test", L.journal, L.host / "hal"]
     flags = ["-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Wvla", "-DCL_HAL_OP_CTX_SIZE=416u"]
-    if path is not None and (L.vm / "tfm") in pathlib.Path(path).resolve().parents:
+    if path is not None and L.tfm in pathlib.Path(path).resolve().parents:
         include = [L.vm_c / "include", L.vm_c / "test", L.journal]
-        include += [L.vm / "tfm" / d for d in ("include", "hal", "partition", "ns")] + [SAMPLES / "tfm"]
+        include += [L.tfm / d for d in ("include", "hal", "partition", "bridge")] + [SAMPLES / "tfm"]
         flags.append("-DCL_TFM_TEST_HOOKS=1")
     else:
         flags.append("-DCL_TEST_CATALOG=1")

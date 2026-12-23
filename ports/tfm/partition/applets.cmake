@@ -4,7 +4,7 @@
 #-------------------------------------------------------------------------------
 
 function(cardlang_applet_table out)
-    set(src "/* Generated from CARDLANG_TFM_IMAGES by vm/tfm/partition/applets.cmake. */\n")
+    set(src "/* Generated from CARDLANG_TFM_IMAGES by ports/tfm/partition/applets.cmake. */\n")
     string(APPEND src "#include \"applets.h\"\n\n")
     set(table "")
     set(i 0)

@@ -1,7 +1,7 @@
 #-------------------------------------------------------------------------------
 # The non-secure image: TF-M's bare test application (app_broker, from tf-m-tests) with the bridge as its thread.
 #
-#   cmake -S vm/tfm/ns -B <build>/ns -DCONFIG_SPE_PATH=<build>/spe/api_ns -DTFM_TESTS_PATH=<tf-m-tests>
+#   cmake -S ports/tfm/upstream/ns -B <build>/ns -DCONFIG_SPE_PATH=<build>/spe/api_ns -DTFM_TESTS_PATH=<tf-m-tests>
 #-------------------------------------------------------------------------------
 
 cmake_minimum_required(VERSION 3.21)
@@ -33,14 +33,15 @@ add_subdirectory(${TFM_TESTS_PATH}/app_broker ${CMAKE_BINARY_DIR}/app_broker)
 
 target_sources(tfm_ns
     PRIVATE
-        bridge.c
+        ../../bridge/bridge.c
         uart_cmsis.c
         $<$<C_COMPILER_ID:GNU>:${TFM_TESTS_PATH}/app_broker/syscalls_stub.c>
 )
 
 target_include_directories(tfm_ns
     PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/../include
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../bridge
 )
 
 target_link_libraries(tfm_ns

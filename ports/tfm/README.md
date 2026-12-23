@@ -1,16 +1,16 @@
 # The CardLang VM on Trusted Firmware-M
 
-The C VM as a secure partition of Trusted Firmware-M (TF-M), on Armv8-M with TrustZone (`vm/decisions.md` V-54). It runs on QEMU's MPS2 AN521, TF-M's reference platform, and on a real chip, Nordic's nRF54L15 ([below](#on-a-board-the-nrf54l15)). One partition holds several applets, built into the firmware, and the normal world calls them through one service.
+The C VM as a secure partition of Trusted Firmware-M (TF-M), on Armv8-M with TrustZone (`vm/decisions.md` V-54). It runs on QEMU's MPS2 AN521, TF-M's reference platform, and on a real chip, Nordic's nRF54L15 ([below](#on-a-board)). One partition holds several applets, built into the firmware, and the normal world calls them through one service.
 
 - `partition/`: the CARDLANG partition, an Application Root of Trust with one stateless service, built by TF-M as an out-of-tree partition. It runs at isolation level 2, with TF-M's IPC backend: `cardlang_partition.c`, with the applets built in (`applets.h`).
 - `partition/flash/`: the CARDLANG_FLASH partition, a PSA Root of Trust, which owns the flash region of the storage journal. At level 2 an Application RoT can't reach the flash, so this partition reads, programs and erases the region for CARDLANG alone (`vm/decisions.md` V-56). On AN521 the region is 32 sectors of 4 KiB, after the platform's own areas. It tells the journal what kind of memory the region is: flash, or overwrite memory in a build that asks for it (below). Its code is `cardlang_flash.c`.
 - `partition/applets.cmake`: makes the applet table from the images the build names, as constant arrays the VM reads in place.
 - `hal/`: the HAL on TF-M (`hal_tfm.h`), described below.
-- `ns/`: the non-secure image. TF-M's bare test application (`app_broker`, from tf-m-tests) runs the bridge as its thread. The bridge, `bridge.c`, reads request frames from the UART, makes each a call to the partition, and writes back the response. Its UART is in `uart_cmsis.c`, the platform's CMSIS driver.
-- `ncs/`: the same partitions in the TF-M of the nRF Connect SDK (NCS) v3.4.3, for Nordic's nRF54L15, with the crypto service on the chip's CRACEN accelerator. The non-secure image is a Zephyr application with the same bridge. NCS is fetched, never part of this repository, and its licence allows its use on Nordic's chips only.
 - `include/cardlang_tfm.h`: the service's calls and the bridge's frames, shared by both worlds. `include/cardlang_tfm_config.h`: the TF-M options the partition needs, which is room in the internal trusted storage for every applet's persistent keys.
-- `build.sh`: builds both images.
-- `platforms/`: what TF-M's nRF54L15 target lacks, and the Connect Kit's UART pins and scripts. `patches/`: fixes to TF-M 2.3.1, which `build.sh` applies to the checkout.
+- `bridge/`: the non-secure side's bridge, `bridge.c`. It reads request frames from the UART, makes each a call to the partition, and writes back the response. Each build gives it a UART.
+- `upstream/`: the build with upstream TF-M 2.3.1, for QEMU and the nRF54L15. `build.sh` builds both images. In `ns/` is the non-secure one, TF-M's bare test application (`app_broker`, from tf-m-tests) with the bridge as its thread, over the platform's CMSIS driver (`uart_cmsis.c`). `patches/` has fixes to TF-M, which `build.sh` applies to the checkout, `nrf54l15dk/` what TF-M's nRF54L15 target lacks, and `nrf54l15-connectkit/` the Connect Kit's UART pins.
+- `ncs/`: the build with the nRF Connect SDK (NCS) v3.4.3, for Nordic's nRF54L15, with the crypto service on the chip's CRACEN accelerator. The non-secure image is a Zephyr application. NCS is fetched, never part of this repository, and its licence allows its use on Nordic's chips only.
+- `boards/`: the instructions and the scripts for each board, which serve both builds.
 - `src/cardlang/harness/tfm_bridge.py`: the host side. It starts QEMU, or restarts a board, and exchanges frames with the bridge.
 
 ## Building
@@ -29,7 +29,7 @@ Then, from the repository root:
 
 ```bash
 export CARDLANG_TFM_IMAGES=$(python3 tests/tfm_applets.py images <images folder> examples/device-vault examples/piv)
-TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> vm/tfm/build.sh <build folder>
+TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> ports/tfm/upstream/build.sh <build folder>
 ```
 
 `CARDLANG_TFM_IMAGES` names the applets built into the partition, as paths to their images separated by semicolons. Without it, the partition has none. The images must have no debug information, as `clc build --no-debug` makes them, and the build refuses one that has. `CARDLANG_TFM_BUILD_TYPE=MinSizeRel` makes the smallest firmware; the default is `Release`. Whatever the type, the script makes a panic in TF-M restart the device instead of halting it (`CONFIG_TFM_HALT_ON_CORE_PANIC`). On another board, keep it that way.
@@ -89,89 +89,9 @@ It runs the scenario corpus, the device vault's, FIDO2's and PIV's own checks, a
 
 The CI workflow `.github/workflows/tfm.yml` makes both builds, with the device vault, FIDO2 and PIV, and runs all of these on every change to the VM, the partition, the compiler, the examples or the corpus.
 
-## On a board: the nRF54L15
+## On a board
 
-The partition runs on Nordic's nRF54L15, a Cortex-M33 with 256 KB of RAM and 1.5 MB of RRAM. The board is Makerdiary's **nRF54L15 Connect Kit.** There are two builds, with the same partition, HAL and applets:
-
-| | Upstream TF-M | The nRF Connect SDK (NCS) |
-|---|---|---|
-| Crypto | TF-M's software | The chip's CRACEN accelerator |
-| Non-secure side | TF-M's test application | A Zephyr application (`ncs/`) |
-| Build script | `build.sh` | `ncs/build.sh` |
-
-Neither has secure boot, so nothing checks the firmware at a start, and the debug port is open. Neither is a product. CI doesn't use the board, or build for NCS.
-
-### Building with upstream TF-M
-
-As [above](#building), with the platform named:
-
-```bash
-export CARDLANG_TFM_IMAGES=$(python3 tests/tfm_applets.py images <images folder> examples/device-vault examples/fido2 examples/piv)
-CARDLANG_TFM_PLATFORM=nrf54l15-connectkit CARDLANG_TFM_TEST=ON \
-    TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> vm/tfm/build.sh <build folder>
-```
-
-`nrf54l15` instead builds for Nordic's own nRF54L15-DK, which hasn't been tried on that board.
-
-### Building with NCS
-
-NCS is a workspace of repositories, and `ncs/west.yml` names those this build needs, about 1 GB of them. **NCS has a licence of its own, for use on Nordic's chips only.** That's why it's fetched, and no part of it is in this repository.
-
-Once, on Linux, make the workspace and its toolchain, the Zephyr SDK 1.0.1:
-
-```bash
-mkdir -p ncs/manifest && cp vm/tfm/ncs/west.yml ncs/manifest/ && cd ncs
-python3 -m venv venv && . venv/bin/activate && pip install west==1.4.0
-west init -l manifest && west update --narrow -o=--depth=1
-pip install -r zephyr/scripts/requirements-base.txt -r nrf/scripts/requirements-base.txt -r nrf/scripts/requirements-build.txt
-curl -fLO https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v1.0.1/zephyr-sdk-1.0.1_linux-x86_64_minimal.tar.xz
-tar -xf zephyr-sdk-1.0.1_linux-x86_64_minimal.tar.xz && (cd zephyr-sdk-1.0.1 && ./setup.sh -t arm-zephyr-eabi -h)
-```
-
-Then, from the repository root, with `NCS` the workspace's full path:
-
-```bash
-export NCS=<workspace>
-. $NCS/venv/bin/activate
-export ZEPHYR_TOOLCHAIN_VARIANT=zephyr ZEPHYR_SDK_INSTALL_DIR=$NCS/zephyr-sdk-1.0.1
-export PATH=$PATH:$ZEPHYR_SDK_INSTALL_DIR/hosttools/sysroots/x86_64-pokysdk-linux/usr/bin
-export CARDLANG_TFM_IMAGES=$(python3 tests/tfm_applets.py images <images folder> examples/device-vault examples/fido2 examples/piv)
-CARDLANG_TFM_TEST=ON vm/tfm/ncs/build.sh <build folder>
-```
-
-The firmware is `<build folder>/zephyr/tfm_merged.hex`, both sides in one file. At its first start, NCS writes random filler to two reserved slots of the chip's key store (KMU).
-
-### Writing it to the kit, and the checks
-
-The kit's debug probe is CMSIS-DAP, which [pyOCD](https://pyocd.io) drives: `uv tool install pyocd` (0.47 was used). The kit has two serial ports. The first is the chip's console, and the second the shell of the kit's own controller, which restarts the chip.
-
-This **erases the whole chip,** keys and storage included, then writes a build of either kind:
-
-```bash
-uv run python vm/tfm/platforms/nrf54l15-connectkit/new_device.py <build folder>
-```
-
-It erases first because pyOCD can't write to the chip while TF-M is on it. It also leaves the chip stopped, and the checks start it.
-
-The checks are those of QEMU, told where the board is. For a test build, with the console on `COM7` and the shell on `COM8`:
-
-```bash
-python=$PWD/.venv/bin/python                                  # on Windows: C:/<path>/.venv/Scripts/python.exe
-export CARDLANG_TFM_PORT=COM7
-export CARDLANG_TFM_RESET="$python vm/tfm/platforms/nrf54l15-connectkit/reset.py COM8"
-export CARDLANG_TFM_NEW_DEVICE="$python vm/tfm/platforms/nrf54l15-connectkit/new_device.py"
-
-$python tests/tfm_hello.py <build folder>
-$python tests/tfm_applets.py run <build folder> examples/device-vault examples/fido2 examples/piv
-$python -I tests/tfm_suite.py --jobs 1
-```
-
-Two things differ from QEMU:
-
-- **The board keeps its storage** from one check to the next, where each start of QEMU is a new device. `tfm_restart.py` and `tfm_production.py` need a new device at each start, so they run `CARDLANG_TFM_NEW_DEVICE` themselves, and **erase the chip each time.**
-- **A board is one card at a time.** The suite can't run its tests side by side, and a program that starts a second card can't use the first again.
-
-`src/cardlang/harness/tfm_bridge.py` describes these variables, for another board.
+[`boards/nrf54l15-connectkit/`](boards/nrf54l15-connectkit/README.md) says how to build for the nRF54L15, with upstream TF-M or with NCS, how to write it to Makerdiary's Connect Kit, and how to run the checks there.
 
 ## The service
 

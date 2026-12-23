@@ -1,6 +1,6 @@
 #-------------------------------------------------------------------------------
-# The non-secure platform of the nRF54L15-DK, for TF-M's own non-secure build (vm/tfm/ns). TF-M 2.3.1 installs this
-# file for the nRF5340-DK but not for the nRF54L targets, whose non-secure side is usually Zephyr. vm/tfm/build.sh puts
+# The non-secure platform of the nRF54L15-DK, for TF-M's own non-secure build (ports/tfm/upstream/ns). TF-M 2.3.1 installs this
+# file for the nRF5340-DK but not for the nRF54L targets, whose non-secure side is usually Zephyr. ports/tfm/upstream/build.sh puts
 # it into <build folder>/spe/api_ns/platform. It's the nRF5340-DK's, for the nRF54L15, with the secure side's RAM of
 # ../include/region_defs.h, which build.sh puts into cardlang/.
 #-------------------------------------------------------------------------------
@@ -42,7 +42,7 @@ target_include_directories(platform_region_defs BEFORE
 
 # The UART of the non-secure side: UARTE20 as on the DK, or UARTE30 (CARDLANG_NRF_NS_UART=30) on a board that bridges only
 # that one, as the Connect Kit. The platform takes UARTE30 for the non-secure side when the secure side has UARTE20, so
-# that's what it's told. The secure side then has no UART at all (vm/tfm/build.sh).
+# that's what it's told. The secure side then has no UART at all (ports/tfm/upstream/build.sh).
 set(CARDLANG_NRF_NS_UART 20 CACHE STRING "The UARTE instance of the non-secure side: 20 or 30")
 if(CARDLANG_NRF_NS_UART EQUAL 30)
     target_compile_definitions(platform_ns

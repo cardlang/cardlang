@@ -56,6 +56,6 @@ The VM is complete, and meets V-12: as the backend `cvm`, it passes every runtim
 - **Its C stack** is at most 856 bytes on Cortex-M4 and 904 on Cortex-M0+.
 - **Its code** is 16.3 KB on Cortex-M4.
 
-These figures come from cross-compiling for the targets. The VM also runs on a 32-bit target, a secure partition of Trusted Firmware-M on an emulated Cortex-M33, where it passes the same tests (`vm/tfm/README.md`, with the figures of the whole partition). It runs on hardware too, Nordic's nRF54L15.
+These figures come from cross-compiling for the targets. The VM also runs on a 32-bit target, a secure partition of Trusted Firmware-M on an emulated Cortex-M33, where it passes the same tests (`ports/tfm/README.md`, with the figures of the whole partition). It runs on hardware too, Nordic's nRF54L15.
 
-**The HAL check** (`test/hal_check.h`) makes one fixed sequence of calls to every function of `cl_hal.h`, with the deterministic generator of the test hooks, and reports a hash of each section's results. Two HALs that agree on every section compute the same results. The `hal_check` program of `ports/host/` prints the host HAL's report, with its storage in the journal, and `tests/tfm_hal_check.py` compares it with the HAL on TF-M (`vm/tfm/README.md`).
+**The HAL check** (`test/hal_check.h`) makes one fixed sequence of calls to every function of `cl_hal.h`, with the deterministic generator of the test hooks, and reports a hash of each section's results. Two HALs that agree on every section compute the same results. The `hal_check` program of `ports/host/` prints the host HAL's report, with its storage in the journal, and `tests/tfm_hal_check.py` compares it with the HAL on TF-M (`ports/tfm/README.md`).

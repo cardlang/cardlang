@@ -1,10 +1,10 @@
 """Makes Makerdiary's nRF54L15 Connect Kit a new device, for CARDLANG_TFM_NEW_DEVICE (src/cardlang/harness/tfm_bridge.py).
 
-    python vm/tfm/platforms/nrf54l15-connectkit/new_device.py <build folder of vm/tfm/build.sh or
-        vm/tfm/ncs/build.sh> [<flash file>]
+    python ports/tfm/boards/nrf54l15-connectkit/new_device.py <build folder of ports/tfm/upstream/build.sh or
+        ports/tfm/ncs/build.sh> [<flash file>]
 
 It erases the whole chip, then writes the build's images, both sides', and the flash file, if there is one, over
-CARDLANG_FLASH's region at 0x60000 (vm/tfm/build.sh), and leaves the chip stopped: its first start is the harness's
+CARDLANG_FLASH's region at 0x60000 (ports/tfm/upstream/build.sh), and leaves the chip stopped: its first start is the harness's
 restart, whose frames the harness reads. It uses pyOCD, which must be on the path.
 
 Everything is written in one load: once TF-M runs, pyOCD can't load anything (its flash loader doesn't start), and a
@@ -47,7 +47,7 @@ def main():
         sys.exit(__doc__)
     build = Path(sys.argv[1])
     files = [build / "spe" / "bin" / "tfm_s.hex", build / "ns" / "bin" / "tfm_ns.hex"]
-    merged = build / "zephyr" / "tfm_merged.hex"            # of vm/tfm/ncs/build.sh
+    merged = build / "zephyr" / "tfm_merged.hex"            # of ports/tfm/ncs/build.sh
     if merged.exists():
         files = [merged]
     missing = [str(p) for p in files if not p.exists()]

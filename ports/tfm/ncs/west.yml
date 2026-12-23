@@ -1,5 +1,5 @@
-# The parts of the nRF Connect SDK v3.4.3 that vm/tfm/ncs/ needs: 16 repositories, without Matter, Wi-Fi, OpenThread and
-# the rest. A west manifest: vm/tfm/README.md says how to make a workspace from it.
+# The parts of the nRF Connect SDK v3.4.3 that ports/tfm/ncs/ needs: 16 repositories, without Matter, Wi-Fi, OpenThread and
+# the rest. A west manifest: ports/tfm/README.md says how to make a workspace from it.
 manifest:
   remotes:
     - name: ncs

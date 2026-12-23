@@ -1,6 +1,6 @@
-"""Starts TF-M with the CARDLANG partition on QEMU and calls it through the bridge (vm/tfm/README.md).
+"""Starts TF-M with the CARDLANG partition on QEMU and calls it through the bridge (ports/tfm/README.md).
 
-    python tests/tfm_hello.py <build folder of vm/tfm/build.sh>
+    python tests/tfm_hello.py <build folder of ports/tfm/upstream/build.sh>
 
 Needs qemu-system-arm, or a board with the firmware on it (CARDLANG_TFM_PORT, src/cardlang/harness/tfm_bridge.py),
 where the build folder isn't read. Not a row of run_checks: it runs in the TF-M workflow, on Linux.

@@ -2,10 +2,10 @@
 # Builds TF-M with the CARDLANG partition, and the non-secure bridge, for QEMU's MPS2 AN521 or the nRF54L15-DK.
 #
 #   TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> [CARDLANG_TFM_IMAGES="<a.clvm>;<b.clvm>"] \
-#       vm/tfm/build.sh [<build folder>]
+#       ports/tfm/upstream/build.sh [<build folder>]
 #
 # CARDLANG_TFM_IMAGES names the applets built into the partition, images from `clc build --no-debug`. CARDLANG_TFM_TEST=ON
-# makes a build for the test harness, with calls that a product must not have (vm/tfm/README.md). CARDLANG_TFM_BUILD_TYPE is
+# makes a build for the test harness, with calls that a product must not have (ports/tfm/README.md). CARDLANG_TFM_BUILD_TYPE is
 # CMake's build type, Release by default; MinSizeRel makes the smallest firmware. CARDLANG_TFM_OVERWRITE=ON makes the
 # journal's region act as overwrite memory, as RRAM and MRAM, written in 16-byte lines and never erased.
 #
@@ -13,24 +13,25 @@
 # nrf54l15-connectkit for Makerdiary's nRF54L15 Connect Kit. For the nRF54L15,
 # TF-M 2.3.1 needs three things it doesn't do itself: Nordic's HAL at nrfx-4.2.1, since the nrfx-4.0.1 it pins lacks the
 # KMU driver its platform builds; no BL2, which its platform turns off; and a non-secure platform file of ours
-# (platforms/nrf54l15dk/), which it doesn't install. That folder also gives the secure side 192 KiB of the 256 KiB of
+# (nrf54l15dk/), which it doesn't install. That folder also gives the secure side 192 KiB of the 256 KiB of
 # RAM, where the platform gives it half, since the test build needs more. Its RRAM is overwrite memory, so CARDLANG_TFM_OVERWRITE is on by
 # default there. Every byte of the RRAM belongs to an area of the platform's, so the journal's region is the last
 # 128 KiB of the secure image's area, which the image must not reach: the script checks it. The Connect Kit has the same
 # chip, but bridges only UARTE30 to USB, which the DK's target gives the secure side: there, the non-secure bridge takes
-# UARTE30 without flow control (platforms/nrf54l15-connectkit/), and the secure side has no UART. Its log is off in
+# UARTE30 without flow control (nrf54l15-connectkit/), and the secure side has no UART. Its log is off in
 # these builds anyway.
 #
 # A panic must restart the device, not halt it, because that's how the partition ends after a fatal failure. TF-M's Debug
 # build type would halt, so the option is set here.
 #
 # Both checkouts are of TF-M 2.3.1, and Arm's GNU toolchain and TF-M's Python tools must be on the path
-# (vm/tfm/README.md). The TF-M checkout is a git one: the script applies the fixes in patches/ to it, once, which a
-# real chip needs (QEMU's RAM starts at zero and hides them). The build folder defaults to vm/tfm/build. It ends with <build folder>/spe/bin/bl2.axf and
+# (ports/tfm/README.md). The TF-M checkout is a git one: the script applies the fixes in patches/ to it, once, which a
+# real chip needs (QEMU's RAM starts at zero and hides them). The build folder defaults to ports/tfm/upstream/build. It ends with <build folder>/spe/bin/bl2.axf and
 # <build folder>/ns/bin/tfm_s_ns_signed.bin, which tests/tfm_hello.py starts on QEMU.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
+port=$(dirname "$here")
 : "${TFM_PATH:?set TFM_PATH to a trusted-firmware-m checkout}"
 : "${TFM_TESTS_PATH:?set TFM_TESTS_PATH to a tf-m-tests checkout}"
 out=$(mkdir -p "${1:-$here/build}" && cd "${1:-$here/build}" && pwd)
@@ -67,9 +68,9 @@ cmake -S "$TFM_PATH" -B "$out/spe" -G Ninja \
     -DCONFIG_TFM_HALT_ON_CORE_PANIC=OFF \
     -DTFM_PARTITION_CRYPTO=ON \
     -DTFM_PARTITION_INTERNAL_TRUSTED_STORAGE=ON \
-    -DPROJECT_CONFIG_HEADER_FILE="$here/include/cardlang_tfm_config.h" \
-    -DTFM_EXTRA_MANIFEST_LIST_FILES="$here/partition/manifest_list.yaml" \
-    -DTFM_EXTRA_PARTITION_PATHS="$here/partition" \
+    -DPROJECT_CONFIG_HEADER_FILE="$port/include/cardlang_tfm_config.h" \
+    -DTFM_EXTRA_MANIFEST_LIST_FILES="$port/partition/manifest_list.yaml" \
+    -DTFM_EXTRA_PARTITION_PATHS="$port/partition" \
     -DCARDLANG_TFM_IMAGES="${CARDLANG_TFM_IMAGES:-}" \
     -DCARDLANG_TFM_TEST="${CARDLANG_TFM_TEST:-OFF}" \
     -DCARDLANG_TFM_OVERWRITE="${CARDLANG_TFM_OVERWRITE:-OFF}" \
@@ -80,12 +81,12 @@ if [ "$platform" != an521 ]; then
         echo "the secure image reaches the journal's region at $journal_region" >&2
         exit 1
     fi
-    cp "$here/platforms/nrf54l15dk/ns/CMakeLists.txt" "$out/spe/api_ns/platform/CMakeLists.txt"
+    cp "$here/nrf54l15dk/ns/CMakeLists.txt" "$out/spe/api_ns/platform/CMakeLists.txt"
     mkdir -p "$out/spe/api_ns/platform/cardlang"
-    cp "$here/platforms/nrf54l15dk/include/region_defs.h" "$out/spe/api_ns/platform/cardlang/"
+    cp "$here/nrf54l15dk/include/region_defs.h" "$out/spe/api_ns/platform/cardlang/"
     rm -f "$out/spe/api_ns/platform/cardlang/RTE_Device.h"
     if [ "$platform" = nrf54l15-connectkit ]; then
-        cp "$here/platforms/nrf54l15-connectkit/include/RTE_Device.h" "$out/spe/api_ns/platform/cardlang/"
+        cp "$here/nrf54l15-connectkit/include/RTE_Device.h" "$out/spe/api_ns/platform/cardlang/"
     fi
 fi
 
