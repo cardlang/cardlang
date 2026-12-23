@@ -52,25 +52,15 @@ set(CARDLANG_HOST_OP_CTX_SIZE 416)
 
 # The VM: loader, interpreter and native library. No dynamic allocation, no global state (vm/c/README.md).
 # This build includes the test-only catalog (V-33).
-add_library(cardlang_vm STATIC
-    src/vm.c src/image.c src/interpreter.c src/memory.c
-    src/natives.c src/natives_keys.c src/natives_one_shot.c src/natives_multi_part.c src/natives_codecs.c
-    src/native_views.c src/identifiers.c src/byte_source.c src/cbor.c src/tlv.c src/utf8.c src/header_check.c)
+include(sources.cmake)
+add_library(cardlang_vm STATIC ${CARDLANG_VM_SOURCES})
 target_include_directories(cardlang_vm PUBLIC include)
 target_compile_definitions(cardlang_vm PUBLIC CL_HAL_OP_CTX_SIZE=${CARDLANG_HOST_OP_CTX_SIZE}u PRIVATE CL_TEST_CATALOG=1)
 cardlang_warnings(cardlang_vm)
 
 # The storage journal (vm/journal.md): atomic updates, transactions and recovery on raw flash. No heap, no global state.
-add_library(cardlang_journal STATIC
-    journal/cl_journal.c
-    journal/journal_checkpoint.c
-    journal/journal_flash.c
-    journal/journal_index.c
-    journal/journal_layout.c
-    journal/journal_log.c
-    journal/journal_record.c
-    journal/journal_recovery.c
-    journal/journal_replay.c)
+include(journal/sources.cmake)
+add_library(cardlang_journal STATIC ${CARDLANG_JOURNAL_SOURCES})
 target_include_directories(cardlang_journal PUBLIC journal)
 cardlang_warnings(cardlang_journal)
 

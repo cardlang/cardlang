@@ -7,7 +7,10 @@
 
 cmake_minimum_required(VERSION 3.21)
 
-set(CARDLANG_VM ${CMAKE_CURRENT_SOURCE_DIR}/../../c)
+get_filename_component(CARDLANG_VM ${CMAKE_CURRENT_SOURCE_DIR}/../../c ABSOLUTE)
+get_filename_component(CARDLANG_JOURNAL ${CARDLANG_VM}/journal ABSOLUTE)
+include(${CARDLANG_VM}/sources.cmake)
+include(${CARDLANG_JOURNAL}/sources.cmake)
 set(CARDLANG_GENERATED ${CMAKE_BINARY_DIR}/generated/partitions/cardlang)
 set(CARDLANG_TFM_IMAGES "" CACHE STRING "The applets' images built into the CARDLANG partition, separated by ;")
 option(CARDLANG_TFM_TEST "A build for the test harness, with calls that a product must not have" OFF)
@@ -39,31 +42,8 @@ target_sources(tfm_app_rot_partition_cardlang
         ../hal/tfm_crypto.c
         ../hal/tfm_operations.c
         ../hal/tfm_random.c
-        ${CARDLANG_VM}/src/vm.c
-        ${CARDLANG_VM}/src/image.c
-        ${CARDLANG_VM}/src/interpreter.c
-        ${CARDLANG_VM}/src/memory.c
-        ${CARDLANG_VM}/src/natives.c
-        ${CARDLANG_VM}/src/natives_keys.c
-        ${CARDLANG_VM}/src/natives_one_shot.c
-        ${CARDLANG_VM}/src/natives_multi_part.c
-        ${CARDLANG_VM}/src/natives_codecs.c
-        ${CARDLANG_VM}/src/native_views.c
-        ${CARDLANG_VM}/src/identifiers.c
-        ${CARDLANG_VM}/src/byte_source.c
-        ${CARDLANG_VM}/src/cbor.c
-        ${CARDLANG_VM}/src/tlv.c
-        ${CARDLANG_VM}/src/utf8.c
-        ${CARDLANG_VM}/src/header_check.c
-        ${CARDLANG_VM}/journal/cl_journal.c
-        ${CARDLANG_VM}/journal/journal_checkpoint.c
-        ${CARDLANG_VM}/journal/journal_flash.c
-        ${CARDLANG_VM}/journal/journal_index.c
-        ${CARDLANG_VM}/journal/journal_layout.c
-        ${CARDLANG_VM}/journal/journal_log.c
-        ${CARDLANG_VM}/journal/journal_record.c
-        ${CARDLANG_VM}/journal/journal_recovery.c
-        ${CARDLANG_VM}/journal/journal_replay.c
+        ${CARDLANG_VM_SOURCES}
+        ${CARDLANG_JOURNAL_SOURCES}
         $<$<BOOL:${CARDLANG_TFM_TEST}>:${CARDLANG_VM}/test/hal_check.c>
         ${CARDLANG_GENERATED}/auto_generated/intermedia_cardlang_partition.c
 )
@@ -79,7 +59,7 @@ target_include_directories(tfm_app_rot_partition_cardlang
         ${CMAKE_CURRENT_SOURCE_DIR}/../include
         ${CMAKE_CURRENT_SOURCE_DIR}/../hal
         ${CARDLANG_VM}/include
-        ${CARDLANG_VM}/journal
+        ${CARDLANG_JOURNAL}
         ${CARDLANG_VM}/test
         ${CARDLANG_GENERATED}
 )
