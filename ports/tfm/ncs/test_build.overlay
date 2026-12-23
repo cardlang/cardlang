@@ -1,0 +1,22 @@
+/*
+ * The RAM of a test build (CARDLANG_TFM_TEST): half for each side, since the secure side takes images at run time. After
+ * boards/, whose split is for a build without the test calls.
+ */
+/delete-node/ &sram0_s;
+/delete-node/ &sram0_ns;
+
+&cpuapp_sram {
+	sram0_s: image_s@0 {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		reg = <0x0 DT_SIZE_K(128)>;
+		ranges = <0x0 0x0 DT_SIZE_K(128)>;
+	};
+
+	sram0_ns: image_ns@20000 {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		reg = <0x20000 DT_SIZE_K(128)>;
+		ranges = <0x0 0x20000 DT_SIZE_K(128)>;
+	};
+};

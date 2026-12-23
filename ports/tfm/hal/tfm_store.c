@@ -253,11 +253,9 @@ cl_status cl_tfm_store_open(cl_tfm_store *store, const uint32_t *sizes, uint32_t
 	return cl_tfm_journal_status(store, cl_journal_open(&store->journal, &store->flash, &store->layout));
 }
 
-void cl_tfm_hal_wipe(cl_hal *hal)
+void cl_tfm_store_wipe(cl_tfm_store *store)
 {
-	memset(hal->inputs, 0, sizeof hal->inputs);
-	memset(hal->chunk, 0, sizeof hal->chunk);
-	memset(hal->result, 0, sizeof hal->result);
+	memset(&store->work, 0, sizeof store->work);
 }
 
 void cl_tfm_store_restart(cl_tfm_store *store)
@@ -272,6 +270,7 @@ cl_status cl_tfm_hal_init(cl_hal *hal, cl_tfm_store *store, uint32_t application
 		return CL_FATAL;
 	}
 	hal->store = store;
+	hal->work = &store->work;
 	hal->application = application;
 	hal->partition_size = store->layout.partition_sizes[CL_TFM_PARTITIONS_PER_APPLICATION * application];
 	hal->generation = store->generation;
@@ -302,7 +301,7 @@ cl_status cl_tfm_recover(cl_hal *hal)
 	return cl_tfm_load_key_map(hal);
 }
 
-/* Writes the zeros of the HAL's chunk over length bytes of a partition from offset, as one update. */
+/* Writes the zeros of the store's chunk over length bytes of a partition from offset, as one update. */
 static cl_status write_zeros(cl_tfm_store *store, uint32_t partition, uint32_t offset, const uint8_t *zeros,
 			     uint32_t length)
 {
@@ -320,11 +319,12 @@ cl_status cl_tfm_hal_clear(cl_hal *hal)
 	if (hal->in_transaction || hal->update.is_open || step == 0) {
 		return CL_FATAL;
 	}
-	memset(hal->chunk, 0, sizeof hal->chunk);
+	memset(store->work.chunk, 0, sizeof store->work.chunk);
 	/* First: not installed, and no keys. */
-	TRY(write_zeros(store, data + 1u, 0, hal->chunk, CL_TFM_META_SIZE));
+	TRY(write_zeros(store, data + 1u, 0, store->work.chunk, CL_TFM_META_SIZE));
 	for (uint32_t offset = 0; offset < hal->partition_size; offset += step) {
-		TRY(write_zeros(store, data, offset, hal->chunk, cl_tfm_minimum(hal->partition_size - offset, step)));
+		TRY(write_zeros(store, data, offset, store->work.chunk,
+				cl_tfm_minimum(hal->partition_size - offset, step)));
 	}
 	cl_tfm_drop_volatile_keys(hal);
 	/* No keys: the sweep destroys them all. */

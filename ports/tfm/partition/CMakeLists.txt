@@ -17,17 +17,27 @@ option(CARDLANG_TFM_TEST "A build for the test harness, with calls that a produc
 option(CARDLANG_TFM_OVERWRITE "The journal's region acts as overwrite memory, as RRAM and MRAM (flash/)" OFF)
 set(CARDLANG_TFM_FLASH_OFFSET "" CACHE STRING "Where the journal's region starts in the flash, if not after the platform's areas")
 
-# The nRF54L15-DK: more RAM for the secure side, from a region_defs.h that comes before the platform's. TF-M adds
-# the platform's targets after these partitions, so the call waits for the end of TF-M's configuration.
+# The nRF54L15-DK: less RAM for the secure side, but for a test build, from a region_defs.h that comes before the
+# platform's. TF-M adds the platform's targets after these partitions, so the calls wait for the end of TF-M's
+# configuration. The linker script gets the platform's header from platform_region_defs, and the C code from platform_s:
+# both must have ours, or the code that protects the RAM and the linker disagree about whose it is. build.sh checks it.
 if(TFM_PLATFORM MATCHES "nrf54l15dk_nrf54l15_cpuapp")
     # The path is expanded now: a deferred call expands its arguments only when it runs, in TF-M's own folder.
     get_filename_component(CARDLANG_REGION_DEFS ${CMAKE_CURRENT_SOURCE_DIR}/../upstream/nrf54l15dk/include ABSOLUTE)
     cmake_language(EVAL CODE "cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL target_include_directories
         platform_region_defs BEFORE INTERFACE [[${CARDLANG_REGION_DEFS}]])")
+    cmake_language(EVAL CODE "cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL target_include_directories
+        platform_s BEFORE PUBLIC [[${CARDLANG_REGION_DEFS}]])")
+    if(CARDLANG_TFM_TEST)
+        cmake_language(EVAL CODE "cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL target_compile_definitions
+            platform_region_defs INTERFACE CARDLANG_TFM_TEST_BUILD)")
+        cmake_language(EVAL CODE "cmake_language(DEFER DIRECTORY [[${CMAKE_SOURCE_DIR}]] CALL target_compile_definitions
+            platform_s PUBLIC CARDLANG_TFM_TEST_BUILD)")
+    endif()
 endif()
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/applets.cmake)
-cardlang_applet_table(${CARDLANG_GENERATED}/cardlang_applets.c)
+cardlang_applet_table(${CARDLANG_GENERATED})
 
 add_library(tfm_app_rot_partition_cardlang STATIC)
 add_dependencies(tfm_app_rot_partition_cardlang manifest_tool)

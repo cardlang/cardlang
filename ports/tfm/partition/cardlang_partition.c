@@ -4,7 +4,8 @@
  *
  * At start it opens the storage journal, with one data partition, one key map and one install record for each applet,
  * loads each applet's image, and resumes those that are installed. Each applet has its own VM context, HAL context,
- * SESSION and STACK areas and operation contexts, taken from one arena; the C stack is the partition's, since one
+ * SESSION and STACK areas and operation contexts, taken from one arena, which is as large as the applets built in need
+ * (cardlang_applet_sizes.h). They share the partition's C stack and the HAL's memory for inputs and results, since one
  * applet runs at a time.
  */
 #include <limits.h>
@@ -15,6 +16,7 @@
 #include "psa/service.h"
 #include "psa_manifest/cardlang_partition.h"
 #include "applets.h"
+#include "cardlang_applet_sizes.h"
 #include "cardlang_tfm.h"
 #include "cl_vm.h"
 #include "hal_tfm.h"
@@ -22,10 +24,6 @@
 #include "hal_check.h"
 #endif
 
-#ifndef CARDLANG_TFM_ARENA
-/* The applets' SESSION, STACK and operation areas. */
-#define CARDLANG_TFM_ARENA 16384u
-#endif
 #ifndef CARDLANG_TFM_INSTRUCTIONS
 /* Instructions per entry (VEX-42). */
 #define CARDLANG_TFM_INSTRUCTIONS 1000000u
@@ -34,10 +32,22 @@
 #define SELECT_CAPACITY 256u
 /* The largest image a test build loads into RAM. */
 #define LOAD_MAX        32768u
-/* The arena hands out whole multiples of this, aligned to it. */
+/* The arena hands out whole multiples of this, aligned to it. applets.cmake rounds each area to it too. */
 #define ARENA_ALIGN     8u
 #define IMAGE_ALIGN     4u
 #define SHA256_SIZE     32u
+
+/* The operation contexts of an applet. */
+#define OPERATIONS_SIZE (CL_OP_SLOTS * CL_HAL_OP_CTX_SIZE)
+/* The arena that the applets built in need: their SESSION and STACK areas, and the operation contexts of each. */
+#define APPLETS_ARENA   (CARDLANG_APPLET_AREAS + CARDLANG_APPLET_SLOTS * OPERATIONS_SIZE)
+#ifdef CL_TFM_TEST_HOOKS
+/* The least arena of a test build: a program it loads can need more than the applets built in. */
+#define LOAD_ARENA 4096u
+#define ARENA_SIZE (APPLETS_ARENA > LOAD_ARENA ? APPLETS_ARENA : LOAD_ARENA)
+#else
+#define ARENA_SIZE APPLETS_ARENA
+#endif
 
 /* Fields of an image's header (vm/image-format.md). */
 #define IMAGE_BINDING         7u
@@ -76,8 +86,11 @@ typedef struct {
 	uint8_t binding;
 } applet_slot;
 
+_Static_assert(OPERATIONS_SIZE % ARENA_ALIGN == 0, "The arena hands out whole multiples of ARENA_ALIGN");
+_Static_assert(CARDLANG_APPLET_SLOTS <= CL_TFM_APPS, "The firmware has more applets than the store holds");
+
 static cl_tfm_store store;
-static applet_slot slots[CL_TFM_APPS];
+static applet_slot slots[CARDLANG_APPLET_SLOTS];
 static uint32_t slot_count;
 /* The applets built in, or the one loaded. */
 static const cardlang_applet *table = CARDLANG_APPLETS;
@@ -85,7 +98,7 @@ static const cardlang_applet *table = CARDLANG_APPLETS;
 static _Alignas(IMAGE_ALIGN) uint8_t load_image[LOAD_MAX];
 static cardlang_applet load_entry = {"loaded", load_image, 0, {0}};
 #endif
-static _Alignas(ARENA_ALIGN) uint8_t arena[CARDLANG_TFM_ARENA];
+static _Alignas(ARENA_ALIGN) uint8_t arena[ARENA_SIZE];
 static uint32_t arena_used;
 static uint8_t request[CARDLANG_TFM_MAX_MSG + CARDLANG_TFM_HEADROOM];
 static uint8_t response[CARDLANG_TFM_MAX_MSG + CARDLANG_TFM_HEADROOM];
@@ -104,7 +117,7 @@ static uint8_t *take(uint32_t size)
 	if (size == 0) {
 		size = ARENA_ALIGN;
 	}
-	if (size > CARDLANG_TFM_ARENA - arena_used) {
+	if (size > ARENA_SIZE - arena_used) {
 		return NULL;
 	}
 	area = arena + arena_used;
@@ -161,7 +174,7 @@ static void load_slot(uint32_t index)
 	uint32_t stack_size = get_le32(entry->image + IMAGE_STACK_NEED);
 	uint8_t *session = take(session_size);
 	uint8_t *stack = take(stack_size);
-	uint8_t *operations = take(CL_OP_SLOTS * CL_HAL_OP_CTX_SIZE);
+	uint8_t *operations = take(OPERATIONS_SIZE);
 	if (session == NULL || stack == NULL || operations == NULL) {
 		return;
 	}
@@ -190,13 +203,13 @@ static void load_slot(uint32_t index)
  * can't use, such as another layout's, stays as it is, and no applet starts (JNL-24). */
 static void start_applets(bool erase)
 {
-	uint32_t sizes[CL_TFM_APPS];
+	uint32_t sizes[CARDLANG_APPLET_SLOTS];
 	uint32_t count = table == CARDLANG_APPLETS ? CARDLANG_APPLET_COUNT : 1;
 	cl_status status;
 
 	memset(slots, 0, sizeof slots);
 	arena_used = 0;
-	slot_count = count < CL_TFM_APPS ? count : CL_TFM_APPS;
+	slot_count = count;
 	if (slot_count == 0) {
 		return;
 	}
@@ -363,7 +376,7 @@ static psa_status_t hal_check(const psa_msg_t *msg)
  * filled with a pattern; the lowest byte that no longer holds it is the deepest the stack has been. */
 extern uint8_t tfm_sp_cardlang_stack[];
 /* stack_size in cardlang_partition.yaml. */
-#define STACK_SIZE   0x2000u
+#define STACK_SIZE   0x1000u
 #define STACK_FILL   0xA5u
 /* What is left unfilled below the frame of stack_fill, for the calls it makes. */
 #define STACK_MARGIN 64
@@ -489,7 +502,7 @@ static psa_status_t reset_all(void)
 	for (uint32_t index = 0; index < slot_count; index++) {
 		if (slots[index].loaded) {
 			cl_vm_security_reset(&slots[index].vm);
-			cl_tfm_hal_wipe(&slots[index].hal);
+			cl_tfm_store_wipe(&store);
 		}
 	}
 	return PSA_SUCCESS;
@@ -606,7 +619,7 @@ static psa_status_t serve_applet(const psa_msg_t *msg)
 			/* A failure the VM had no result for. */
 			(void)check(CL_FATAL);
 		}
-		cl_tfm_hal_wipe(&slot->hal);
+		cl_tfm_store_wipe(&store);
 	}
 	memset(request, 0, sizeof request);
 	memset(response, 0, sizeof response);

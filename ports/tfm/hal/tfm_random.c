@@ -14,13 +14,13 @@ cl_status cl_hal_random(cl_hal *hal, const cl_out *output)
 		return CL_ERR_CAPACITY;
 	}
 #ifdef CL_TFM_TEST_HOOKS
-	TRY(cl_tfm_generate(hal, hal->result, output->cap));
+	TRY(cl_tfm_generate(hal, hal->work->result, output->cap));
 #else
-	if (psa_generate_random(hal->result, output->cap) != PSA_SUCCESS) {
+	if (psa_generate_random(hal->work->result, output->cap) != PSA_SUCCESS) {
 		return CL_FATAL;
 	}
 #endif
-	return cl_tfm_write_result(output, hal->result, output->cap, NULL);
+	return cl_tfm_write_result(output, hal->work->result, output->cap, NULL);
 }
 
 /* The order of P-256, less one. */

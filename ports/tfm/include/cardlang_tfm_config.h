@@ -11,4 +11,10 @@
  */
 #define ITS_NUM_ASSETS 40
 
+/*
+ * The crypto library's heap: the size in TF-M's medium profile, where the default is 12 KiB. The most that all of the
+ * partition's tests use is 5,676 bytes.
+ */
+#define CRYPTO_ENGINE_BUF_SIZE 0x2080
+
 #endif

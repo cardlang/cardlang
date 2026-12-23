@@ -13,8 +13,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 : "${NCS:?set NCS to the west workspace of the nRF Connect SDK}"
 out=$(mkdir -p "${1:?name the build folder}" && cd "$1" && pwd)
 
+overlays=$here/connectkit.overlay
+if [ "${CARDLANG_TFM_TEST:-OFF}" = ON ]; then
+    overlays="$overlays;$here/test_build.overlay"
+fi
+
 cd "$NCS"
 west build -b nrf54l15dk/nrf54l15/cpuapp/ns -d "$out" --no-sysbuild "$here" -- \
-    -DEXTRA_DTC_OVERLAY_FILE="$here/connectkit.overlay" \
+    -DEXTRA_DTC_OVERLAY_FILE="$overlays" \
     -DCARDLANG_TFM_IMAGES="${CARDLANG_TFM_IMAGES:-}" \
     -DCARDLANG_TFM_TEST="${CARDLANG_TFM_TEST:-OFF}"
