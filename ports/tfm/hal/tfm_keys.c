@@ -343,11 +343,11 @@ cl_status cl_hal_key_export_public(cl_hal *hal, uint32_t id, const cl_out *outpu
 	if (key == NULL) {
 		return CL_ERR_NOT_FOUND;
 	}
-	if (psa_export_public_key(key->backend_id, hal->result, P256_POINT_SIZE, &length) != PSA_SUCCESS ||
+	if (psa_export_public_key(key->backend_id, hal->work->result, P256_POINT_SIZE, &length) != PSA_SUCCESS ||
 	    length != P256_POINT_SIZE) {
 		return CL_FATAL;
 	}
-	return cl_tfm_write_result(output, hal->result, P256_POINT_SIZE, written);
+	return cl_tfm_write_result(output, hal->work->result, P256_POINT_SIZE, written);
 }
 
 /*

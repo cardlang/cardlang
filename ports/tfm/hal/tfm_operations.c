@@ -96,7 +96,7 @@ static psa_status_t finish_signature(cl_hal *hal, tfm_operation *operation, cons
 	uint8_t hash[SHA256_SIZE];
 	psa_status_t status = psa_hash_finish(&operation->state.hash, hash, SHA256_SIZE, length);
 	if (status == PSA_SUCCESS) {
-		status = psa_sign_hash(key->backend_id, CL_TFM_ECDSA, hash, SHA256_SIZE, hal->result,
+		status = psa_sign_hash(key->backend_id, CL_TFM_ECDSA, hash, SHA256_SIZE, hal->work->result,
 				       ECDSA_SIGNATURE_SIZE, length);
 	}
 	return status;
@@ -118,9 +118,9 @@ cl_status cl_hal_op_finish(cl_hal *hal, void *context, const cl_out *output, uin
 	size_t length = 0;
 	psa_status_t status;
 	if (operation->purpose == CL_OP_DIGEST) {
-		status = psa_hash_finish(&operation->state.hash, hal->result, SHA256_SIZE, &length);
+		status = psa_hash_finish(&operation->state.hash, hal->work->result, SHA256_SIZE, &length);
 	} else if (operation->purpose == CL_OP_MAC) {
-		status = psa_mac_sign_finish(&operation->state.mac, hal->result, SHA256_SIZE, &length);
+		status = psa_mac_sign_finish(&operation->state.mac, hal->work->result, SHA256_SIZE, &length);
 	} else {
 		status = finish_signature(hal, operation, key, &length);
 	}
@@ -128,7 +128,7 @@ cl_status cl_hal_op_finish(cl_hal *hal, void *context, const cl_out *output, uin
 	if (status != PSA_SUCCESS || length != size) {
 		return CL_FATAL;
 	}
-	return cl_tfm_write_result(output, hal->result, size, written);
+	return cl_tfm_write_result(output, hal->work->result, size, written);
 }
 
 cl_status cl_hal_op_finish_verify(cl_hal *hal, void *context, const cl_in *signature, bool *valid)

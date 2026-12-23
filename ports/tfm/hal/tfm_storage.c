@@ -77,9 +77,9 @@ static cl_status copy_chunk(cl_hal *hal, uint32_t destination_offset, uint32_t s
 {
 	cl_tfm_store *store = hal->store;
 	TRY(cl_tfm_journal_status(store, cl_journal_read(&store->journal, cl_tfm_data_partition(hal), source_offset,
-							 hal->chunk, length)));
-	return cl_tfm_journal_status(store,
-				     cl_journal_update_write(&store->journal, destination_offset, hal->chunk, length));
+							 hal->work->chunk, length)));
+	return cl_tfm_journal_status(
+		store, cl_journal_update_write(&store->journal, destination_offset, hal->work->chunk, length));
 }
 
 /*

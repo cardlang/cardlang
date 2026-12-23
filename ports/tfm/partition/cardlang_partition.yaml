@@ -9,7 +9,7 @@
   "priority": "NORMAL",
   "model": "IPC",
   "entry_point": "cardlang_partition_main",
-  "stack_size": "0x2000",
+  "stack_size": "0x1000",
   "services": [
     {
       "name": "CARDLANG_SERVICE",

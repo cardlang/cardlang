@@ -13,8 +13,8 @@
 # nrf54l15-connectkit for Makerdiary's nRF54L15 Connect Kit. For the nRF54L15,
 # TF-M 2.3.1 needs three things it doesn't do itself: Nordic's HAL at nrfx-4.2.1, since the nrfx-4.0.1 it pins lacks the
 # KMU driver its platform builds; no BL2, which its platform turns off; and a non-secure platform file of ours
-# (nrf54l15dk/), which it doesn't install. That folder also gives the secure side 192 KiB of the 256 KiB of
-# RAM, where the platform gives it half, since the test build needs more. Its RRAM is overwrite memory, so CARDLANG_TFM_OVERWRITE is on by
+# (nrf54l15dk/), which it doesn't install. That folder also gives the secure side 80 KiB of the 256 KiB of RAM, where
+# the platform gives it half. A test build keeps the half, since it needs more. Its RRAM is overwrite memory, so CARDLANG_TFM_OVERWRITE is on by
 # default there. Every byte of the RRAM belongs to an area of the platform's, so the journal's region is the last
 # 128 KiB of the secure image's area, which the image must not reach: the script checks it. The Connect Kit has the same
 # chip, but bridges only UARTE30 to USB, which the DK's target gives the secure side: there, the non-secure bridge takes
@@ -44,6 +44,7 @@ case "$platform" in
         journal_region=0x60000
         platform_options=(-DTFM_PLATFORM=nordic_nrf/nrf54l15dk_nrf54l15_cpuapp -DHAL_NORDIC_VERSION=nrfx-4.2.1
             -DCARDLANG_TFM_FLASH_OFFSET=$journal_region)
+        ns_options+=(-DCARDLANG_TFM_TEST="${CARDLANG_TFM_TEST:-OFF}")
         if [ "$platform" = nrf54l15-connectkit ]; then
             platform_options+=(-DSECURE_UART1=OFF)
             ns_options+=(-DCARDLANG_NRF_NS_UART=30)
@@ -59,6 +60,18 @@ for patch in "$here"/patches/*.patch; do
         git -C "$TFM_PATH" apply "$patch"
     fi
 done
+
+# On the nRF54L15, every object file of a build folder that read the platform's region_defs.h must have read ours before
+# it. If the code that sets the chip's protection used the platform's split of the RAM, and the linker ours, the normal
+# world could reach some of the secure RAM, or not all of its own.
+check_region_defs() {
+    ninja -C "$1" -t deps | awk '
+        function check() { if (theirs) { read++; if (!ours) { print "not our region_defs.h: " object; bad = 1 } } }
+        /^[^ ].*: #deps/ { check(); object = $1; ours = theirs = 0 }
+        /^ .*\/common\/nrf54l15\/partition\/region_defs\.h$/ { theirs = 1 }
+        /^ .*\/(nrf54l15dk\/include|cardlang)\/region_defs\.h$/ { ours = 1 }
+        END { check(); if (!read) print "no object file read region_defs.h"; exit bad || !read }' >&2
+}
 
 cmake -S "$TFM_PATH" -B "$out/spe" -G Ninja \
     "${platform_options[@]}" \
@@ -77,6 +90,7 @@ cmake -S "$TFM_PATH" -B "$out/spe" -G Ninja \
     -DCONFIG_TFM_SOURCE_PATH="$TFM_PATH"
 cmake --build "$out/spe" -- install
 if [ "$platform" != an521 ]; then
+    check_region_defs "$out/spe"
     if [ "$(stat -c %s "$out/spe/bin/tfm_s.bin")" -gt $((journal_region)) ]; then
         echo "the secure image reaches the journal's region at $journal_region" >&2
         exit 1
@@ -101,3 +115,6 @@ cmake -S "$here/ns" -B "$out/ns" -G Ninja \
     "${ns_options[@]}" \
     -DCMAKE_BUILD_TYPE="${CARDLANG_TFM_BUILD_TYPE:-Release}"
 cmake --build "$out/ns"
+if [ "$platform" != an521 ]; then
+    check_region_defs "$out/ns"
+fi

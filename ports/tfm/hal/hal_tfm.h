@@ -20,7 +20,7 @@
 #include "cl_journal.h"
 #include "psa/crypto.h"
 
-/* Applications the store holds. */
+/* The most applications the store holds. */
 #define CL_TFM_APPS            4u
 /* Persistent keys, and volatile and command keys, of an application (BP-25). */
 #define CL_TFM_PERSISTENT_KEYS 8u
@@ -47,7 +47,19 @@
 #define CL_TFM_INPUTS          3u
 #define CL_TFM_INPUT_BYTES     256u
 
-/* The store: the journal on the flash region, shared by every application. */
+/*
+ * The HAL's memory for inputs and results, shared by every application: one of them runs at a time, and nothing in it
+ * outlives a call of the HAL.
+ */
+typedef struct {
+	/* Small inputs in persistent storage, read whole. */
+	uint8_t inputs[CL_TFM_INPUTS][CL_TFM_INPUT_BYTES];
+	uint8_t chunk[CL_TFM_CHUNK];
+	/* A result, before it is written (HAL-8, HAL-13). */
+	uint8_t result[CL_TFM_SCRATCH];
+} cl_tfm_work;
+
+/* What every application shares: the journal on the flash region, and the memory for inputs and results. */
 typedef struct {
 	cl_journal journal;
 	cl_flash flash;
@@ -60,6 +72,7 @@ typedef struct {
 	uint32_t cut_at_commit;
 	/* The flash stopped: the next call recovers, as the device does when it starts. */
 	bool is_down;
+	cl_tfm_work work;
 } cl_tfm_store;
 
 typedef struct {
@@ -86,6 +99,8 @@ typedef struct {
 
 struct cl_hal {
 	cl_tfm_store *store;
+	/* The store's. */
+	cl_tfm_work *work;
 	uint32_t application;
 	uint32_t partition_size;
 	uint32_t generation;
@@ -106,11 +121,6 @@ struct cl_hal {
 	uint64_t counter;
 	cl_tfm_resource resources[CL_TFM_RESOURCES];
 #endif
-	/* Small inputs in persistent storage, read whole. */
-	uint8_t inputs[CL_TFM_INPUTS][CL_TFM_INPUT_BYTES];
-	uint8_t chunk[CL_TFM_CHUNK];
-	/* A result, before it is written (HAL-8, HAL-13). */
-	uint8_t result[CL_TFM_SCRATCH];
 };
 
 /**
@@ -143,10 +153,10 @@ cl_status cl_tfm_install_read(cl_hal *hal, bool *installed, uint8_t identity[CL_
 cl_status cl_tfm_install_write(cl_hal *hal, const uint8_t identity[CL_TFM_IDENTITY]);
 
 /**
- * Zeroes the HAL's memory for inputs and results, which may hold what an application read or decrypted. Only between
- * calls of the VM.
+ * Zeroes the memory for inputs and results, which may hold what an application read or decrypted. Only between calls of
+ * the VM, and before another application's.
  */
-void cl_tfm_hal_wipe(cl_hal *hal);
+void cl_tfm_store_wipe(cl_tfm_store *store);
 
 /**
  * The device starts again: the next call of any HAL on the store recovers the journal, and what was in RAM is gone,

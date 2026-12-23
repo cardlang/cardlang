@@ -4,9 +4,9 @@ The C VM as a secure partition of Trusted Firmware-M (TF-M), on Armv8-M with Tru
 
 - `partition/`: the CARDLANG partition, an Application Root of Trust with one stateless service, built by TF-M as an out-of-tree partition. It runs at isolation level 2, with TF-M's IPC backend: `cardlang_partition.c`, with the applets built in (`applets.h`).
 - `partition/flash/`: the CARDLANG_FLASH partition, a PSA Root of Trust, which owns the flash region of the storage journal. At level 2 an Application RoT can't reach the flash, so this partition reads, programs and erases the region for CARDLANG alone (`vm/decisions.md` V-56). On AN521 the region is 32 sectors of 4 KiB, after the platform's own areas. It tells the journal what kind of memory the region is: flash, or overwrite memory in a build that asks for it (below). Its code is `cardlang_flash.c`.
-- `partition/applets.cmake`: makes the applet table from the images the build names, as constant arrays the VM reads in place.
+- `partition/applets.cmake`: makes the applet table from the images the build names, as constant arrays the VM reads in place, and the size of the memory they need.
 - `hal/`: the HAL on TF-M (`hal_tfm.h`), described below.
-- `include/cardlang_tfm.h`: the service's calls and the bridge's frames, shared by both worlds. `include/cardlang_tfm_config.h`: the TF-M options the partition needs, which is room in the internal trusted storage for every applet's persistent keys.
+- `include/cardlang_tfm.h`: the service's calls and the bridge's frames, shared by both worlds. `include/cardlang_tfm_config.h`: the TF-M options the partition needs, which are room in the internal trusted storage for every applet's persistent keys, and a smaller heap for the crypto library.
 - `bridge/`: the non-secure side's bridge, `bridge.c`. It reads request frames from the UART, makes each a call to the partition, and writes back the response. Each build gives it a UART.
 - `upstream/`: the build with upstream TF-M 2.3.1, for QEMU and the nRF54L15. `build.sh` builds both images. In `ns/` is the non-secure one, TF-M's bare test application (`app_broker`, from tf-m-tests) with the bridge as its thread, over the platform's CMSIS driver (`uart_cmsis.c`). `patches/` has fixes to TF-M, which `build.sh` applies to the checkout, `nrf54l15dk/` what TF-M's nRF54L15 target lacks, and `nrf54l15-connectkit/` the Connect Kit's UART pins.
 - `ncs/`: the build with the nRF Connect SDK (NCS) v3.4.3, for Nordic's nRF54L15, with the crypto service on the chip's CRACEN accelerator. The non-secure image is a Zephyr application. NCS is fetched, never part of this repository, and its licence allows its use on Nordic's chips only.
@@ -99,7 +99,7 @@ Each call is a `psa_call` whose type names the operation (`include/cardlang_tfm.
 
 - **The response** is the binding's: for an applet with the raw binding, the envelope of BP-53; for ISO 7816, the data and the status word (BP-51).
 - **A second output,** for the test harness, gives the VM's result: its kind, category and code, such as the kind of a trap, which the envelope doesn't show.
-- **Each applet** has its own VM and HAL contexts, storage and keys (HAL-5), and its SESSION, STACK and operation areas in one arena of 16 KiB. The VM's C stack is the partition's, since one applet runs at a time.
+- **Each applet** has its own VM and HAL contexts, storage and keys (HAL-5), and its SESSION, STACK and operation areas in one arena. The build makes the arena as large as the applets built in need, from their images' headers. The VM's C stack and the HAL's memory for inputs and results are shared, since one applet runs at a time.
 - **Installing** gives the applet a new, zeroed partition with no keys, runs `on_install`, and then writes the applet's *install record*, in one atomic update. If the power goes before that, the applet isn't installed, and the next install starts over. An applet that is installed stays as it is, and the call fails with `PSA_ERROR_ALREADY_EXISTS`. Nothing removes an applet's data from a device.
 - **At a start,** an applet with an install record is resumed: it's installed, with its data and keys, and has no session (VEX-43). The record holds a SHA-256 of the applet's name and its storage fingerprint (IMG-14). So a new version of an applet in new firmware takes over the data if it stores the same data, and otherwise it isn't available and the data stays. The name keeps one applet from taking over the data of another. It's the image's file name, so it must stay the same from one firmware to the next.
 - **A security reset** ends every applet's session, and keeps what is persistent (RTF-9). The normal world asks for it with a call, and nothing restarts.
@@ -135,20 +135,21 @@ Measured on 2026-12-06 for Cortex-M33, with Arm GNU Toolchain 14.3.rel1, the dev
 | CARDLANG_FLASH | 420 |
 | **Total** | **34,380** |
 
-The three applets' images take 24,817 bytes more: 7,248 for the device vault, 12,760 for FIDO2 and 4,809 for PIV. Debug information would add 51,324, which is why the build refuses it. The whole secure image, with TF-M, its crypto service and the applets, takes 165 KB of flash and 110 KB of RAM.
+The three applets' images take 24,817 bytes more: 7,248 for the device vault, 12,760 for FIDO2 and 4,809 for PIV. Debug information would add 51,324, which is why the build refuses it. The whole secure image, with TF-M, its crypto service and the applets, takes 165 KB of flash and 77 KB of RAM on the nRF54L15.
 
 | RAM of the CARDLANG partition | Bytes |
 |---|---|
-| Four applet slots, of 5,928: a VM context (252), a HAL context (5,668, of which 4,096 hold one result) | 23,712 |
-| The arena: the applets' SESSION, STACK and operation areas | 16,384 |
 | The journal and its flash | 6,132 |
+| The HAL's memory for inputs and results, of which 4,096 hold one result | 5,376 |
+| The arena: the applets' SESSION, STACK and operation areas | 3,048 |
+| Three applet slots, of 556: a VM context and a HAL context | 1,668 |
 | A request and a response, of 3,080 | 6,160 |
-| The C stack | 8,192 |
-| **Total,** with 8 bytes of counters | **60,588** |
+| The C stack | 4,096 |
+| **Total,** with 8 bytes of counters | **26,488** |
 
-CARDLANG_FLASH adds 1,792, its stack included. These are choices, not needs: the slots, the arena, the message size and the result buffer are settings, and the three applets use 3,076 bytes of the arena.
+CARDLANG_FLASH adds 1,792, its stack included. The arena and the slots follow the applets built in. The message size, the result buffer and the C stack are settings.
 
-**The stack:** the partition used at most 1,560 of its 8,192 bytes, over the whole of `tests/tfm_suite.py`, which fills the stack with a pattern at the start and looks for the deepest byte changed. In a test that restarts the device, only what runs after the last restart counts. That's a test build, optimised for speed, and a measure of what the tests reach rather than a bound.
+**The stack:** the partition used at most 1,552 of its 4,096 bytes on QEMU, and 1,696 on the nRF54L15 with NCS, over the whole of `tests/tfm_suite.py`, which fills the stack with a pattern at the start and looks for the deepest byte changed. In a test that restarts the device, only what runs after the last restart counts. That's a test build, optimised for speed, and a measure of what the tests reach rather than a bound.
 
 ### Speed on the nRF54L15
 
@@ -179,7 +180,9 @@ These are whole commands of the examples, within a few milliseconds. Here upstre
 
 Commands without P-256 take up to a few milliseconds more on NCS, and some that write storage 20 to 30 ms more.
 
-**Size:** NCS's secure image without the test calls takes 139 KB of flash and 105 KB of RAM.
+**Size:** NCS's secure image without the test calls takes 139 KB of flash and 71 KB of RAM.
+
+**The split:** TF-M gives each side half of the chip's 256 KiB of RAM. Here the secure side gets 80 KiB and the normal world 176, in both builds, and the link fails if the secure side needs more. A test build keeps the half. Upstream's split is in `upstream/nrf54l15dk/include/region_defs.h`, and NCS's in the overlay in `ncs/boards/`.
 
 ## The bridge's frames
 

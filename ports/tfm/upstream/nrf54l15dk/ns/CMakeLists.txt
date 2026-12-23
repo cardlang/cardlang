@@ -39,6 +39,10 @@ target_include_directories(platform_region_defs BEFORE
     INTERFACE
         ${CMAKE_CURRENT_LIST_DIR}/cardlang
 )
+option(CARDLANG_TFM_TEST "The secure side is a test build, which has more of the RAM" OFF)
+if(CARDLANG_TFM_TEST)
+    target_compile_definitions(platform_region_defs INTERFACE CARDLANG_TFM_TEST_BUILD)
+endif()
 
 # The UART of the non-secure side: UARTE20 as on the DK, or UARTE30 (CARDLANG_NRF_NS_UART=30) on a board that bridges only
 # that one, as the Connect Kit. The platform takes UARTE30 for the non-secure side when the secure side has UARTE20, so

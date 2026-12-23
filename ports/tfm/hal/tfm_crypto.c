@@ -34,13 +34,13 @@ cl_status cl_tfm_read_input(cl_hal *hal, const cl_in *input, unsigned slot, cons
 		*bytes = input->ptr;
 		return CL_OK;
 	}
-	if (input->len > sizeof hal->inputs[slot]) {
+	if (input->len > sizeof hal->work->inputs[slot]) {
 		return CL_ERR_CAPACITY;
 	}
 	if (input->len != 0) {
-		TRY(input->read(input, 0, hal->inputs[slot], input->len));
+		TRY(input->read(input, 0, hal->work->inputs[slot], input->len));
 	}
-	*bytes = hal->inputs[slot];
+	*bytes = hal->work->inputs[slot];
 	return CL_OK;
 }
 
@@ -49,11 +49,11 @@ cl_status cl_tfm_feed(cl_hal *hal, const cl_in *input, uint32_t from, uint32_t l
 {
 	for (uint32_t done = 0; done < length;) {
 		uint32_t chunk_length = cl_tfm_minimum(length - done, CL_TFM_CHUNK);
-		const uint8_t *bytes = hal->chunk;
+		const uint8_t *bytes = hal->work->chunk;
 		if (input->ptr != NULL) {
 			bytes = input->ptr + from + done;
 		} else {
-			TRY(input->read(input, from + done, hal->chunk, chunk_length));
+			TRY(input->read(input, from + done, hal->work->chunk, chunk_length));
 		}
 		if (sink(operation, bytes, chunk_length) != PSA_SUCCESS) {
 			return CL_FATAL;
@@ -116,8 +116,8 @@ cl_status cl_hal_digest(cl_hal *hal, cl_digest_alg algorithm, const cl_in *data,
 			uint32_t *written)
 {
 	(void)algorithm;
-	TRY(hash_of(hal, data, hal->result));
-	return cl_tfm_write_result(output, hal->result, SHA256_SIZE, written);
+	TRY(hash_of(hal, data, hal->work->result));
+	return cl_tfm_write_result(output, hal->work->result, SHA256_SIZE, written);
 }
 
 cl_status cl_hal_mac(cl_hal *hal, uint32_t key, cl_mac_alg algorithm, const cl_in *data, const cl_out *output,
@@ -134,25 +134,26 @@ cl_status cl_hal_mac(cl_hal *hal, uint32_t key, cl_mac_alg algorithm, const cl_i
 		return CL_FATAL;
 	}
 	cl_status status = cl_tfm_feed(hal, data, 0, data->len, cl_tfm_mac_sink, &operation);
-	if (status == CL_OK && (psa_mac_sign_finish(&operation, hal->result, SHA256_SIZE, &length) != PSA_SUCCESS ||
-				length != SHA256_SIZE)) {
+	if (status == CL_OK &&
+	    (psa_mac_sign_finish(&operation, hal->work->result, SHA256_SIZE, &length) != PSA_SUCCESS ||
+	     length != SHA256_SIZE)) {
 		status = CL_FATAL;
 	}
 	/* The operation ends either way. */
 	(void)psa_mac_abort(&operation);
-	return status != CL_OK ? status : cl_tfm_write_result(output, hal->result, SHA256_SIZE, written);
+	return status != CL_OK ? status : cl_tfm_write_result(output, hal->work->result, SHA256_SIZE, written);
 }
 
 static cl_status sign_hash(cl_hal *hal, const cl_tfm_key *key, const uint8_t *hash, uint32_t length,
 			   const cl_out *output, uint32_t *written)
 {
 	size_t signature_length = 0;
-	if (psa_sign_hash(key->backend_id, CL_TFM_ECDSA, hash, length, hal->result, ECDSA_SIGNATURE_SIZE,
+	if (psa_sign_hash(key->backend_id, CL_TFM_ECDSA, hash, length, hal->work->result, ECDSA_SIGNATURE_SIZE,
 			  &signature_length) != PSA_SUCCESS ||
 	    signature_length != ECDSA_SIGNATURE_SIZE) {
 		return CL_FATAL;
 	}
-	return cl_tfm_write_result(output, hal->result, ECDSA_SIGNATURE_SIZE, written);
+	return cl_tfm_write_result(output, hal->work->result, ECDSA_SIGNATURE_SIZE, written);
 }
 
 cl_status cl_tfm_verify_hash(cl_hal *hal, const cl_tfm_key *key, const uint8_t *hash, uint32_t length,
@@ -238,14 +239,14 @@ cl_status cl_hal_agree(cl_hal *hal, uint32_t key, const cl_in *peer, const cl_ou
 	}
 	size_t length = 0;
 	psa_status_t status = psa_raw_key_agreement(PSA_ALG_ECDH, found->backend_id, point, P256_POINT_SIZE,
-						    hal->result, ECDH_SECRET_SIZE, &length);
+						    hal->work->result, ECDH_SECRET_SIZE, &length);
 	if (status == PSA_ERROR_INVALID_ARGUMENT) {
 		/* Not on the curve. */
 		return CL_ERR_MALFORMED;
 	}
 	return status != PSA_SUCCESS || length != ECDH_SECRET_SIZE
 		       ? CL_FATAL
-		       : cl_tfm_write_result(output, hal->result, ECDH_SECRET_SIZE, written);
+		       : cl_tfm_write_result(output, hal->work->result, ECDH_SECRET_SIZE, written);
 }
 
 /* HKDF-SHA-256 of the inputs, into the HAL's memory. */
@@ -267,7 +268,7 @@ static psa_status_t run_hkdf(cl_hal *hal, const uint8_t *const inputs[CL_TFM_INP
 							info->len);
 	}
 	for (uint32_t done = 0; status == PSA_SUCCESS && done < length; done += CL_TFM_CHUNK) {
-		status = psa_key_derivation_output_bytes(&operation, hal->result + done,
+		status = psa_key_derivation_output_bytes(&operation, hal->work->result + done,
 							 cl_tfm_minimum(length - done, CL_TFM_CHUNK));
 	}
 	/* The operation ends either way. */
@@ -290,7 +291,7 @@ cl_status cl_hal_derive(cl_hal *hal, cl_kdf_alg algorithm, const cl_in *secret, 
 		return CL_ERR_CAPACITY;
 	}
 	psa_status_t status = run_hkdf(hal, inputs, secret, salt, info, length);
-	return status != PSA_SUCCESS ? CL_FATAL : cl_tfm_write_result(output, hal->result, length, written);
+	return status != PSA_SUCCESS ? CL_FATAL : cl_tfm_write_result(output, hal->work->result, length, written);
 }
 
 /* The bytes of an input from offset, a chunk of them in the HAL's memory if it's in persistent storage. */
@@ -300,8 +301,8 @@ static psa_status_t chunk_of(cl_hal *hal, const cl_in *input, uint32_t offset, u
 		*bytes = input->ptr + offset;
 		return PSA_SUCCESS;
 	}
-	*bytes = hal->chunk;
-	return input->read(input, offset, hal->chunk, length) == CL_OK ? PSA_SUCCESS : PSA_ERROR_GENERIC_ERROR;
+	*bytes = hal->work->chunk;
+	return input->read(input, offset, hal->work->chunk, length) == CL_OK ? PSA_SUCCESS : PSA_ERROR_GENERIC_ERROR;
 }
 
 /* AES-CBC of an input with an IV, into the HAL's memory: how many bytes it wrote. */
@@ -321,14 +322,14 @@ static psa_status_t run_cipher(cl_hal *hal, const cl_tfm_key *key, cl_direction 
 		const uint8_t *bytes;
 		status = chunk_of(hal, input, done, chunk_length, &bytes);
 		if (status == PSA_SUCCESS) {
-			status = psa_cipher_update(&operation, bytes, chunk_length, hal->result + *total,
+			status = psa_cipher_update(&operation, bytes, chunk_length, hal->work->result + *total,
 						   CL_TFM_SCRATCH - *total, &length);
 		}
 		*total += length;
 		done += chunk_length;
 	}
 	if (status == PSA_SUCCESS) {
-		status = psa_cipher_finish(&operation, hal->result + *total, CL_TFM_SCRATCH - *total, &length);
+		status = psa_cipher_finish(&operation, hal->work->result + *total, CL_TFM_SCRATCH - *total, &length);
 		*total += length;
 	}
 	/* The operation ends either way. */
@@ -357,7 +358,7 @@ cl_status cl_hal_cipher(cl_hal *hal, uint32_t key, cl_cipher_alg algorithm, cl_d
 	if (status != PSA_SUCCESS || total != input->len) {
 		return CL_FATAL;
 	}
-	return cl_tfm_write_result(output, hal->result, input->len, written);
+	return cl_tfm_write_result(output, hal->work->result, input->len, written);
 }
 
 /* The ciphertext or plaintext of an AEAD operation, body bytes of input, into the HAL's memory. */
@@ -371,7 +372,7 @@ static psa_status_t aead_body(cl_hal *hal, psa_aead_operation_t *operation, cons
 		const uint8_t *bytes;
 		status = chunk_of(hal, input, done, chunk_length, &bytes);
 		if (status == PSA_SUCCESS) {
-			status = psa_aead_update(operation, bytes, chunk_length, hal->result + *total,
+			status = psa_aead_update(operation, bytes, chunk_length, hal->work->result + *total,
 						 CL_TFM_SCRATCH - *total, &length);
 		}
 		*total += length;
@@ -386,14 +387,14 @@ static psa_status_t aead_finish(cl_hal *hal, psa_aead_operation_t *operation, cl
 {
 	size_t length = 0;
 	if (direction == CL_DECRYPT) {
-		psa_status_t status = psa_aead_verify(operation, hal->result + *total, CL_TFM_SCRATCH - *total, &length,
-						      tag, GCM_TAG_SIZE);
+		psa_status_t status = psa_aead_verify(operation, hal->work->result + *total, CL_TFM_SCRATCH - *total,
+						      &length, tag, GCM_TAG_SIZE);
 		*total += length;
 		return status;
 	}
 	size_t tag_length = 0;
-	psa_status_t status = psa_aead_finish(operation, hal->result + *total, CL_TFM_SCRATCH - *total, &length,
-					      hal->result + body, GCM_TAG_SIZE, &tag_length);
+	psa_status_t status = psa_aead_finish(operation, hal->work->result + *total, CL_TFM_SCRATCH - *total, &length,
+					      hal->work->result + body, GCM_TAG_SIZE, &tag_length);
 	*total += length;
 	if (status == PSA_SUCCESS && tag_length != GCM_TAG_SIZE) {
 		status = PSA_ERROR_GENERIC_ERROR;
@@ -463,5 +464,5 @@ cl_status cl_hal_aead(cl_hal *hal, uint32_t key, cl_aead_alg algorithm, cl_direc
 	if (status != PSA_SUCCESS || total != result_length) {
 		return CL_FATAL;
 	}
-	return cl_tfm_write_result(output, hal->result, result_length, written);
+	return cl_tfm_write_result(output, hal->work->result, result_length, written);
 }
