@@ -1,7 +1,7 @@
 """The C code follows vm/c-style.md, run by tests/run_checks.py.
 
-1. **Layout:** every C file is as clang-format leaves it, with vm/.clang-format.
-2. **Rules:** clang-tidy, with vm/.clang-tidy, less the locals it counts in TRY, and checks of our own for what it can't
+1. **Layout:** every C file is as clang-format leaves it, with .clang-format.
+2. **Rules:** clang-tidy, with .clang-tidy, less the locals it counts in TRY, and checks of our own for what it can't
    see: macros that leave a function, names and commas in structs, typedefs of pointers, comments, and exceptions
    without a reason.
 3. The checks themselves: tests/testdata/c-style/good.c has no finding, and bad.c has those its functions are named after.
@@ -11,7 +11,7 @@ The C tests, under LAYOUT_ONLY, are excused from 2: their numbers are test data.
 Usage: uv run python -I tests/c_style.py . [--show FILE ...] [--fix-layout FILE ...]
 
 --show prints every finding in the files named, listed or not. --fix-layout lays them out. The host HAL and the C tests
-need the headers of Mbed TLS, which the C VM's build fetches (vm/c/README.md); without them they are skipped.
+need the headers of Mbed TLS, which the C VM's build fetches (ports/host/README.md); without them they are skipped.
 """
 import argparse
 import pathlib
@@ -26,7 +26,7 @@ from cardlang.harness import cvm_backend
 
 # The C tests only have to be laid out (vm/c-style.md): their numbers are test data, and the rules wouldn't make them
 # clearer.
-LAYOUT_ONLY = ("c/test/",)
+LAYOUT_ONLY = ("vm/c/test/", "ports/host/cvm.c", "ports/host/hal_check_host.c")
 
 # The rule behind each check of clang-tidy.
 TIDY_RULES = {
@@ -53,16 +53,16 @@ MAX_COLUMNS = 120
 MAX_NESTING = 2
 TAB = 8
 
-VM = layout.at().vm
-SAMPLES = layout.at().tests / "testdata" / "c-style"
+L = layout.at()
+SAMPLES = L.tests / "testdata" / "c-style"
 
 
 # ------------------------------------------------------------------ the files
 def c_files():
-    """Every C file of ours, by its path from vm/. Build trees are named build*, and hold other projects' code."""
+    """Every C file of ours, by its path from the repository root. Build trees are named build*, and hold other projects' code."""
     found = {}
-    for path in sorted(VM.rglob("*.[ch]")):
-        name = path.relative_to(VM).as_posix()
+    for path in sorted(p for part in (L.vm, L.ports) for p in part.rglob("*.[ch]")):
+        name = path.relative_to(L.root).as_posix()
         if not any(part.startswith("build") for part in name.split("/")):
             found[name] = path
     return found
@@ -73,18 +73,18 @@ def mbedtls():
 
 
 def needs_mbedtls(name):
-    return name.startswith(("c/hal-host/", "c/test/", "tfm/"))
+    return name.startswith(("ports/host/", "vm/c/test/", "vm/tfm/"))
 
 
 
 def compile_flags(path=None):
     """The compiler's flags for a file. A TF-M file gets TF-M's headers, and stand-ins for those that only TF-M has. Its
     PSA operations are Mbed TLS's here, which are larger than TF-M's handles, so it gets the host's context size."""
-    include = [VM / "c" / d for d in ("include", "src", "journal", "hal-host", "test")]
+    include = [L.vm_c / "include", L.vm_c / "src", L.vm_c / "test", L.journal, L.host / "hal"]
     flags = ["-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Wvla", "-DCL_HAL_OP_CTX_SIZE=416u"]
-    if path is not None and (VM / "tfm") in pathlib.Path(path).resolve().parents:
-        include = [VM / "c" / d for d in ("include", "journal", "test")]
-        include += [VM / "tfm" / d for d in ("include", "hal", "partition", "ns")] + [SAMPLES / "tfm"]
+    if path is not None and (L.vm / "tfm") in pathlib.Path(path).resolve().parents:
+        include = [L.vm_c / "include", L.vm_c / "test", L.journal]
+        include += [L.vm / "tfm" / d for d in ("include", "hal", "partition", "ns")] + [SAMPLES / "tfm"]
         flags.append("-DCL_TFM_TEST_HOOKS=1")
     else:
         flags.append("-DCL_TEST_CATALOG=1")
@@ -106,15 +106,15 @@ def text_of(path):
 
 
 def laid_out(path, text):
-    """The text as clang-format lays it out, with the configuration of vm/ for the samples too."""
-    r = subprocess.run([program("clang-format"), f"--style=file:{VM / '.clang-format'}", f"--assume-filename={path}"],
+    """The text as clang-format lays it out, with the repository's configuration."""
+    r = subprocess.run([program("clang-format"), f"--style=file:{L.root / '.clang-format'}", f"--assume-filename={path}"],
                        input=text.encode("utf-8"), capture_output=True, check=True)
     return r.stdout.decode("utf-8").replace("\r\n", "\n")
 
 
 def tidy(path):
     """clang-tidy's findings for one source file and the headers it includes: {(file, line, rule, message)}."""
-    r = subprocess.run([program("clang-tidy"), "--quiet", f"--config-file={VM / '.clang-tidy'}", str(path), "--",
+    r = subprocess.run([program("clang-tidy"), "--quiet", f"--config-file={L.root / '.clang-tidy'}", str(path), "--",
                         *compile_flags(path)], capture_output=True, text=True, encoding="utf-8", errors="replace")
     found = set()
     lines = r.stdout.splitlines()
@@ -294,7 +294,7 @@ def check_files(check, pool):
     files = c_files()
     all_laid_out = pool.map(lambda path: laid_out(path, text_of(path)) == text_of(path), files.values())
     for name, is_laid_out in zip(files, all_laid_out):
-        check(f"{name} is laid out", is_laid_out, f"run tests/c_style.py . --fix-layout vm/{name}")
+        check(f"{name} is laid out", is_laid_out, f"run tests/c_style.py . --fix-layout {name}")
 
     have_mbedtls = mbedtls().exists()
     ruled = {n: p for n, p in files.items() if not n.startswith(LAYOUT_ONLY)}

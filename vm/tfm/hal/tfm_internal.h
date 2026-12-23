@@ -3,7 +3,7 @@
  * tfm_storage.c, the key map and keys in tfm_keys.c, inputs, results and one-shot cryptography in tfm_crypto.c,
  * multi-part operations in tfm_operations.c, and randomness and the test hooks in tfm_random.c.
  *
- * It follows the host HAL (vm/c/hal-host) wherever the two can agree, so that vm/c/test/hal_check.c gives the same
+ * It follows the host HAL (ports/host/hal) wherever the two can agree, so that vm/c/test/hal_check.c gives the same
  * report on both.
  */
 #ifndef CL_TFM_INTERNAL_H

@@ -1,8 +1,8 @@
-"""The storage journal of vm/journal.md, in Python.
+"""The storage journal of ports/journal/README.md, in Python.
 
 This is the working model of the design, as the Python VM is of the C VM: small, slow, and written to follow the
 document rule by rule, so that tests/journal_check.py can cut the power at every flash operation and check the result.
-The C module (vm/c/journal/) is to do the same, and pass the same checks.
+The C module (ports/journal/) is to do the same, and pass the same checks.
 
 Sizes are the layout's (JNL-28, JNL-29). Statuses are strings: OK, TXN_CAPACITY, COMMIT_FAILED. `Fatal` is CL_FATAL.
 

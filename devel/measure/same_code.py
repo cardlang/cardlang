@@ -3,8 +3,8 @@
     CARDLANG_CROSS_CC=<clang> uv run python -I devel/measure/same_code.py [REF]
     uv run python -I devel/measure/same_code.py --objects BEFORE AFTER --objdump <objdump>
 
-The first form compiles every C file of vm/c as it is in the commit REF (default: HEAD) and as it is in the working tree,
-and compares the two. The VM and the journal are compiled for Cortex-M4 and Cortex-M0+, as devel/measure/cvm_measure.py
+The first form compiles every C file of the VM, the journal and the PC port as it is in the commit REF (default: HEAD) and as it is in the working tree,
+and compares the two. REF must have the ports/ folder. The VM and the journal are compiled for Cortex-M4 and Cortex-M0+, as devel/measure/cvm_measure.py
 does, and the host HAL and the tests for the compiler's own target. CARDLANG_CROSS_CC is as for cvm_measure.
 
 The second form compares two object files, or two folders of them, that were built some other way: those of TF-M's build.
@@ -32,7 +32,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import cvm_measure                                                                                         # noqa: E402
 
 REPO = layout.at().root
-ON_DEVICE = ("src", "journal")                       # folders of vm/c whose code runs on a device; the rest is for the host
+PARTS = ("vm/c", "ports/journal", "ports/host")
+ON_DEVICE = ("vm/c/src/", "ports/journal/")          # whose code runs on a device; the rest is for the host
 HOST = {"host": []}
 SYMBOL = re.compile(r"<([^>+-]+)([+-]0x[0-9a-f]+)?>")
 SECTION = re.compile(r"(section \.(?:text|rodata|data|bss)\.)([\w.$]+)")
@@ -77,11 +78,11 @@ def compare(name, before, after, objdump):
     return True
 
 
-def flags(root, folder):
-    c = layout.at(root).vm_c
-    include = [c / d for d in ("include", "src", "journal", "hal-host", "test")]
+def flags(root, name):
+    L = layout.at(root)
+    include = [L.vm_c / "include", L.vm_c / "src", L.vm_c / "test", L.journal, L.host / "hal"]
     common = ["-std=c11", "-Os", "-fno-common", "-w", *(f"-I{d}" for d in include)]
-    if folder in ON_DEVICE:
+    if name.startswith(ON_DEVICE):
         return common + ["-ffreestanding"]
     mbedtls = cvm_backend.build_tree() / "_deps" / "mbedtls-src" / "include"
     return common + ["-DCL_HAL_OP_CTX_SIZE=416u", "-isystem", str(mbedtls)]
@@ -93,17 +94,18 @@ def build(compiler, root, out):
     shim.mkdir(parents=True)
     (shim / "string.h").write_text(cvm_measure.SHIM, encoding="utf-8")
     objects = {}
-    for source in sorted(layout.at(root).vm_c.rglob("*.c")):
-        name = source.relative_to(layout.at(root).vm_c)
-        if name.parts[0].startswith("build"):
+    for source in sorted(p for part in PARTS for p in (root / part).rglob("*.c")):
+        path = source.relative_to(root)
+        if any(part.startswith("build") for part in path.parts):
             continue
-        for target, options in (cvm_measure.TARGETS if name.parts[0] in ON_DEVICE else HOST).items():
-            obj = out / f"{target}-{name.as_posix().replace('/', '-')}.o"
+        name = path.as_posix()
+        for target, options in (cvm_measure.TARGETS if name.startswith(ON_DEVICE) else HOST).items():
+            obj = out / f"{target}-{name.replace('/', '-')}.o"
             shim_flag = [f"-I{shim}"] if target != "host" else []
-            r = subprocess.run([str(compiler), *options, *shim_flag, *flags(root, name.parts[0]), "-c", str(source), "-o", str(obj)])
+            r = subprocess.run([str(compiler), *options, *shim_flag, *flags(root, name), "-c", str(source), "-o", str(obj)])
             if r.returncode != 0:
                 sys.exit(f"same_code: {source} doesn't compile for {target}")
-            objects[name.as_posix(), target] = obj
+            objects[name, target] = obj
     return objects
 
 
@@ -114,7 +116,7 @@ def compare_trees(ref):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         archive = tmp / "before.tar"
-        subprocess.run(["git", "-C", str(REPO), "archive", "-o", str(archive), ref, "vm/c"], check=True)
+        subprocess.run(["git", "-C", str(REPO), "archive", "-o", str(archive), ref, *PARTS], check=True)
         with tarfile.open(archive) as tar:
             tar.extractall(tmp / "before", filter="data")
         before = build(compiler, tmp / "before", tmp / "objects-before")

@@ -1,6 +1,6 @@
 /*
  * rram_nrf.c - CARDLANG_FLASH's writes on Nordic's RRAM (the nRF54L series), for the journal's overwrite mode
- * (vm/journal.md JNL-31).
+ * (ports/journal/README.md JNL-31).
  *
  * The RRAM is written in 16-byte lines, each with its own error-correcting code, and every write rewrites its whole
  * line. Writing 4 bytes at a time, as TF-M's flash driver does, would write a line 4 times, and a power cut in the

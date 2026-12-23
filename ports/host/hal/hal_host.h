@@ -10,9 +10,9 @@
  * Keys are kept as raw material and imported into PSA, as volatile keys, only for the length of one call. So a
  * transaction's snapshot of the key store is a plain copy, and every backend computes with the same keys.
  *
- * Storage is in RAM, or, after cl_host_use_journal, in the storage journal (vm/journal.md) on a flash device the HAL
- * simulates in RAM. Then the partition is the journal's first partition, and the persistent keys its second, the key
- * map, so they commit and roll back with the data. The test hook's power cut stops the flash at the n-th commit
+ * Storage is in RAM, or, after cl_host_use_journal, in the storage journal (ports/journal/README.md) on a flash device
+ * the HAL simulates in RAM. Then the partition is the journal's first partition, and the persistent keys its second,
+ * the key map, so they commit and roll back with the data. The test hook's power cut stops the flash at the n-th commit
  * program, and the next HAL call recovers the journal, as a device does when it starts again.
  */
 #ifndef CL_HAL_HOST_H

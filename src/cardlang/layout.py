@@ -42,6 +42,9 @@ class Layout:
         self.examples = r / "examples"
         self.vm = r / "vm"
         self.vm_c = self.vm / "c"
+        self.ports = r / "ports"                      # what the VM runs on, and the storage journal
+        self.journal = self.ports / "journal"
+        self.host = self.ports / "host"               # the PC, for the tests
         self.guide = r / "guide"                      # the language guide, and its site
         self.editors = r / "editors"
         self.vscode = self.editors / "vscode"         # the VS Code extension
@@ -72,4 +75,4 @@ def at(root=None):
     return Layout(root)
 
 # The top-level parts, for linkcheck's check that only this module builds paths into them.
-TOP_LEVEL = ("language", "platform", "guide", "examples", "vm", "src", "tests", "editors", "devel")
+TOP_LEVEL = ("language", "platform", "guide", "examples", "vm", "ports", "src", "tests", "editors", "devel")

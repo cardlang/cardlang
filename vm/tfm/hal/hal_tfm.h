@@ -1,7 +1,7 @@
 /*
  * hal_tfm.h - the HAL of the CARDLANG partition on TF-M (vm/hal.md), and the store its applications share.
  *
- * - Storage: the storage journal (vm/journal.md) on the flash region of the CARDLANG_FLASH partition. Each application
+ * - Storage: the journal (ports/journal/README.md) on the CARDLANG_FLASH partition's flash region. Each application
  *   has two journal partitions: its data, and its key map (JNL-26) followed by its install record.
  * - Keys: PSA keys of TF-M's crypto service, whose material never enters this partition (HAL-21). Persistent keys are
  *   PSA persistent keys in a range of identifiers for each application, named by the key map, so they join

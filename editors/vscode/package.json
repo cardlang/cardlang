@@ -255,7 +255,7 @@
           "enumDescriptions": [
             "The Python VM",
             "The reference interpreter",
-            "The C VM (build it first: vm/c/README.md)"
+            "The C VM (build it first: ports/host/README.md)"
           ],
           "description": "Where Run Scenario runs the applet."
         }

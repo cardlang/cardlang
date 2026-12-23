@@ -1,6 +1,6 @@
 /*
- * cl_journal.h - the storage journal of vm/journal.md: atomic updates, transactions and recovery on raw flash, or on
- * memory written over in place, such as RRAM and MRAM.
+ * cl_journal.h - the storage journal of ports/journal/README.md: atomic updates, transactions and recovery on raw
+ * flash, or on memory written over in place, such as RRAM and MRAM.
  *
  * A port of the working model in src/cardlang/journal/journal.py. tests/journal_check.py checks both against a power
  * cut at every flash operation. There is no heap and no global state: every table has a fixed maximum, below, and a

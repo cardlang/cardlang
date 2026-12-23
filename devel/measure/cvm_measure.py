@@ -1,6 +1,6 @@
 """Measurements of the C VM (VM7 step 5; plans_and_notes/VM7-measurements.md). Prints a JSON document.
 
-Run with the project's uv environment, from the repository root, after building the C VM (vm/c/README.md):
+Run with the project's uv environment, from the repository root, after building the C VM (ports/host/README.md):
     CARDLANG_CROSS_CC=<a clang that accepts --target> uv run python -I devel/measure/cvm_measure.py > measurements.json
     uv run python -I devel/measure/cvm_measure.py --compare before.json after.json
 
@@ -12,7 +12,7 @@ release, or llvm-mingw, has them). Without it, only the host's context sizes and
 1. The VM's context, sizeof(cl_vm): on the host, from the built library, and for 32-bit targets, from a probe
    cross-compiled for the Cortex-M targets.
 2. Code size of the VM's sources (vm/c/src), by section kind: the host build as built (with the test-only catalog), and
-   cross-compiled at -Os for Cortex-M4 and Cortex-M0+, without it. The journal's (vm/c/journal) are only cross-compiled.
+   cross-compiled at -Os for Cortex-M4 and Cortex-M0+, without it. The journal's (ports/journal) are only cross-compiled.
    The cross builds are freestanding; a shim declares the five <string.h> functions the VM uses. Mutable data and bss
    must be zero (V-8).
 3. The C stack: clang's -fstack-usage frames for Cortex-M4, and the longest call path from each entry point through
@@ -26,15 +26,16 @@ import os, sys, re, json, time, shutil, pathlib, subprocess, collections
 
 from cardlang import layout
 from cardlang.harness import cvm_backend
-HERE = layout.at().vm_c            # the C VM, which this script measures
-REPO = layout.at().root
+L = layout.at()
+HERE = L.vm_c                      # the C VM, which this script measures
+REPO = L.root
 
 def sources(folder):
-    """The C files of one part of vm/c, as paths from there. header_check.c only checks the headers."""
-    return sorted(f"{folder}/{p.name}" for p in (HERE / folder).glob("*.c") if p.name != "header_check.c")
+    """The C files of one folder, as paths from the repository root. header_check.c only checks the headers."""
+    return sorted(p.relative_to(REPO).as_posix() for p in folder.glob("*.c") if p.name != "header_check.c")
 
-SOURCES = sources("src")
-JOURNAL = sources("journal")
+SOURCES = sources(HERE / "src")
+JOURNAL = sources(L.journal)
 TARGETS = {
     "cortex-m4": ["--target=thumbv7em-none-eabi", "-mcpu=cortex-m4", "-mthumb"],
     "cortex-m0plus": ["--target=thumbv6m-none-eabi", "-mcpu=cortex-m0plus", "-mthumb"],
@@ -121,7 +122,7 @@ def cross(root):
     result = {}
     for name in TARGETS:
         result[name] = part(root, name, SOURCES, ENTRIES)
-        result[name]["journal"] = part(root, name, JOURNAL, public_functions(HERE / "journal" / "cl_journal.h"))
+        result[name]["journal"] = part(root, name, JOURNAL, public_functions(L.journal / "cl_journal.h"))
     return result
 
 def part(root, name, part_sources, entries):
@@ -136,7 +137,7 @@ def part(root, name, part_sources, entries):
                       "-fstack-usage", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-I", str(inc), "-I", str(d / "shim"), "-c"]
     files, frames, graph = {}, {}, collections.defaultdict(set)
     for src in part_sources + [str(d / "probe.c")]:
-        path = pathlib.Path(src) if pathlib.Path(src).is_absolute() else HERE / src
+        path = pathlib.Path(src) if pathlib.Path(src).is_absolute() else REPO / src
         obj = d / (path.stem + ".o")
         subprocess.run([str(CROSS_CC)] + common + [str(path), "-o", str(obj)], check=True)
         if path.stem == "probe":

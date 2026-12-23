@@ -5,8 +5,8 @@
  * then the call returns CL_FATAL, which the VM reports as "no result" (VEX-43, HAL-6). A commit is a transaction's end,
  * or an atomic update or a persistent key change made outside a transaction.
  *
- * Or, after cl_host_use_journal, storage is in the journal (vm/journal.md) on a simulated flash, with the persistent
- * keys in its key map, where the test hook's power cut is a real one, and recovery runs at the next call.
+ * Or, after cl_host_use_journal, storage is in the journal (ports/journal/README.md) on a simulated flash, with the
+ * persistent keys in its key map, where the test hook's power cut is a real one, and recovery runs at the next call.
  */
 #include <limits.h>
 #include <string.h>

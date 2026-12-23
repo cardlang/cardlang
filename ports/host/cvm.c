@@ -60,7 +60,7 @@ CVM_API cvm *cvm_new(const uint8_t *image, uint32_t size, uint32_t budget, int b
 	return make(image, size, budget, binding, load_status, false);
 }
 
-/* The same, with the HAL's storage in the journal on a simulated flash (vm/journal.md): the backend `cvmj`. */
+/* The same, with the HAL's storage in the journal (ports/journal/README.md) on a simulated flash: the backend cvmj. */
 CVM_API cvm *cvm_new_journal(const uint8_t *image, uint32_t size, uint32_t budget, int binding, int *load_status)
 {
 	return make(image, size, budget, binding, load_status, true);
@@ -195,7 +195,7 @@ CVM_API void cvm_interrupt_commit(cvm *c, uint32_t n)
 	(void)cl_hal_test_interrupt_commit(c->hal, n);
 }
 
-/* ------------------------------------------------------------------ the storage journal (vm/journal.md), for
+/* ------------------------------------------------------------------ the storage journal (ports/journal/README.md), for
  * tests/journal_check.py: cardlang.journal.cjournal drives it with the Python flash simulator behind the callbacks. */
 #include "cl_journal.h"
 

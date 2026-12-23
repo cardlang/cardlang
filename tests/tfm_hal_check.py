@@ -1,8 +1,8 @@
 """The HAL check (vm/c/test/hal_check.h) on the HAL of TF-M, on QEMU, against the host HAL's: the two reports must agree.
 
-    python tests/tfm_hal_check.py <build folder of vm/tfm/build.sh> --host <vm/c build>/bin/hal_check
+    python tests/tfm_hal_check.py <build folder of vm/tfm/build.sh> --host <ports/host build>/bin/hal_check
 
-Needs qemu-system-arm and the C VM's build (vm/c/README.md). Not a row of run_checks: it runs in the TF-M workflow, on
+Needs qemu-system-arm and the C VM's build (ports/host/README.md). Not a row of run_checks: it runs in the TF-M workflow, on
 Linux.
 """
 import argparse

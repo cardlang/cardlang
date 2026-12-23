@@ -6,11 +6,11 @@
  * CARDLANG_FLASH_OFFSET and CARDLANG_FLASH_SECTORS, as for the nRF54L15, whose non-secure image follows those areas.
  * The flash driver is the platform's FLASH_DEV_NAME, or the one its internal trusted storage uses.
  *
- * The region is flash, erase memory to the journal (vm/journal.md JNL-1). With CARDLANG_FLASH_OVERWRITE, it acts as
- * overwrite memory instead, written in lines of CARDLANG_FLASH_LINE bytes and never erased, as RRAM and MRAM are. That
- * needs a flash driver that writes over what is there, as AN521's on QEMU does, since its flash is RAM; it's how the
- * journal's overwrite mode is checked on TF-M. With CARDLANG_FLASH_NRF_RRAM, on Nordic's nRF54L, writes go through
- * rram_nrf.c, whole lines at a time, rather than the flash driver, which writes 4 bytes at a time.
+ * The region is flash, erase memory to the journal (ports/journal/README.md JNL-1). With CARDLANG_FLASH_OVERWRITE, it
+ * acts as overwrite memory instead, written in lines of CARDLANG_FLASH_LINE bytes and never erased, as RRAM and MRAM
+ * are. That needs a flash driver that writes over what is there, as AN521's on QEMU does, since its flash is RAM; it's
+ * how the journal's overwrite mode is checked on TF-M. With CARDLANG_FLASH_NRF_RRAM, on Nordic's nRF54L, writes go
+ * through rram_nrf.c, whole lines at a time, rather than the flash driver, which writes 4 bytes at a time.
  */
 #include <limits.h>
 #include <stddef.h>
@@ -179,7 +179,7 @@ static psa_status_t program(const psa_msg_t *msg)
 		return PSA_ERROR_INVALID_ARGUMENT;
 	}
 #ifdef CARDLANG_FLASH_OVERWRITE
-	/* Overwrite memory is written in whole lines (vm/journal.md JNL-2). */
+	/* Overwrite memory is written in whole lines (ports/journal/README.md JNL-2). */
 	if (offset % CARDLANG_FLASH_LINE != 0 || length % CARDLANG_FLASH_LINE != 0) {
 		return PSA_ERROR_INVALID_ARGUMENT;
 	}

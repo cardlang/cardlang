@@ -34,7 +34,7 @@ TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> vm/tfm/build.sh <build
 
 `CARDLANG_TFM_IMAGES` names the applets built into the partition, as paths to their images separated by semicolons. Without it, the partition has none. The images must have no debug information, as `clc build --no-debug` makes them, and the build refuses one that has. `CARDLANG_TFM_BUILD_TYPE=MinSizeRel` makes the smallest firmware; the default is `Release`. Whatever the type, the script makes a panic in TF-M restart the device instead of halting it (`CONFIG_TFM_HALT_ON_CORE_PANIC`). On another board, keep it that way.
 
-`CARDLANG_TFM_OVERWRITE=ON` makes the journal's region act as overwrite memory, as RRAM and MRAM are (`vm/journal.md` JNL-31): written in 16-byte lines, over whatever is there, and never erased. The journal then runs in its overwrite mode. AN521's flash on QEMU is RAM, and its driver writes over anything, so this is how that mode is checked on TF-M; CI runs every check in both modes. On a board, the mode follows its memory, and the flash service needs that memory's own program and read paths.
+`CARDLANG_TFM_OVERWRITE=ON` makes the journal's region act as overwrite memory, as RRAM and MRAM are (`ports/journal/README.md` JNL-31): written in 16-byte lines, over whatever is there, and never erased. The journal then runs in its overwrite mode. AN521's flash on QEMU is RAM, and its driver writes over anything, so this is how that mode is checked on TF-M; CI runs every check in both modes. On a board, the mode follows its memory, and the flash service needs that memory's own program and read paths.
 
 ### The test build
 
@@ -67,10 +67,10 @@ Both builds have the check of restarts, again with the same projects, the device
 python3 tests/tfm_restart.py <build folder> examples/device-vault examples/piv
 ```
 
-The other checks need a test build. With the C VM built for the host (`vm/c/README.md`), the HAL check compares the HAL on TF-M with the host HAL:
+The other checks need a test build. With the C VM built for the host (`ports/host/README.md`), the HAL check compares the HAL on TF-M with the host HAL:
 
 ```bash
-python3 tests/tfm_hal_check.py <build folder> --host vm/c/build/bin/hal_check
+python3 tests/tfm_hal_check.py <build folder> --host ports/host/build/bin/hal_check
 ```
 
 The applets' scenarios run in the partition too:
@@ -193,14 +193,14 @@ Each call is a `psa_call` whose type names the operation (`include/cardlang_tfm.
 
 The HAL of `vm/hal.md`, for the applications in the partition:
 
-- **Storage:** the storage journal (`vm/journal.md`) on CARDLANG_FLASH's region, in the mode of its memory: flash, or overwrite memory. Each application has two journal partitions: its data, and its key map followed by its install record. The record is a state byte, 7 reserved bytes and the 32 bytes that say what is installed.
+- **Storage:** the storage journal (`ports/journal/README.md`) on CARDLANG_FLASH's region, in the mode of its memory: flash, or overwrite memory. Each application has two journal partitions: its data, and its key map followed by its install record. The record is a state byte, 7 reserved bytes and the 32 bytes that say what is installed.
 - **Keys:** PSA keys of TF-M's crypto service, whose material never enters the partition. Persistent keys are PSA persistent keys, in a range of identifiers for each application, named by the key map (JNL-26), so that they join transactions. An imported P-256 key is checked here, since not every crypto service does it: a public key is on the curve, and a private one in range; volatile and command keys are PSA volatile keys. Each key's policy allows every use the profile makes of its type: an AES key serves CBC and GCM, and a P-256 private key ECDSA and ECDH, through PSA's enrollment algorithm.
 - **Cryptography and randomness:** the crypto service, through the PSA Crypto API. Inputs go to it in chunks, so their size isn't bounded by its buffers.
 - **The test hooks,** in a test build: the host HAL's deterministic generator, which then also makes every key the HAL generates, so that the two HALs compute the same results, and the power cut at a commit.
 
 `tests/tfm_hal_check.py` runs the HAL check in the partition, through the bridge, and compares its report with the host HAL's, section by section.
 
-Its files follow the host HAL's (`vm/c/README.md`), and share `tfm_internal.h`: `tfm_store.c` has the store, its flash through CARDLANG_FLASH and the install record, `tfm_storage.c` storage, `tfm_keys.c` the key map and the keys, `tfm_crypto.c` inputs, results and one-shot cryptography, `tfm_operations.c` multi-part cryptography, and `tfm_random.c` randomness and the test hooks.
+Its files follow the host HAL's (`ports/host/README.md`), and share `tfm_internal.h`: `tfm_store.c` has the store, its flash through CARDLANG_FLASH and the install record, `tfm_storage.c` storage, `tfm_keys.c` the key map and the keys, `tfm_crypto.c` inputs, results and one-shot cryptography, `tfm_operations.c` multi-part cryptography, and `tfm_random.c` randomness and the test hooks.
 
 ## Figures
 

@@ -8,7 +8,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 get_filename_component(CARDLANG_VM ${CMAKE_CURRENT_SOURCE_DIR}/../../c ABSOLUTE)
-get_filename_component(CARDLANG_JOURNAL ${CARDLANG_VM}/journal ABSOLUTE)
+get_filename_component(CARDLANG_JOURNAL ${CMAKE_CURRENT_SOURCE_DIR}/../../../ports/journal ABSOLUTE)
 include(${CARDLANG_VM}/sources.cmake)
 include(${CARDLANG_JOURNAL}/sources.cmake)
 set(CARDLANG_GENERATED ${CMAKE_BINARY_DIR}/generated/partitions/cardlang)

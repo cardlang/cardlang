@@ -65,7 +65,7 @@ def main(root):
     L = layout.at(root); root = L.root
     bases = [root, L.conformance, L.vm_c]
     known_dirs = {p.name for p in root.iterdir() if p.is_dir()} | {"valid", "invalid", "runtime", "platform", "src", "include",
-                                                                    "hal-host", "test", "cmake", "testdata", "syntaxes", "snippets"}
+                                                                    "test", "cmake", "testdata", "syntaxes", "snippets"}
     historical = [pathlib.Path(h) for h in L.historical]
     fails = files = 0
     def fail(where, msg):

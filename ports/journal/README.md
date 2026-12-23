@@ -739,7 +739,21 @@ The C module backs the host HAL too, over a flash simulator of its own, so that 
 
 ## 13. The interface
 
-The module is `vm/c/journal/`, in C11 like the VM, with no heap and no global state. `cl_journal.h` is its interface, and `journal_internal.h` says what each of its files has. Every table has a fixed maximum, which a build may lower. In outline:
+The module is this folder, in C11 like the VM, with no heap and no global state. It needs nothing of the VM's. `cl_journal.h` is its interface, and `sources.cmake` lists its source files, for every build. They share `journal_internal.h`:
+
+| File | What it has |
+|---|---|
+| `cl_journal.c` | The public calls |
+| `journal_flash.c` | The access to the flash |
+| `journal_record.c` | The headers and records as bytes |
+| `journal_layout.c` | What follows from the flash and the layout |
+| `journal_log.c` | The log: its free sectors, and appending records |
+| `journal_index.c` | The index of what the pages don't have yet |
+| `journal_checkpoint.c` | Writing pages: checkpoints, and formatting a new region |
+| `journal_recovery.c` | Recovery: what is in the region, and which copy of each page counts |
+| `journal_replay.c` | Reading the log at a start |
+
+Every table has a fixed maximum, which a build may lower. In outline:
 
 ```c
 typedef struct {

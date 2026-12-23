@@ -2,7 +2,7 @@
 image, and the image decodes cleanly (every function's code is a sequence of valid instructions).
 
 With --backend cvm, each image must also load in the C VM: cl_vm_load returns CL_LOAD_OK. Build the C VM first
-(vm/c/README.md).
+(ports/host/README.md).
 
 Usage (from the repository root):
     uv run python -I tests/compile_all.py . [--backend cvm]

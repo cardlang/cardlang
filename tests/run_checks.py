@@ -8,9 +8,9 @@ Usage (from the repository root):
 
 --jobs N runs N rows at a time; the default is the number of processors, and at most 8.
 
-The runs on the C VM need it built first (vm/c/README.md):
-    cmake -S vm/c -B vm/c/build
-    cmake --build vm/c/build
+The runs on the C VM need it built first (ports/host/README.md):
+    cmake -S ports/host -B ports/host/build
+    cmake --build ports/host/build
 Without it, they are skipped and counted as skipped, not passed; --require-cvm (as in CI) makes them required.
 
 Exit status 0 means every test of the rows that ran produced its expected result.
