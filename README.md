@@ -87,6 +87,9 @@ Download `cardlang-<version>.vsix` from the [latest release of the extension](ht
 | [`tests/`](tests/README.md) | `run_checks.py`, and the checks of the tools and of the definition |
 | [`editors/`](editors/README.md) | The VS Code extension, in `editors/vscode/` |
 | [`vm/`](vm/README.md) | The VM's design (execution model, HAL, bytecode, image format) and the C VM (`vm/c/`) |
+| [`ports/`](ports/README.md) | What the C VM runs on, and the storage journal that keeps its data safe over power cuts |
+| [`ports/tfm/`](ports/tfm/README.md) | Trusted Firmware-M: the VM in a secure partition, on QEMU and on Nordic's nRF54L15 |
+| [`ports/host/`](ports/host/README.md) | a PC, for the tests |
 | [`devel/`](devel/README.md) | Development aids: the plans, measurement reports and findings, test generators, and history and measurement scripts. A record of how the project was built, kept apart from the rest |
 
 ## Licence

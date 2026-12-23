@@ -32,7 +32,7 @@ The VM is a library (V-6): the platform calls it through `cl_vm.h` and it calls 
 
 | Document | Content | Status |
 |---|---|---|
-| `decisions.md` | The decision register (V-n) | V-1 to V-52 |
+| `decisions.md` | The decision register (V-n) | V-1 to V-62 |
 | `execution-model.md` | Values, memory regions, views, frames, calls, outcomes, traps, the VM context (`VEX-n`); what the HAL must provide | VEX-1 to VEX-50 |
 | `hal.md` | The HAL interface (`HAL-n`): storage, keys, all cryptography, randomness, test hooks; the catalog map. Declarations in `c/include/cl_hal.h` and `cl_hal_test.h` | HAL-1 to HAL-31 |
 | `bytecode.md` | The instruction set, its encoding, the calling convention and the native numbers (`BC-n`); compiled examples | version 1: BC-1 to BC-40 (living until a public release, V-51) |
@@ -40,7 +40,7 @@ The VM is a library (V-6): the platform calls it through `cl_vm.h` and it calls 
 | `ports/journal/README.md` | The storage journal (`JNL-n`): HAL-15 to HAL-20 and persistent keys on raw flash or overwrite memory, with a log, checkpoints and recovery after a power cut | design: JNL-1 to JNL-33; a Python model in `src/cardlang/journal/`, and the C module beside it |
 | `c/` | The product VM in C11 | complete: meets V-12 with MSVC and clang |
 
-The C VM is in `c/`, and its port to a Trusted Firmware-M secure partition in `tfm/`. The compiler is in `src/cardlang/compiler/`. The Python VM (`src/cardlang/pyvm/`) is the working model of the C VM: it runs the same images, and meets the same acceptance criteria as the harness backend `pyvm`.
+The C VM is in `c/`, and its port to a Trusted Firmware-M secure partition in `ports/tfm/`. The compiler is in `src/cardlang/compiler/`. The Python VM (`src/cardlang/pyvm/`) is the working model of the C VM: it runs the same images, and meets the same acceptance criteria as the harness backend `pyvm`.
 
 ## Conventions
 
