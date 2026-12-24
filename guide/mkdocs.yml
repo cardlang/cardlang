@@ -34,6 +34,7 @@ theme:
     - content.code.copy
     - navigation.footer
     - navigation.instant
+    - navigation.sections
     - search.highlight
     - toc.follow
 
@@ -61,18 +62,20 @@ markdown_extensions:
 
 nav:
   - Introduction: index.md
-  - 1. Getting started: 01-getting-started.md
-  - 2. Values and types: 02-values-and-types.md
-  - 3. Control flow and scope: 03-control-flow-and-scope.md
-  - 4. Functions, references and views: 04-functions-references-views.md
-  - 5. Outcomes: 05-outcomes.md
-  - 6. State that survives: 06-state.md
-  - 7. Talking to the host: 07-host.md
-  - 8. Using the platform: 08-platform.md
-  - 9. Testing and debugging: 09-testing-and-debugging.md
-  - 10. A real applet: 10-a-real-applet.md
-  - 11. Coming from C or Java Card: 11-coming-from-c.md
-  - A passkey in your debugger: passkey.md
+  - Chapters:
+      - 1. Getting started: 01-getting-started.md
+      - 2. Values and types: 02-values-and-types.md
+      - 3. Control flow and scope: 03-control-flow-and-scope.md
+      - 4. Functions, references and views: 04-functions-references-views.md
+      - 5. Outcomes: 05-outcomes.md
+      - 6. State that survives: 06-state.md
+      - 7. Talking to the host: 07-host.md
+      - 8. Using the platform: 08-platform.md
+      - 9. Testing and debugging: 09-testing-and-debugging.md
+      - 10. A real applet: 10-a-real-applet.md
+      - 11. Coming from C or Java Card: 11-coming-from-c.md
+  - Try it:
+      - Playground: playground.md
+      - A passkey in your debugger: passkey.md
   - Reference:
       - Platform reference: reference-platform.md
-  - Playground: playground.md

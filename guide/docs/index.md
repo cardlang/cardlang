@@ -76,7 +76,9 @@ Over the chapters you build one applet, the *vault*, a small PIN-protected store
 10. [A real applet](10-a-real-applet.md): a guided reading of a FIDO2 authenticator.
 11. [Coming from C or Java Card](11-coming-from-c.md): what is different, and why.
 
-After the chapters comes the [platform reference](reference-platform.md), with every API of the platform, its types, its errors and the kinds of trap.
+Two more pages let you try CardLang without reading the chapters first. The [playground](playground.md) runs it in your browser, with nothing to install. In [A passkey in your debugger](passkey.md), you register a passkey on a website with a security key written in CardLang, and stop inside it in VS Code.
+
+The [platform reference](reference-platform.md) lists every API of the platform, its types, its errors and the kinds of trap.
 
 ## Where to start
 
