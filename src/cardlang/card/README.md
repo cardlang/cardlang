@@ -67,7 +67,9 @@ vpcd talks to the card process over a socket, in a small protocol. Each message,
 
 ### Setting up the reader
 
-On **Linux**, install `pcscd` and `vsmartcard-vpcd` from the distribution. pcscd then offers two readers, `Virtual PCD 00 00` on port 35963 and `Virtual PCD 00 01` on 35964. The [*Virtual reader* workflow](../../../.github/workflows/virtual-reader.yml) shows a complete setup, with OpenSC.
+On **Linux**, install `pcscd` and `vsmartcard-vpcd` from the distribution. pcscd then offers two readers, `Virtual PCD 00 00` on port 35963 and `Virtual PCD 00 01` on 35964. The [*Virtual reader* workflow](../../../.github/workflows/virtual-reader.yml) shows a complete setup, with OpenSC. pcscd may stop when no program uses it, which closes vpcd's port too. It starts again when a program looks for a card, and then `clc card` connects.
+
+Browsers on Linux look for security keys on USB only, not in card readers. They need a *bridge*, a service that presents the card as a USB key. To set one up, follow [A passkey in your debugger](https://cardlang.github.io/cardlang/passkey/) in the guide.
 
 On **Windows**, install the driver from [vsmartcard's releases](https://github.com/frankmorgner/vsmartcard/releases) (`virtualsmartcard-win-x64.zip`). Read its install script before you run it. It imports the project's own certificate into the machine's *Trusted Root* and *Trusted Publishers* stores, and it may ask for Windows' test-signing mode, which weakens driver signing for the whole machine. Its uninstall script undoes the installation. The reader is `Virtual Smart Card Architecture Virtual PCD 0`, and its port is set in `C:\Windows\BixVReader.ini`, 35963 by default.
 
@@ -75,7 +77,7 @@ Windows differs in three ways. Windows keeps FIDO authenticators for its own Web
 
 Windows also has PIV support of its own, which reads the card as soon as it appears, as the trace shows. It recognises the card as an *Identity Device (NIST SP 800-73 [PIV])* and reads its certificate, but `certutil -scinfo` finds no key container for the example's P-256 key (`NTE_BAD_KEYSET`), even when the card has a CHUID. OpenSC's PKCS#11 module signs with that key on Windows, as it does on Linux.
 
-And run only one `clc card` per vpcd port. Windows' driver accepts a second connection without complaint, but never sends that card any commands.
+And run only one `clc card` per vpcd port. The reader takes one card at a time. Windows' driver accepts a second connection without complaint, but never sends that card any commands, and on Linux a second connection isn't answered. When the reader stays quiet, `clc card` says that another card seems to be in it.
 
 Python clients need pyscard, which `uv sync --group reader` installs. [`tests/reader_check.py`](../../../tests/reader_check.py) tries the path from reader to applet on any system. It skips the PIV part when OpenSC isn't installed, and the FIDO2 part when Windows refuses it, and says so in both cases.
 

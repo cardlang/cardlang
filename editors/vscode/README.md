@@ -42,7 +42,9 @@ If you debug the same scenario often, keep it in `.vscode/launch.json`: <!-- lin
 
 A card file lists applets and the AIDs a host selects them by. Open one and press F5, and its applets go into a virtual smart card reader with the debugger attached. Now use them from real software, a browser registering a passkey for instance, and a breakpoint in an applet stops the card in the middle of that software's command. The Debug Console shows each command and its answer.
 
-The reader is vsmartcard's vpcd, which you install once, as the [virtual card's README](https://github.com/cardlang/cardlang/blob/main/src/cardlang/card/README.md#setting-up-the-reader) explains. When a browser asks for your security key, click **Tap card** in the status bar. While the card is stopped, the software waits for its answer, and if you take too long it may give up.
+The reader is vsmartcard's vpcd, which you install once, as the [virtual card's README](https://github.com/cardlang/cardlang/blob/main/src/cardlang/card/README.md#setting-up-the-reader) explains. When a browser asks for your security key, click **Tap card** in the status bar. While the card is stopped, the software waits for its answer, and if you take too long it may give up. [A passkey in your debugger](https://cardlang.github.io/cardlang/passkey/) shows how to do this with the FIDO2 example, and how to set up the bridge that browsers on Linux need.
+
+The reader takes one card at a time. If one is already running, **Debug Card** and **Run Card** offer to stop it first.
 
 ## Settings
 
