@@ -1,0 +1,76 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 414bb0f..1e924ae 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -22,10 +22,11 @@ set(BRIDGE_DEFAULT_PID "" CACHE STRING "Default USB product ID (hex, e.g. 0x0001
+ option(STATIC_CXX_RUNTIME "Static-link libstdc++ and libgcc" ON)
+ 
+ find_package(PkgConfig REQUIRED)
++find_package(Threads REQUIRED)
+ pkg_check_modules(PCSCLITE REQUIRED IMPORTED_TARGET libpcsclite)
+ 
+ add_executable(token2-fido-bridge src/main.cpp)
+-target_link_libraries(token2-fido-bridge PRIVATE PkgConfig::PCSCLITE)
++target_link_libraries(token2-fido-bridge PRIVATE PkgConfig::PCSCLITE Threads::Threads)
+ 
+ if(BRIDGE_DEFAULT_VID)
+   target_compile_definitions(token2-fido-bridge PRIVATE BRIDGE_DEFAULT_VID=${BRIDGE_DEFAULT_VID})
+diff --git a/src/ctap_hid_device.hpp b/src/ctap_hid_device.hpp
+index 7055430..215cc77 100644
+--- a/src/ctap_hid_device.hpp
++++ b/src/ctap_hid_device.hpp
+@@ -18,6 +18,7 @@
+ #include <cstdint>
+ #include <cstdio>
+ #include <cstring>
++#include <future>
+ #include <map>
+ #include <memory>
+ #include <random>
+@@ -32,6 +33,10 @@ namespace fido2bridge {
+ static constexpr double INACTIVITY_CLEANUP_SECONDS   = 30.0;
+ static constexpr int    MAX_SIMULTANEOUS_CONNECTIONS = 100;
+ static constexpr size_t PACKET_SIZE                  = 64;
++// CTAPHID_KEEPALIVE while the card works: at least every 100 ms (CTAP 2.2,
++// USB HID), with status "still processing".
++static constexpr auto    KEEPALIVE_INTERVAL = std::chrono::milliseconds(100);
++static constexpr uint8_t STATUS_PROCESSING  = 0x01;
+ 
+ static const Bytes BROADCAST_CHANNEL = {0xFF, 0xFF, 0xFF, 0xFF};
+ 
+@@ -278,11 +283,20 @@ private:
+     }
+ 
+     bool handle_cbor(const Bytes& channel, const Bytes& buffer, Bytes& out) {
+-        (void)channel;
+         PcscDevice* dev = get_pcsc_device();
+         if (!dev) return false;
++        // SCardTransmit blocks until the card is done, so the card is served
++        // on another thread while this one tells the host we're still working.
++        // Without that, hosts give up on a slow card (issue #17). Only that
++        // thread uses the card until get() returns or rethrows its exception.
++        auto answer = std::async(std::launch::async, [dev, &buffer] {
++            return dev->call(CtapHid::CBOR, buffer);
++        });
++        while (answer.wait_for(KEEPALIVE_INTERVAL) !=
++               std::future_status::ready)
++            send_keepalive(channel, STATUS_PROCESSING);
+         try {
+-            out = dev->call(CtapHid::CBOR, buffer);
++            out = answer.get();
+         } catch (const CtapError& e) {
+             out = Bytes{e.code};  // return the CTAP status byte as the body
+         }
+@@ -370,6 +384,12 @@ private:
+         return out;
+     }
+ 
++    void send_keepalive(const Bytes& channel, uint8_t status) {
++        for (const auto& pkt : encode_response_packets(
++                 channel, CtapHid::KEEPALIVE, Bytes{status}))
++            uhid_.send_input(pkt);
++    }
++
+     void send_error(const Bytes& channel, uint8_t error_type) {
+         for (const auto& pkt : encode_response_packets(channel, CtapHid::ERROR,
+                                                        Bytes{error_type}))

@@ -30,7 +30,7 @@ A FIDO2 authenticator for CTAP 2.0 over NFC, written in CardLang against the Bas
 
 ## Against real host software
 
-Behind a virtual smart card reader, the applet works with real FIDO2 clients. Yubico's python-fido2 registers a WebAuthn credential over PC/SC and authenticates with it, and its own server verifies both steps. On Windows, a browser registers a passkey on webauthn.io and signs in with it, going through Windows' WebAuthn. The checks do the same in `tests/fido2_client_check.py` and `tests/reader_check.py`. To serve the applet to a reader yourself, see `clc card` in `src/cardlang/card/README.md`.
+Behind a virtual smart card reader, the applet works with real FIDO2 clients. Yubico's python-fido2 registers a WebAuthn credential over PC/SC and authenticates with it, and its own server verifies both steps. On Windows, a browser registers a passkey on webauthn.io and signs in with it, going through Windows' WebAuthn. The checks do the same in `tests/fido2_client_check.py` and `tests/reader_check.py`. On Linux, Chromium registers and signs in too, through a bridge that presents the card as a USB key. To try it in your own browser, follow [A passkey in your debugger](https://cardlang.github.io/cardlang/passkey/). To serve the applet to a reader yourself, see `clc card` in `src/cardlang/card/README.md`.
 
 ## Against FIDO's conformance tools
 

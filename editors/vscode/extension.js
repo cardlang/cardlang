@@ -199,6 +199,25 @@ function cardFile(uri) {
   return null;
 }
 
+/** The reader takes one card at a time: if one runs already, offer to stop it. True once the reader is free. */
+async function freeReader() {
+  if (!cardTerminal && cardSessions.size === 0) return true;
+  const stop = "Stop It and Continue";
+  const answer = await vscode.window.showWarningMessage("CardLang: a card is already in the virtual reader, which takes one at a time.",
+    { modal: true, detail: "Stopping it keeps what it has stored, if its card file names a state file." }, stop);
+  if (answer !== stop) return false;
+  for (const session of [...cardSessions]) await vscode.debug.stopDebugging(session);
+  if (cardTerminal) {
+    const terminal = cardTerminal;
+    const closed = new Promise((done) => {
+      const listener = vscode.window.onDidCloseTerminal((t) => { if (t === terminal) { listener.dispose(); done(); } });
+    });
+    terminal.dispose();
+    await closed;
+  }
+  return true;
+}
+
 /** Tap, remove or insert the card: in a card being debugged, else in the Run Card terminal. */
 async function actOnCard(what) {
   const active = vscode.debug.activeDebugSession;
@@ -257,19 +276,14 @@ async function activate(context) {
   context.subscriptions.push(
     vscode.commands.registerCommand("cardlang.debugCard", async (uri) => {
       const file = cardFile(uri);
-      if (!file || !(await ready())) return;
+      if (!file || !(await ready()) || !(await freeReader())) return;
       await vscode.workspace.saveAll(false);
       await vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file)),
         { type: "cardlang", request: "launch", name: `Debug ${path.basename(file)}`, card: file });
     }),
     vscode.commands.registerCommand("cardlang.runCard", async (uri) => {
       const file = cardFile(uri);
-      if (!file || !(await ready())) return;
-      if (cardTerminal) {
-        cardTerminal.show();
-        vscode.window.showInformationMessage("CardLang: a card is already running; close its terminal first.");
-        return;
-      }
+      if (!file || !(await ready()) || !(await freeReader())) return;
       await vscode.workspace.saveAll(false);
       const run = tools.run("clc", ["card", file]);
       cardTerminal = vscode.window.createTerminal({ name: `Card: ${path.basename(file)}`, shellPath: tools.uv,

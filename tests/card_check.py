@@ -264,6 +264,18 @@ def vpcd_checks(tmp):
     check("vpcd: without a reader, the link says it waits, once, and keeps trying",
           not thread.is_alive() and sum("waiting for the virtual reader" in e for e in events) == 1, events)
 
+    events.clear()
+    port = StandInVpcd()                                            # a reader that never asks for the card
+    link = vpcd.Link(card.load(L.tests / "testdata" / "echo-card.json", BACKEND), "127.0.0.1", port.port,
+                     log=events.append, quiet=0.2)
+    thread = threading.Thread(target=link.serve, daemon=True); thread.start()
+    port.accept(); time.sleep(1.5)
+    said = sum("another card seems to be in" in e for e in events)
+    port.control(vpcd.POWER_ON); answers = port.atr() == iso7816.DEFAULT_ATR
+    link.stop(); thread.join(5); port.close()
+    check("vpcd: a reader that asks for nothing holds another card: the link says so, once, and still answers",
+          said == 1 and answers and not thread.is_alive(), events)
+
     # clc card, as a process of its own, serving the security key with a state file.
     reader = StandInVpcd()
     key_state = tmp / "clc-card.state"
