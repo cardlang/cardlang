@@ -10,22 +10,26 @@ and then that many bytes:
 - anything longer is a command APDU, which the card answers with the response APDU.
 
 The link reconnects whenever the connection drops, as it does when the reader service restarts, and waits while
-vpcd isn't there. vpcd shows a card in its reader exactly while a card process is connected, so taking the card out
+vpcd isn't there. vpcd takes one card at a time, and the link says so when another one seems to be in the reader: on
+Linux a second connection isn't answered, and on Windows it's accepted, but the reader never asks that card for
+anything. vpcd shows a card in its reader exactly while a card process is connected, so taking the card out
 is closing the connection, and putting it back is connecting again: remove(), insert() and tap(). A host that wants
 the card presented after it asks, as Windows' WebAuthn does, as if the card were tapped on an NFC reader, needs that.
 """
-import socket, threading, time
+import os, socket, threading, time
 
 POWER_OFF, POWER_ON, RESET, GET_ATR = 0x00, 0x01, 0x02, 0x04
 DEFAULT_PORT = 35963
+QUIET = 5.0                              # seconds a reader may take to ask a new card for its ATR
 
 class Link:
     """Serve a VirtualCard to vpcd until stop() is called."""
 
-    def __init__(self, card, host="localhost", port=DEFAULT_PORT, log=None, trace=None):
+    def __init__(self, card, host="localhost", port=DEFAULT_PORT, log=None, trace=None, quiet=QUIET):
         self.card, self.host, self.port = card, host, port
         self.log = log or (lambda text: None)       # connection events
         self.trace = trace                          # if set, trace(direction, bytes) for every APDU and control
+        self.quiet = quiet
         self.stopping = threading.Event()
         self.connected = threading.Event()
         self.present = threading.Event()            # the card is in the reader; cleared by remove()
@@ -53,20 +57,24 @@ class Link:
 
     def serve(self, retry=1.0):
         """Connect, serve, and reconnect, until stopped."""
-        waiting = False
+        said = None                                 # what the link waits for, said once
         while not self.stopping.is_set():
             if not self.present.is_set():
                 self.present.wait(0.2)
                 continue
             try:
                 sock = socket.create_connection((self.host, self.port), timeout=2)
-            except OSError:
-                if not waiting:
-                    self.log(f"waiting for the virtual reader (vpcd) at {self.host}:{self.port}")
-                    waiting = True
+            except OSError as e:
+                # Windows may also time out where nothing listens, and it accepts a second card's connection.
+                taken = isinstance(e, TimeoutError) and os.name != "nt"
+                if said != taken:
+                    self.log(self._taken() if taken else
+                             f"waiting for the virtual reader (vpcd) at {self.host}:{self.port}: nothing listens there. "
+                             "On Linux, the reader service starts when a program looks for a card")
+                    said = taken
                 self.stopping.wait(retry)
                 continue
-            waiting = False
+            said = None
             self.log(f"connected to the virtual reader at {self.host}:{self.port}")
             self.connected.set()
             try:
@@ -81,8 +89,13 @@ class Link:
             elif not self.stopping.is_set():
                 self.log("disconnected; reconnecting")
 
+    def _taken(self):
+        return (f"another card seems to be in the virtual reader at {self.host}:{self.port}, which takes one at a time. "
+                "Stop that one, and this one goes in")
+
     def _session(self, sock):
         sock.settimeout(0.5)                        # so stop() and remove() are noticed between messages
+        self.quiet_until = time.monotonic() + self.quiet    # None once the reader has asked for something, or it's said
         while not self.stopping.is_set() and self.present.is_set():
             message = self._receive(sock)
             if message is None: return              # vpcd closed the connection
@@ -116,11 +129,15 @@ class Link:
                 chunk = sock.recv(n - len(data))
             except socket.timeout:
                 if self.stopping.is_set() or not self.present.is_set(): return None
+                if self.quiet_until is not None and time.monotonic() > self.quiet_until:
+                    self.quiet_until = None
+                    self.log(self._taken())
                 continue
             if not chunk:
                 if data or started: raise OSError("the connection closed in the middle of a message")
                 return None
             data += chunk
+            self.quiet_until = None
         return data
 
     def _send(self, sock, data):
