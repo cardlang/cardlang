@@ -83,15 +83,26 @@ Tried on 2026-12-23 in the same WSL setup, with token2-fido-bridge at `aa7bebc`,
 | Firefox 162 (headless) | registers after 1 s; fails at 2 s | not tried | registers after 25 s |
 
 - The bridges cause the limit. Chromium gives up on a USB key after 20 seconds of silence, and Firefox after 2. CTAP has a keepalive message for a key that is still working, but neither bridge sends it. A change to token2-fido-bridge's `handle_cbor` sends one every 100 ms while the card works. It adds 24 lines in two files, and was sent to Token2 on 2026-12-24 as [pull request 18](https://github.com/token2/token2-fido-bridge/pull/18).
-- After a timeout, the same card registers again at once in a new browser. Trying again in the same tab wasn't tested.
+- After a timeout, the same card registers again at once in a new browser, and in the same tab (step 7).
 - A card started while pcscd sleeps waits, and gets connected within 4 seconds once token2-fido-bridge starts. That bridge polls the readers, so pcscd stays awake while it runs.
-- Installing and removing the package wasn't tried. Step 7 does that.
+- The package installs and removes cleanly on Ubuntu 26.04 (step 7).
 - An applet that answers `CtapNotAllowed` leaves Chromium waiting. `CtapKeyStoreFull` makes it say at once that the key is full, so the page's change to the applet uses that.
 
 **P1, open again:** the page works with token2-fido-bridge as it is, but only in Chromium, with 20 seconds at a breakpoint. The keepalive change is with its maintainers. Once it's released, the page no longer needs its browser limits. If they decline it, we should look at (c) again.
 
 ## 5. Progress
 
-Steps 1 to 5 are done, except for the page's screenshot, which step 7 takes, and P1's open question. The offer to stop a running card was first checked against a stand-in for VS Code's API.
+Steps 1 to 6 are done, except for P1's open question. The offer to stop a running card was first checked against a stand-in for VS Code's API.
 
 For step 6, the 0.4.0 package was tried on 2026-12-24 in VS Code 1.151 on Windows, in a profile of its own and without the repository. The setup worked, and *Run Card* and *Debug Card* each stopped the other's card after asking.
+
+**Step 7, Linux (2026-12-24).** Followed twice on a freshly installed Ubuntu 26.04.1 desktop in a virtual machine, with Chromium 159 (snap), VS Code 1.151.1, the bridge's package 0.1.3 and the released 0.4.0. The first time showed what was wrong, and the second used the corrected page. The section that changes the key was only followed the first time. The rest works as the page says: the PIN, registering, signing in, the breakpoint, trying again after a timeout, and cleaning up. The services also come back after a restart. The problems were:
+
+- Chromium's snap couldn't use the key, because the bridge's package gives access only to Firefox's snap. The page now has a command that adds a rule for Chromium.
+- Firefox's snap finds the key only if the card was in the reader before Firefox started. Chromium's doesn't mind. The page's table now says what to do.
+- Three things on the way weren't on the page: Git isn't installed on a new Ubuntu, VS Code keeps the extension off until the folder is trusted, and the offer to set up the toolchain hides after a few seconds.
+- Chromium's suggestion to use a passkey covers part of webauthn.io's **Register** button. Clicking it with a new key ends in "Your device can't be used with this site".
+
+Google Chrome wasn't tried.
+
+**Still open:** following the page on Windows.
