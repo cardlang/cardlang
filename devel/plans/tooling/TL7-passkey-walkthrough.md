@@ -92,4 +92,6 @@ Tried on 2026-12-23 in the same WSL setup, with token2-fido-bridge at `aa7bebc`,
 
 ## 5. Progress
 
-Steps 1 to 5 are done, except for the page's screenshot, which step 7 takes, and P1's open question. The offer to stop a running card was checked against a stand-in for VS Code's API, not in VS Code itself.
+Steps 1 to 5 are done, except for the page's screenshot, which step 7 takes, and P1's open question. The offer to stop a running card was first checked against a stand-in for VS Code's API.
+
+For step 6, the 0.4.0 package was tried on 2026-12-24 in VS Code 1.151 on Windows, in a profile of its own and without the repository. The setup worked, and *Run Card* and *Debug Card* each stopped the other's card after asking.
