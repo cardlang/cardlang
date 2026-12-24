@@ -3,7 +3,8 @@
 It builds the site (mkdocs build --strict, into a temporary folder), serves it, and checks that the playground starts
 Python, runs the first example with exactly the lines cardlang.playground gives under CPython, shows the image's
 figures and the bytecode, reports a typed error as a diagnostic that moves the cursor, keeps an edit through a share
-link, and that "Try it in the playground" opens its example, with no error in the browser's console.
+link, and that "Try it in the playground" opens its example, with no error in the browser's console. A refused request
+to GitHub's API doesn't count: the site's theme asks it for the repository's figures, and it limits how often.
 
 It needs the network (Pyodide from jsDelivr, CodeMirror from esm.sh), Playwright and its Chromium:
     uv sync --group browser
@@ -19,6 +20,7 @@ ROOT = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else layout.at()
 L = layout.at(ROOT)
 START = 180_000                      # ms for Pyodide's first load, from the CDN
 RUN = 60_000                         # ms for a run
+GITHUB_API = "https://api.github.com/"
 
 results = []
 def check(name, cond, detail=""):
@@ -31,6 +33,13 @@ def serve(site):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(site)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}/"
+
+def console_error(message):
+    """The text and address of an error in the browser's console, or None if it's no error or GitHub's API refusing."""
+    if message.type != "error": return None
+    url = message.location.get("url", "")
+    if message.text.startswith("Failed to load resource") and url.startswith(GITHUB_API): return None
+    return f"{message.text} at {url}"
 
 def ready(page):
     page.wait_for_selector("#cl-pg-run:not([disabled])", timeout=START)
@@ -53,7 +62,7 @@ def main():
         context = browser.new_context()
         context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base.rstrip("/"))
         page = context.new_page()
-        page.on("console", lambda m: m.type == "error" and errors.append(m.text))
+        page.on("console", lambda m: (e := console_error(m)) and errors.append(e))
         page.on("pageerror", lambda e: errors.append(str(e)))
 
         page.goto(base + "playground/")
