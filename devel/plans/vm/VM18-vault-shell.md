@@ -1,0 +1,145 @@
+# VM18: a shell on the device vault: plan
+
+Planned 2026-12-28, on the branch `vault-shell`. The reader opens a serial terminal and gets a shell that runs in the normal world of a TrustZone-M microcontroller. Its commands call the device vault, TF-M and a view of the storage journal, and some of them attack all three. The shell has the same rights as any firmware in the normal world, so a command that is refused shows what the secure side protects.
+
+It runs on two targets: QEMU, for readers without a board, and the nRF54L15 on Makerdiary's Connect Kit.
+
+## 1. What there is now
+
+- **The vault runs in TF-M** on both targets, behind one PSA service (`ports/tfm/include/cardlang_tfm.h`).
+- **On the nRF54L15** the normal world is already a Zephyr application, built with the nRF Connect SDK (NCS). It holds the test bridge, `ports/tfm/ncs/src/main.c`. The kit's debug chip connects its UART to USB as a serial port.
+- **On QEMU** the normal world is TF-M's test application, without Zephyr. Zephyr has a board for the same machine, `mps2/an521/cpu0/ns`, which builds TF-M with the application.
+- **Zephyr has a shell** with history, completion and help, and a `devmem` command that reads any address.
+
+**Tried on 2026-12-28:** Zephyr's shell sample for the QEMU board, built from the NCS workspace. It doesn't build there. NCS's own TF-M settings assume a Nordic chip, and with NCS's module left out, its copy of TF-PSA-Crypto doesn't fit TF-M's own crypto service. So QEMU needs a workspace of plain Zephyr, and there it works (step 1).
+
+**Found while reading the code:**
+
+1. **The normal world can restart the vault's session.** The service has calls to start and end a session and to reset every applet. A new session sets the PCRs to zero, so an attacker in the normal world can replay the measurements of a good boot. The vault's README says that a platform must prevent this. Our port doesn't, and a shell would show it to everyone (S1).
+2. **The existing simulated power cut is too clean.** It's in test builds only, and it stops before any byte of the commit reaches the flash. A real cut can leave a record half written.
+3. **On the nRF54L15 a torn record doesn't survive the restart.** Recovery on overwrite memory writes a stop record over what the cut left (JNL-33). On QEMU's flash the torn record stays until its sector is reused. The view has to explain both.
+4. **A forbidden read ends differently on the two targets.** On QEMU, TF-M panics and the device restarts. NCS passes the fault to Zephyr, which prints it first. QEMU's half was seen in step 1. NCS's is from the code and hasn't been tried.
+
+## 2. The commands
+
+**`vault`**
+
+| Command | What it does |
+|---|---|
+| `info`, `pubkey` | The vault's state, and its public key as PEM |
+| `csr <name>` | The certificate request, as PEM |
+| `backend-key`, `lock` | Provisioning. The lock is permanent, so it asks first |
+| `sign <text>`, `attest <nonce>` | A signature, with the `openssl` commands that check it on the PC |
+| `seal <name> <text> [counter] [pcrs]`, `unseal <name>` | The shell keeps the blob in normal RAM under its name, and prints it. `unseal` also takes a blob as hex |
+| `counter read`, `inc`, `raise` | The counters |
+| `counter run <n>` | Increments one until a key is pressed, for pulling the cable |
+| `pcr read`, `extend` | The boot measurements |
+
+**`backend`** plays the server. It signs commands for the vault with a published demo key, which `vault backend-key` sets. In a real product that key is never on the device, and the command's help says so.
+
+**`tfm`** shows what the vault stands on: TF-M's version, random bytes, and a key in TF-M's own crypto service that can sign but can't be exported.
+
+**`journal`** (section 3): `show`, `watch` and `cut`.
+
+**`attack`**
+
+| Command | Expected |
+|---|---|
+| `read <address>` | The hardware blocks the read, and the device restarts. The data and keys are still there |
+| `read ordinary` | The same read on normal RAM works, for comparison |
+| `pointer` | Gives the vault an address in secure memory as its input. TF-M must refuse it |
+| `flip <name> <byte>` | A changed blob is `BadBlob` |
+| `rollback <name>` | Raises the counter, then opens the old blob: `RolledBack` |
+| `replay` | Sends the last backend command again: `Replayed` |
+| `export-key` | Asks TF-M for the vault's key by its number. It must be refused |
+
+At the start, the shell says what it is: a demo, with TF-M's development settings and no secure boot. On QEMU it adds that the keys are not secret, because TF-M's random generator has a fixed seed there. It ends with three commands to try first.
+
+## 3. The journal's view
+
+`journal show` draws the region, then the current log sector:
+
+```text
+base   [0: page 0 v7]  [1: spare]
+log    [2: #14 used]  [3: #15 current, 212 of 4096 bytes]  [4-9: free]
+
+#15    segment  tag 41  vault data  4 bytes at 12   commits itself
+       segment  tag 42  vault keys  8 bytes at 8
+       segment  tag 42  vault data  1 byte at 1
+       commit   tag 42  2 segments
+```
+
+That is a sketch. The numbers and the order come from the real thing.
+
+- **`journal watch on`** prints the records that each command adds, right after the command. When a checkpoint runs, it prints which pages were rewritten and which sectors came free.
+- **`journal cut`** arms a power cut at the next commit. The partition writes only half of the commit's record, then restarts the chip, and the journal recovers as it would after a real one. The shell reminds the user that this is a simulated cut and that pulling the cable is a real one.
+
+**The best case for the cut is `vault backend-key`.** It replaces a key and changes a variable in one transaction. After a cut, `journal show` lists its segments with no commit, and `vault lock` answers `NoBackendKey`: neither change happened. A counter is one segment that commits itself, so on the nRF54L15 only a stop record is left where it was cut.
+
+**On the secure side,** a build option `CARDLANG_TFM_DEMO` adds two calls, off by default and refused together with `CARDLANG_TFM_TEST`:
+
+- *journal*: the geometry, the pages, the log sectors, and the records of one log sector. For a record it gives the type, tag, partition, offset, length and whether it's valid. **It never gives the data**, and the reply is built field by field so that no buffer goes out whole. It reads the flash through the journal's own functions and changes nothing;
+- *cut*: arms the cut.
+
+Sizes and offsets show which variable a command changed, which is the point here and is why a product must not have the option. The keys come from the chip's own generator, unlike in a test build.
+
+## 4. The work
+
+1. **The shell on QEMU, with TF-M alone.** Make a workspace of plain Zephyr, at a version whose TF-M is 2.3.1, and run Zephyr's shell sample on it. Then read secure memory with `devmem` and see what happens. *Done when* the shell answers on QEMU, survives a forbidden read by restarting, and the workspace is a manifest in the repository. If it can't be made to work, stop and look at S2 again.
+
+   **Done on 2026-12-29.** Zephyr v4.5.1 carries TF-M 2.3.1, and `ports/tfm/shell/west.yml` is the manifest: 9 repositories, about 1 GB. The Nordic workspace's Zephyr SDK, 1.0.1, is the one this Zephyr asks for too. Zephyr's `shell_module` sample builds for `mps2/an521/cpu0/ns` without changes, in 43 seconds from scratch, with `CONFIG_DEVMEM_SHELL=y`. On QEMU 8.2.2:
+
+   - the prompt comes half a second after QEMU starts;
+   - `devmem 0x28100000`, normal RAM, reads a value;
+   - `devmem 0x38000000` (secure RAM) and `devmem 0x10080400` (the secure image) print TF-M's `FATAL ERROR: SecureFault`. The device then restarts by itself, and the prompt is back within a third of a second. No setting was needed for that;
+   - after the restart, TF-M finds its storage as it was: it doesn't create its flash layout again.
+2. **The CARDLANG partition in that build.** NCS's `CMakeLists.txt` already passes our partition to TF-M. The part that isn't Nordic's moves to a file that both builds include. *Done when* `vault info` answers on QEMU.
+
+   **Done on 2026-12-29.** `ports/tfm/partition/zephyr.cmake` is the shared part. The NCS firmware built with it is byte for byte the one built without it, for a build without the test calls. The test build was only built. Neither has run on the kit. The shell is in `ports/tfm/shell/`, with its README. `vault info` answers on QEMU, before and after each of two forbidden reads and their restarts. That the vault's keys and data survive a restart isn't shown yet, since `info` reads the same on a new vault: step 4 has the commands for it.
+3. **The vault's session belongs to the secure side (S1).** *Done when* the normal world can't bring the PCRs back to zero without restarting the device, and the port's checks pass in both kinds of build.
+
+   **Done on 2026-12-29** (V-63). The build names the vault in `CARDLANG_TFM_BOOT_SESSIONS`. `tests/tfm_boot_session.py` extends a PCR, then tries every call that could reset it, alone and in a row: the PCR stays, and only a restart of the device brings it back to zero. It passes on a build without the test calls and on a test build in overwrite mode, and CI runs it. The port's other checks pass as before, on QEMU. A power cut injected into the vault's installation at the start leaves the vault unavailable and the device running. The NCS build compiles with the option, and hasn't run on the kit. Found on the way: Zephyr configures TF-M once per build folder, so it ignored a changed setting. `partition/zephyr.cmake` now makes TF-M configure again.
+4. **`vault`, `backend`, `tfm` and `attack`,** in `ports/tfm/shell/`, in C, following `vm/c-style.md`. The client part, which builds the requests and reads the answers, is separate from the shell's commands, so that firmware can use it as an example. *Done when* every command in section 2 gives its expected answer on QEMU.
+5. **`journal`,** with the demo option. *Done when* the view agrees with an independent reader: a script that parses QEMU's flash by the README's formats. A cut at each commit of `vault backend-key` leaves the old state, on both kinds of memory.
+6. **The kit.** The same shell in the NCS build, on UARTE30. Writing it **erases the whole chip, so the user is asked first**. *Done when* the test of step 7 passes on the kit, and the counter survives the cable being pulled while `vault counter run` is running.
+7. **A test,** `tests/tfm_shell.py`: it types the commands and checks the answers, on QEMU or a serial port, and verifies the signatures with `cryptography`. CI runs it on QEMU, in a job of its own. It also checks that a build without the option refuses the two demo calls.
+8. **The browser trial (S6).** Build QEMU for WebAssembly, run the QEMU image from step 4 in a page on this PC, and measure three things: the time to the first prompt, the time of `vault sign`, and the size of the download. *Done when* the numbers are here and S6 is settled. At most two days, and nothing waits for it but the page.
+9. **The reader's way in.** A page in the guide under *Try it*: a tour of about ten commands, first on QEMU, then on the board. A reader should be able to start with one downloaded file and one command, without building anything (S4).
+
+Steps 1 to 5 and 8 don't need the kit. The first version worth showing is after step 4.
+
+**We attack it ourselves before anyone else does,** as part of step 5: every call of the service with bad lengths, bad pointers and calls out of order, typed from the shell or sent by a small fuzzer in the normal world.
+
+## 5. What it doesn't claim
+
+- **There is no secure boot**, and the debug port is open. The demo is about attacks from the normal world, not about someone who can rewrite the chip.
+- **On QEMU nothing is secret.** It shows the behaviour. The isolation there is QEMU's model of TrustZone.
+- **Starting over:** a locked vault stays locked. On QEMU, starting it again gives a new device. On the board, the chip has to be erased and written again.
+- **Another board** needs TF-M and Zephyr support, and a flash region and driver for our journal (`ports/tfm/README.md`). The shell itself doesn't depend on the board.
+
+## 6. Risks
+
+| Risk | What we do |
+|---|---|
+| Plain Zephyr and our partition don't build together on QEMU | Steps 1 and 2 come first, before any command is written |
+| The secure side outgrows its 80 KiB on the nRF54L15, 71 of which are in use with three applets | The demo firmware holds only the vault. The journal view reuses the partition's response buffer |
+| The kit's serial port drops pasted text, since its debug chip holds about 512 bytes | Blobs have names, so nobody has to paste one. Lines are limited to 256 characters |
+| QEMU in the browser is too slow, or breaks with a new browser | The page also has the download, which doesn't depend on it |
+| The view and the journal's formats drift apart | The view uses the journal's own decoders, and step 5's script checks it from the outside |
+
+## 7. Decisions
+
+| ID | Question | Options | Recommendation |
+|---|---|---|---|
+| S1 | The normal world can restart the vault's session and so clear the PCRs | (a) an applet can be marked, at build time, as having its session run by the secure side: the partition installs it and starts its session at boot, and refuses the normal world's session and reset calls for it; (b) leave it, and have the shell say so | (a). Measured boot is one of the vault's features and the article names it. An informed reader will try this within minutes |
+| S2 | What the QEMU half is built with | (a) plain Zephyr, a second workspace; (b) TF-M's test application, which we already build, with a small shell of our own | (a). It's what a real product looks like, and the shell's code is the same on both targets. (b) is the way out if step 1 fails |
+| S3 | What the nRF54L15 half is built with | (a) NCS, as now; (b) the plain Zephyr workspace, so that one covers both | (a). It works today and signs in 2 ms, not 190. (b) would spare readers Nordic's licence, and can be tried later |
+| S4 | How readers get it | (a) a ready QEMU image attached to a GitHub release, started with one command, and build instructions for the board; (b) build instructions for both; (c) as (a), with a ready image for the board too | (a). Building TF-M is too much to ask of someone who is curious. (c) needs a look at Nordic's licence for binaries first |
+| S5 | Where the page goes | (a) in the guide, under *Try it*; (b) in `ports/tfm/` only | (a), with the build instructions in `ports/tfm/shell/README.md` |
+| S6 | Should the shell also run in the guide, in the reader's browser? | (a) yes, if the trial of step 8 shows a prompt within about 15 seconds and a signature within about 3, with the download of S4 kept beside it; (b) no, only the download | (a). A terminal is all it needs, and the reader installs nothing |
+
+S1 to S5 were decided on 2026-12-29, all as recommended.
+
+**What is known about S6.** QEMU has been buildable for WebAssembly since version 10.1, which calls it experimental. It has no WebAssembly code generator, so the guest runs in QEMU's slow interpreter. A patched QEMU outside the project (`ktock/qemu-wasm`) has one. The speed with our image hasn't been measured. For comparison, on normal QEMU our test build takes 112 million instructions to start. QEMU's threads need two HTTP headers (COOP and COEP) that GitHub Pages doesn't send. A small service worker in the page can add them, and it must not disturb the guide's playground. QEMU is under GPLv2, so publishing the build means publishing its source and our build script too.
+
+Publishing the image and the page is asked for separately, when they're ready.
