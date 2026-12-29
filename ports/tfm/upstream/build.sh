@@ -4,7 +4,8 @@
 #   TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> [CARDLANG_TFM_IMAGES="<a.clvm>;<b.clvm>"] \
 #       ports/tfm/upstream/build.sh [<build folder>]
 #
-# CARDLANG_TFM_IMAGES names the applets built into the partition, images from `clc build --no-debug`. CARDLANG_TFM_TEST=ON
+# CARDLANG_TFM_IMAGES names the applets built into the partition, images from `clc build --no-debug`.
+# CARDLANG_TFM_BOOT_SESSIONS names those whose sessions the secure side runs, such as device-vault. CARDLANG_TFM_TEST=ON
 # makes a build for the test harness, with calls that a product must not have (ports/tfm/README.md). CARDLANG_TFM_BUILD_TYPE is
 # CMake's build type, Release by default; MinSizeRel makes the smallest firmware. CARDLANG_TFM_OVERWRITE=ON makes the
 # journal's region act as overwrite memory, as RRAM and MRAM, written in 16-byte lines and never erased.
@@ -85,6 +86,7 @@ cmake -S "$TFM_PATH" -B "$out/spe" -G Ninja \
     -DTFM_EXTRA_MANIFEST_LIST_FILES="$port/partition/manifest_list.yaml" \
     -DTFM_EXTRA_PARTITION_PATHS="$port/partition" \
     -DCARDLANG_TFM_IMAGES="${CARDLANG_TFM_IMAGES:-}" \
+    -DCARDLANG_TFM_BOOT_SESSIONS="${CARDLANG_TFM_BOOT_SESSIONS:-}" \
     -DCARDLANG_TFM_TEST="${CARDLANG_TFM_TEST:-OFF}" \
     -DCARDLANG_TFM_OVERWRITE="${CARDLANG_TFM_OVERWRITE:-OFF}" \
     -DCONFIG_TFM_SOURCE_PATH="$TFM_PATH"

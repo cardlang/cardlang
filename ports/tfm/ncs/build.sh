@@ -22,4 +22,5 @@ cd "$NCS"
 west build -b nrf54l15dk/nrf54l15/cpuapp/ns -d "$out" --no-sysbuild "$here" -- \
     -DEXTRA_DTC_OVERLAY_FILE="$overlays" \
     -DCARDLANG_TFM_IMAGES="${CARDLANG_TFM_IMAGES:-}" \
+    -DCARDLANG_TFM_BOOT_SESSIONS="${CARDLANG_TFM_BOOT_SESSIONS:-}" \
     -DCARDLANG_TFM_TEST="${CARDLANG_TFM_TEST:-OFF}"

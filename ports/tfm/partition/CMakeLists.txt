@@ -3,6 +3,7 @@
 # the VM, its HAL and the storage journal, and CARDLANG_FLASH, which owns the journal's flash region (flash/).
 #
 # CARDLANG_TFM_IMAGES names the applets' images (.clvm, from `clc build`), separated by semicolons.
+# CARDLANG_TFM_BOOT_SESSIONS names those of them, by file name without the extension, whose sessions the secure side runs.
 #-------------------------------------------------------------------------------
 
 cmake_minimum_required(VERSION 3.21)
@@ -13,6 +14,7 @@ include(${CARDLANG_VM}/sources.cmake)
 include(${CARDLANG_JOURNAL}/sources.cmake)
 set(CARDLANG_GENERATED ${CMAKE_BINARY_DIR}/generated/partitions/cardlang)
 set(CARDLANG_TFM_IMAGES "" CACHE STRING "The applets' images built into the CARDLANG partition, separated by ;")
+set(CARDLANG_TFM_BOOT_SESSIONS "" CACHE STRING "The applets whose sessions start with the device, separated by ;")
 option(CARDLANG_TFM_TEST "A build for the test harness, with calls that a product must not have" OFF)
 option(CARDLANG_TFM_OVERWRITE "The journal's region acts as overwrite memory, as RRAM and MRAM (flash/)" OFF)
 set(CARDLANG_TFM_FLASH_OFFSET "" CACHE STRING "Where the journal's region starts in the flash, if not after the platform's areas")

@@ -15,6 +15,10 @@
  * for ISO 7816, the data and the status word (BP-51). A call in the wrong lifecycle
  * state, such as a command without a session, has an empty one.
  *
+ * The build can leave an applet's session to the secure side (CARDLANG_TFM_BOOT_SESSIONS). The partition then installs
+ * the applet, and starts its session, before it serves any call. INSTALL, SESSION_START, SESSION_END and DESELECT of
+ * that applet fail with PSA_ERROR_NOT_PERMITTED, and RESET leaves its session as it is.
+ *
  * A fatal failure, after which the VM can't say what was stored, restarts the device (psa_panic): the call never
  * returns, and the normal world starts again too.
  */
@@ -29,7 +33,7 @@
 #define CARDLANG_TFM_SESSION_START 3
 /* Applet; no response. */
 #define CARDLANG_TFM_SESSION_END   4
-/* No request: a security reset, which ends every applet's session; no response. */
+/* No request: a security reset, which ends every applet's session, but for those the secure side runs; no response. */
 #define CARDLANG_TFM_RESET         5
 /* Applet, the response capacity (2 bytes, little-endian), the request. */
 #define CARDLANG_TFM_COMMAND       6

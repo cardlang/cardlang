@@ -15,7 +15,7 @@ The vault keeps all of that on the secure side. A compromised application in the
 
 **Provisioning, then use.** A new vault is in its provisioning phase: the factory makes the CSR, sets the backend's key, and then locks the vault. The lock is for good. After it, the provisioning commands answer `Locked`, and before it, the commands for normal use answer `NotProvisioned`. There's no PIN, since the caller is the firmware itself.
 
-**PCRs and boot.** The PCRs are session state: they start at zero when a session starts. They record what booted only if a session starts at boot and at no other time, that is, if the secure side opens the vault's session when the device starts, and the normal world can't open one. On a platform where the normal world can start a new session, a compromised normal world can start from zero and replay the measurements of a good boot. The vault can't tell the difference, so this is up to the platform.
+**PCRs and boot.** The PCRs are session state: they start at zero when a session starts. They record what booted only if a session starts at boot and at no other time, that is, if the secure side opens the vault's session when the device starts, and the normal world can't open one. On a platform where the normal world can start a new session, a compromised normal world can start from zero and replay the measurements of a good boot. The vault can't tell the difference, so this is up to the platform. The TF-M port does it when the build names the vault in `CARDLANG_TFM_BOOT_SESSIONS` (`ports/tfm/README.md`).
 
 **Left out:** an unlock or a factory reset (which would itself need a signed command), trusted time, and telling one normal-world caller from another.
 
@@ -25,7 +25,7 @@ A request is a command byte, then a CBOR map with small integer keys, as CTAP do
 
 | Code | Command | Request | Response |
 |---|---|---|---|
-| `01` | getInfo | — | 1: version, 2: locked, 3: signature count, 4: number of counters, 5: number of PCRs |
+| `01` | getInfo | — | 1: version (text), 2: locked, 3: signature count, 4: number of counters, 5: number of PCRs |
 | `02` | getPublicKey | — | 1: the 65-byte point |
 | `03` | makeCsr | 1: common name (text, 1–64 bytes) | 1: the request, in DER |
 | `04` | sign | 1: a 32-byte digest | 1: the signature, in DER |

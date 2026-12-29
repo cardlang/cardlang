@@ -5,6 +5,7 @@
 #ifndef CARDLANG_APPLETS_H
 #define CARDLANG_APPLETS_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define CARDLANG_APPLET_SHA256 32u
@@ -16,6 +17,8 @@ typedef struct {
 	uint32_t size;
 	/* Of the image: the host checks that it runs the image it means. */
 	uint8_t sha256[CARDLANG_APPLET_SHA256];
+	/* Its session starts when the device does, and the normal world can't end it (CARDLANG_TFM_BOOT_SESSIONS). */
+	bool session_at_boot;
 } cardlang_applet;
 
 extern const cardlang_applet CARDLANG_APPLETS[];

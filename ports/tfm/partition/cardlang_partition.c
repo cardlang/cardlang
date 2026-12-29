@@ -3,10 +3,11 @@
  * (applets.h), on the HAL of TF-M, behind one service (cardlang_tfm.h).
  *
  * At start it opens the storage journal, with one data partition, one key map and one install record for each applet,
- * loads each applet's image, and resumes those that are installed. Each applet has its own VM context, HAL context,
- * SESSION and STACK areas and operation contexts, taken from one arena, which is as large as the applets built in need
- * (cardlang_applet_sizes.h). They share the partition's C stack and the HAL's memory for inputs and results, since one
- * applet runs at a time.
+ * loads each applet's image, and resumes those that are installed. It also installs the applets marked with
+ * session_at_boot, and starts their sessions, which the normal world can't end or start again. Each applet has its own
+ * VM context, HAL context, SESSION and STACK areas and operation contexts, taken from one arena, which is as large as
+ * the applets built in need (cardlang_applet_sizes.h). They share the partition's C stack and the HAL's memory for
+ * inputs and results, since one applet runs at a time.
  */
 #include <limits.h>
 #include <stddef.h>
@@ -96,7 +97,7 @@ static uint32_t slot_count;
 static const cardlang_applet *table = CARDLANG_APPLETS;
 #ifdef CL_TFM_TEST_HOOKS
 static _Alignas(IMAGE_ALIGN) uint8_t load_image[LOAD_MAX];
-static cardlang_applet load_entry = {"loaded", load_image, 0, {0}};
+static cardlang_applet load_entry = {"loaded", load_image, 0, {0}, false};
 #endif
 static _Alignas(ARENA_ALIGN) uint8_t arena[ARENA_SIZE];
 static uint32_t arena_used;
@@ -159,6 +160,70 @@ static void resume(uint32_t index)
 		slot->other_data = true;
 	} else if (installed) {
 		(void)cl_vm_resume(&slot->vm);
+	}
+}
+
+/*
+ * Install an applet that isn't installed. The install record comes last, so a power cut before it leaves the applet not
+ * installed, whatever else was stored, and the next install starts over. If the storage doesn't fail, result is
+ * on_install's, and the applet is installed only if that is OK.
+ */
+static cl_status install_slot(applet_slot *slot, const uint8_t identity[CL_TFM_IDENTITY], cl_result *result)
+{
+	cl_status status = cl_tfm_hal_clear(&slot->hal);
+	cl_status cleared;
+
+	if (status != CL_OK) {
+		return status;
+	}
+	*result = cl_vm_install(&slot->vm);
+	if (result->kind == CL_RESULT_NONE) {
+		return CL_FATAL;
+	}
+	if (result->kind == CL_RESULT_OK) {
+		status = cl_tfm_install_write(&slot->hal, identity);
+		if (status == CL_OK) {
+			return CL_OK;
+		}
+		slot->vm.state = CL_STATE_NOT_INSTALLED;
+	}
+	if (status == CL_FATAL) {
+		return CL_FATAL;
+	}
+	/* A failed install leaves nothing (BP-55). */
+	cleared = cl_tfm_hal_clear(&slot->hal);
+	return cleared == CL_FATAL ? CL_FATAL : status;
+}
+
+/* At a start, for an applet with session_at_boot: installs it if it isn't installed, and starts its session. Whether
+ * the applet can be used. */
+static bool start_boot_session(uint32_t index)
+{
+	applet_slot *slot = &slots[index];
+	uint8_t identity[CL_TFM_IDENTITY];
+	cl_result result;
+
+	if (slot->vm.state == CL_STATE_NOT_INSTALLED &&
+	    (!identity_of(index, identity) || install_slot(slot, identity, &result) != CL_OK ||
+	     result.kind != CL_RESULT_OK)) {
+		return false;
+	}
+	/* If on_session_start fails, the VM refuses the applet's commands, until the next start of the device. */
+	return cl_vm_session_start(&slot->vm).kind != CL_RESULT_NONE;
+}
+
+/* The sessions that start with the device. As in the rest of the start, a failure makes applets unavailable, and
+ * doesn't restart the device: it would restart over and over. */
+static void start_boot_sessions(void)
+{
+	for (uint32_t index = 0; index < slot_count; index++) {
+		if (table[index].session_at_boot && slots[index].loaded) {
+			slots[index].loaded = start_boot_session(index);
+			cl_tfm_store_wipe(&store);
+		}
+	}
+	for (uint32_t index = 0; store.is_down && index < slot_count; index++) {
+		slots[index].loaded = false;
 	}
 }
 
@@ -228,6 +293,7 @@ static void start_applets(bool erase)
 	for (uint32_t index = 0; index < slot_count; index++) {
 		load_slot(index);
 	}
+	start_boot_sessions();
 }
 
 /* Fatal failures. */
@@ -467,8 +533,6 @@ static psa_status_t load_start(const psa_msg_t *msg)
 }
 #endif
 
-/* Install an applet that isn't installed. The install record comes last, so a power cut before it leaves the applet not
- * installed, whatever else was stored, and the next install starts over. */
 static psa_status_t install(const psa_msg_t *msg, applet_slot *slot, uint8_t *data)
 {
 	uint8_t identity[CL_TFM_IDENTITY];
@@ -477,30 +541,17 @@ static psa_status_t install(const psa_msg_t *msg, applet_slot *slot, uint8_t *da
 	if (!identity_of((uint32_t)(slot - slots), identity)) {
 		return PSA_ERROR_GENERIC_ERROR;
 	}
-	if (check(cl_tfm_hal_clear(&slot->hal)) != CL_OK) {
+	if (check(install_slot(slot, identity, &result)) != CL_OK) {
 		return PSA_ERROR_STORAGE_FAILURE;
-	}
-	result = cl_vm_install(&slot->vm);
-	if (result.kind == CL_RESULT_OK) {
-		if (check(cl_tfm_install_write(&slot->hal, identity)) == CL_OK) {
-			return respond(msg, slot, result, data);
-		}
-		slot->vm.state = CL_STATE_NOT_INSTALLED;
-		(void)check(cl_tfm_hal_clear(&slot->hal));
-		return PSA_ERROR_STORAGE_FAILURE;
-	}
-	if (result.kind != CL_RESULT_NONE) {
-		/* A failed install leaves nothing (BP-55). */
-		(void)check(cl_tfm_hal_clear(&slot->hal));
 	}
 	return respond(msg, slot, result, data);
 }
 
-/* A security reset (RTF-9): as a session end, for every applet. */
+/* A security reset (RTF-9): as a session end, for every applet whose session the normal world controls. */
 static psa_status_t reset_all(void)
 {
 	for (uint32_t index = 0; index < slot_count; index++) {
-		if (slots[index].loaded) {
+		if (slots[index].loaded && !table[index].session_at_boot) {
 			cl_vm_security_reset(&slots[index].vm);
 			cl_tfm_store_wipe(&store);
 		}
@@ -574,9 +625,27 @@ static psa_status_t call_test_hook(const psa_msg_t *msg, applet_slot *slot, uint
 }
 #endif
 
+/* Whether a call would install an applet, or start or end its session. */
+static bool is_lifecycle_call(int32_t type)
+{
+	switch (type) {
+	case CARDLANG_TFM_INSTALL:
+	case CARDLANG_TFM_SESSION_START:
+	case CARDLANG_TFM_SESSION_END:
+	case CARDLANG_TFM_DESELECT:
+		return true;
+	default:
+		return false;
+	}
+}
+
 static psa_status_t call_applet(const psa_msg_t *msg, applet_slot *slot, uint32_t length)
 {
 	uint8_t *data = response + ENVELOPE_HEAD;
+
+	if (table[slot - slots].session_at_boot && is_lifecycle_call(msg->type)) {
+		return PSA_ERROR_NOT_PERMITTED;
+	}
 
 	switch (msg->type) {
 	case CARDLANG_TFM_INSTALL:

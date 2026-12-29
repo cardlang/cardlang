@@ -2,6 +2,7 @@
 # Generates the applet table (applets.h) from the images CARDLANG_TFM_IMAGES names: each image becomes a constant
 # array, read in place by the VM (IMG-12). Configuring again picks up a changed image. With it goes
 # cardlang_applet_sizes.h, how much memory these applets need, from their images' headers (IMG-3).
+# CARDLANG_TFM_BOOT_SESSIONS names the applets whose sessions start with the device (applets.h).
 #-------------------------------------------------------------------------------
 
 # The 32-bit little-endian number at an offset of an image.
@@ -19,6 +20,7 @@ function(cardlang_applet_table folder)
     set(table "")
     set(i 0)
     set(areas 0)
+    set(boot_sessions ${CARDLANG_TFM_BOOT_SESSIONS})
     foreach(img IN LISTS CARDLANG_TFM_IMAGES)
         if(NOT EXISTS "${img}")
             message(FATAL_ERROR "CARDLANG_TFM_IMAGES names ${img}, which doesn't exist")
@@ -40,10 +42,19 @@ function(cardlang_applet_table folder)
         file(SHA256 "${img}" sha)
         string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," sha_bytes "${sha}")
         get_filename_component(name "${img}" NAME_WE)
+        set(session_at_boot false)
+        if(name IN_LIST boot_sessions)
+            set(session_at_boot true)
+            list(REMOVE_ITEM boot_sessions "${name}")
+        endif()
         string(APPEND src "static const uint8_t image${i}[] __attribute__((aligned(4))) = {${bytes}};\n")
-        string(APPEND table "    {\"${name}\", image${i}, sizeof image${i}, {${sha_bytes}}},\n")
+        string(APPEND table "    {\"${name}\", image${i}, sizeof image${i}, {${sha_bytes}}, ${session_at_boot}},\n")
         math(EXPR i "${i} + 1")
     endforeach()
+    # A misspelt name would leave the applet's session to the normal world.
+    if(boot_sessions)
+        message(FATAL_ERROR "CARDLANG_TFM_BOOT_SESSIONS names ${boot_sessions}, which CARDLANG_TFM_IMAGES doesn't have")
+    endif()
     if(i EQUAL 0)
         string(APPEND table "    {0},\n")
     endif()
