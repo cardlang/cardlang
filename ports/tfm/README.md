@@ -10,7 +10,8 @@ The C VM as a secure partition of Trusted Firmware-M (TF-M), on Armv8-M with Tru
 - `bridge/`: the non-secure side's bridge, `bridge.c`. It reads request frames from the UART, makes each a call to the partition, and writes back the response. Each build gives it a UART.
 - `upstream/`: the build with upstream TF-M 2.3.1, for QEMU and the nRF54L15. `build.sh` builds both images. In `ns/` is the non-secure one, TF-M's bare test application (`app_broker`, from tf-m-tests) with the bridge as its thread, over the platform's CMSIS driver (`uart_cmsis.c`). `patches/` has fixes to TF-M, which `build.sh` applies to the checkout, `nrf54l15dk/` what TF-M's nRF54L15 target lacks, and `nrf54l15-connectkit/` the Connect Kit's UART pins.
 - `ncs/`: the build with the nRF Connect SDK (NCS) v3.4.3, for Nordic's nRF54L15, with the crypto service on the chip's CRACEN accelerator. The non-secure image is a Zephyr application. NCS is fetched, never part of this repository, and its licence allows its use on Nordic's chips only.
-- `partition/zephyr.cmake`: adds the partitions to the TF-M that a Zephyr application builds, as in `ncs/`.
+- `shell/`: a Zephyr shell in the normal world that uses the device vault, on QEMU ([its README](shell/README.md)). It's a demo, built with Zephyr's own TF-M 2.3.1.
+- `partition/zephyr.cmake`: adds the partitions to the TF-M that a Zephyr application builds, for `ncs/` and `shell/`.
 - `boards/`: the instructions and the scripts for each board, which serve the builds in `upstream/` and `ncs/`.
 - `src/cardlang/harness/tfm_bridge.py`: the host side. It starts QEMU, or restarts a board, and exchanges frames with the bridge.
 
