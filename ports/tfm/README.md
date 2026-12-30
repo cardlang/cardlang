@@ -38,6 +38,8 @@ TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> ports/tfm/upstream/bui
 
 `CARDLANG_TFM_OVERWRITE=ON` makes the journal's region act as overwrite memory, as RRAM and MRAM are (`ports/journal/README.md` JNL-31): written in 16-byte lines, over whatever is there, and never erased. The journal then runs in its overwrite mode. AN521's flash on QEMU is RAM, and its driver writes over anything, so this is how that mode is checked on TF-M; CI runs every check in both modes. On a board, the mode follows its memory, and the flash service needs that memory's own program and read paths.
 
+The first build downloads what TF-M's own build fetches: MCUboot, TF-PSA-Crypto, QCBOR, t_cose and CMSIS. The images end up in `<build folder>/spe/bin/bl2.axf`, which is MCUboot, and `<build folder>/ns/bin/tfm_s_ns_signed.bin`, the signed secure and non-secure images.
+
 ### The test build
 
 `CARDLANG_TFM_TEST=ON` makes a build for the test harness. It's off by default, and a product must never have it, because it lets the normal world erase the storage, run images of its own and predict every key. It adds:
@@ -47,9 +49,16 @@ TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> ports/tfm/upstream/bui
 - **the HAL check,** which erases the storage, and calls that read the instructions and the stack used;
 - **the test-only catalog** (`card.test.*`, V-33), which the corpus uses.
 
-The build without it isn't a product yet either. TF-M's development defaults are on: dummy provisioning, a fixed seed for its random generator, and MCUboot's example signing keys.
+### The demo build
 
-The first build downloads what TF-M's own build fetches: MCUboot, TF-PSA-Crypto, QCBOR, t_cose and CMSIS. The images end up in `<build folder>/spe/bin/bl2.axf`, which is MCUboot, and `<build folder>/ns/bin/tfm_s_ns_signed.bin`, the signed secure and non-secure images.
+`CARDLANG_TFM_DEMO=ON` adds two calls for showing the storage journal, which the shell uses ([its README](shell/README.md)). It's off by default, a product must not have it, and it can't be on together with `CARDLANG_TFM_TEST`. The calls are:
+
+- **what is in the journal's region:** its sectors, and the records of its log, with their places and lengths. The answer is made from those numbers alone and has no stored data. It does show when the applets store something, and how much;
+- **a power cut in the middle of a commit:** half of the commit's record is written, then the device restarts. Any firmware in the normal world could use it to restart the device at a chosen commit.
+
+### Before a product
+
+The build without either isn't a product yet. TF-M's development defaults are on: dummy provisioning, a fixed seed for its random generator, and MCUboot's example signing keys.
 
 ## Running
 
@@ -106,6 +115,7 @@ The CI workflow `.github/workflows/tfm.yml` makes both builds, with the device v
 Each call is a `psa_call` whose type names the operation (`include/cardlang_tfm.h`): install, session start and end, command, select and deselect, each for the applet its request starts with, and a security reset for all of them. `on_install`, `on_session_start` and the others run as `vm/c/include/cl_vm.h` describes.
 
 - **The response** is the binding's: for an applet with the raw binding, the envelope of BP-53; for ISO 7816, the data and the status word (BP-51).
+- **A malformed call** is refused with an error, and never restarts the device. That covers a request that is too long, an answer that doesn't fit the caller's buffer, an unknown type, and addresses the caller may not use, which TF-M checks. The shell's `fuzz` command tests it ([its README](shell/README.md#malformed-calls)).
 - **A second output,** for the test harness, gives the VM's result: its kind, category and code, such as the kind of a trap, which the envelope doesn't show.
 - **Each applet** has its own VM and HAL contexts, storage and keys (HAL-5), and its SESSION, STACK and operation areas in one arena. The build makes the arena as large as the applets built in need, from their images' headers. The VM's C stack and the HAL's memory for inputs and results are shared, since one applet runs at a time.
 - **Installing** gives the applet a new, zeroed partition with no keys, runs `on_install`, and then writes the applet's *install record*, in one atomic update. If the power goes before that, the applet isn't installed, and the next install starts over. An applet that is installed stays as it is, and the call fails with `PSA_ERROR_ALREADY_EXISTS`. Nothing removes an applet's data from a device.

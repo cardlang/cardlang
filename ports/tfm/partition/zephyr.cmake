@@ -5,12 +5,13 @@
 #
 # OVERWRITE and FLASH_OFFSET: CARDLANG_TFM_OVERWRITE and CARDLANG_TFM_FLASH_OFFSET of CMakeLists.txt. CONFIG_HEADER:
 # TF-M's PROJECT_CONFIG_HEADER_FILE, where Zephyr doesn't set those options itself.
-# CARDLANG_TFM_IMAGES, CARDLANG_TFM_BOOT_SESSIONS, CARDLANG_TFM_TEST: as for ports/tfm/upstream/build.sh.
+# CARDLANG_TFM_IMAGES, CARDLANG_TFM_BOOT_SESSIONS, CARDLANG_TFM_TEST, CARDLANG_TFM_DEMO: as for ports/tfm/upstream/build.sh.
 #-------------------------------------------------------------------------------
 
 set(CARDLANG_TFM_IMAGES "" CACHE STRING "The applets' images built into the CARDLANG partition, separated by ;")
 set(CARDLANG_TFM_BOOT_SESSIONS "" CACHE STRING "The applets whose sessions start with the device, separated by ;")
 option(CARDLANG_TFM_TEST "A build for the test harness, with calls that a product must not have" OFF)
+option(CARDLANG_TFM_DEMO "Calls that show the journal and cut the power at a commit, which a product must not have" OFF)
 set(CARDLANG_PARTITION ${CMAKE_CURRENT_LIST_DIR})
 
 function(cardlang_zephyr_partition)
@@ -32,6 +33,7 @@ set(TFM_EXTRA_PARTITION_PATHS "@CARDLANG_PARTITION@" CACHE STRING "" FORCE)
 set(CARDLANG_TFM_IMAGES "@CARDLANG_TFM_IMAGES@" CACHE STRING "" FORCE)
 set(CARDLANG_TFM_BOOT_SESSIONS "@CARDLANG_TFM_BOOT_SESSIONS@" CACHE STRING "" FORCE)
 set(CARDLANG_TFM_TEST "@CARDLANG_TFM_TEST@" CACHE BOOL "" FORCE)
+set(CARDLANG_TFM_DEMO "@CARDLANG_TFM_DEMO@" CACHE BOOL "" FORCE)
 set(CARDLANG_TFM_OVERWRITE "@arg_OVERWRITE@" CACHE BOOL "" FORCE)
 set(CARDLANG_TFM_FLASH_OFFSET "@arg_FLASH_OFFSET@" CACHE STRING "" FORCE)
 if(NOT "@arg_CONFIG_HEADER@" STREQUAL "")

@@ -6,4 +6,10 @@ config CARDLANG_SECURE_ADDRESS
 	help
 	  What the shell's `attack read secure` and `attack pointer` aim at.
 
+config CARDLANG_SHELL_FUZZ
+	bool "A command that sends malformed calls to the partition"
+	help
+	  Adds `fuzz`, for testing the partition. Its calls can change what
+	  the vault stores, so it isn't for a device that matters.
+
 source "Kconfig.zephyr"

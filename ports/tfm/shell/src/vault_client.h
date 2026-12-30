@@ -80,6 +80,10 @@ typedef struct {
 	int32_t service_status;
 	/** The vault's last error, a cl_vault_error. */
 	uint16_t error_code;
+	/** If it isn't NULL, it's called when the vault has answered, before the client reads the answer. It may call
+	 * the partition, but not this vault. */
+	void (*on_answer)(void *context);
+	void *on_answer_context;
 	uint8_t request[CL_VAULT_MESSAGE_SIZE];
 	uint8_t response[CL_VAULT_MESSAGE_SIZE];
 } cl_vault;

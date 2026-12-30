@@ -10,6 +10,9 @@
 
 #include "psa/crypto.h"
 
+#define PSA_ERROR_PROGRAMMER_ERROR   ((psa_status_t)-129)
+#define PSA_ERROR_CONNECTION_REFUSED ((psa_status_t)-130)
+
 typedef int32_t psa_handle_t;
 
 typedef struct {

@@ -106,6 +106,17 @@ Sizes and offsets show which variable a command changed, which is the point here
 
    Differences from section 2 as it was planned: the names have underscores, because the formatter puts spaces around a hyphen; the last sequence number is in TF-M's internal trusted storage, so that the demo backend goes on after a restart; and `attack session` is new, since a reader can't type a PSA call. Ten other addresses were read, each on a fresh QEMU, and every one gave a value or a restart. On the kit, where Zephyr gets the fault first, step 6 has to check that the shell comes back.
 5. **`journal`,** with the demo option. *Done when* the view agrees with an independent reader: a script that parses QEMU's flash by the README's formats. A cut at each commit of `vault backend_key` leaves the old state, on both kinds of memory.
+
+   **Done on 2026-12-30**, on QEMU only. The view agrees with the independent reader, `tests/journal_reader.py`, on both kinds of memory, also after checkpoints and restarts: 66 checks on each. A cut of `backend_key`, `lock`, a counter, a signature or a backend's command leaves the old state. A build without the option refuses the two calls, and the option can't be on together with the test calls.
+
+   **The attack** found calls with which the normal world could restart the device. 172 calls of the fuzzer restarted it 120 times. Three things are fixed in `cardlang_partition.c`:
+   - *A call without a request.* The partition asked TF-M for the request all the same. Now it asks only for one that is there.
+   - *The list of applets in a buffer that is too small* made the partition write past it, which TF-M answers with a panic. Now the call is refused.
+   - *A request that is too long* was cut short and served. Now it's refused.
+
+   On the final code, 63,000 calls caused no restart, on flash, on overwrite memory and on a build without the demo calls, and the vault worked afterwards. One call in 16 went to the flash service, and none got through. The port's checks on upstream TF-M pass on both kinds of memory, and so does its test suite.
+
+   Differences from the plan: `cut` takes a number, to cut a later commit; `watch` prints the records before the command's own answer; and the caller names a record by its number in the sector, not by its place in the flash, so that it can't have the bytes in the middle of a record read as one.
 6. **The kit.** The same shell in the NCS build, on UARTE30. Writing it **erases the whole chip, so the user is asked first**. *Done when* the test of step 7 passes on the kit, and the counter survives the cable being pulled while `vault counter run` is running.
 7. **A test,** `tests/tfm_shell.py`: it types the commands and checks the answers, on QEMU or a serial port, and verifies the signatures with `cryptography`. CI runs it on QEMU, in a job of its own. It also checks that a build without the option refuses the two demo calls.
 8. **The browser trial (S6).** Build QEMU for WebAssembly, run the QEMU image from step 4 in a page on this PC, and measure three things: the time to the first prompt, the time of `vault sign`, and the size of the download. *Done when* the numbers are here and S6 is settled. At most two days, and nothing waits for it but the page.

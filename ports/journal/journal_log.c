@@ -33,8 +33,7 @@ static uint32_t sectors_with_tag(const cl_journal *journal, uint32_t tag)
 	return sectors;
 }
 
-/* The set of log sectors that have live records: of what is open, or of commits that aren't in every page yet. */
-static uint32_t sectors_in_use(const cl_journal *journal)
+uint32_t cl_log_sectors_in_use(const cl_journal *journal)
 {
 	uint32_t sectors = 0;
 
@@ -53,7 +52,7 @@ static uint32_t sectors_in_use(const cl_journal *journal)
 
 uint32_t cl_log_count_free(const cl_journal *journal)
 {
-	uint32_t used = sectors_in_use(journal);
+	uint32_t used = cl_log_sectors_in_use(journal);
 	uint32_t count = 0;
 
 	if (journal->current != CL_NO_SECTOR) {
@@ -101,7 +100,7 @@ cl_journal_status cl_log_open_sector(cl_journal *journal, bool *is_open)
 	uint32_t count = journal->layout.log_sectors;
 	uint32_t previous = journal->current;
 	uint32_t start = previous != CL_NO_SECTOR ? previous : journal->last_opened;
-	uint32_t used = sectors_in_use(journal);
+	uint32_t used = cl_log_sectors_in_use(journal);
 
 	if (previous != CL_NO_SECTOR) {
 		used |= cl_log_bit(previous);

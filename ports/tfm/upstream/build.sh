@@ -6,8 +6,8 @@
 #
 # CARDLANG_TFM_IMAGES names the applets built into the partition, images from `clc build --no-debug`.
 # CARDLANG_TFM_BOOT_SESSIONS names those whose sessions the secure side runs, such as device-vault. CARDLANG_TFM_TEST=ON
-# makes a build for the test harness, with calls that a product must not have (ports/tfm/README.md). CARDLANG_TFM_BUILD_TYPE is
-# CMake's build type, Release by default; MinSizeRel makes the smallest firmware. CARDLANG_TFM_OVERWRITE=ON makes the
+# makes a build for the test harness, and CARDLANG_TFM_DEMO=ON one for a demonstration of the storage journal, each with
+# calls that a product must not have (ports/tfm/README.md). CARDLANG_TFM_BUILD_TYPE is CMake's build type, Release by default; MinSizeRel makes the smallest firmware. CARDLANG_TFM_OVERWRITE=ON makes the
 # journal's region act as overwrite memory, as RRAM and MRAM, written in 16-byte lines and never erased.
 #
 # CARDLANG_TFM_PLATFORM chooses the platform: an521, the default, nrf54l15 for Nordic's nRF54L15-DK, or
@@ -88,6 +88,7 @@ cmake -S "$TFM_PATH" -B "$out/spe" -G Ninja \
     -DCARDLANG_TFM_IMAGES="${CARDLANG_TFM_IMAGES:-}" \
     -DCARDLANG_TFM_BOOT_SESSIONS="${CARDLANG_TFM_BOOT_SESSIONS:-}" \
     -DCARDLANG_TFM_TEST="${CARDLANG_TFM_TEST:-OFF}" \
+    -DCARDLANG_TFM_DEMO="${CARDLANG_TFM_DEMO:-OFF}" \
     -DCARDLANG_TFM_OVERWRITE="${CARDLANG_TFM_OVERWRITE:-OFF}" \
     -DCONFIG_TFM_SOURCE_PATH="$TFM_PATH"
 cmake --build "$out/spe" -- install

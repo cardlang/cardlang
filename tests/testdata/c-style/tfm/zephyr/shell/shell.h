@@ -37,5 +37,8 @@ unsigned long shell_strtoul(const char *text, int base, int *error);
 #define SHELL_STATIC_SUBCMD_SET_CREATE(name, ...) static const struct shell_command name[] = {__VA_ARGS__}
 #define SHELL_CMD_REGISTER(name, commands, help, handler)                                                              \
 	const struct shell_command SHELL_COMMAND_##name = SHELL_CMD_ARG(name, commands, help, handler, 0, 0)
+#define SHELL_CMD_ARG_REGISTER(name, commands, help, handler, required, optional)                                      \
+	const struct shell_command SHELL_COMMAND_##name =                                                              \
+		SHELL_CMD_ARG(name, commands, help, handler, required, optional)
 
 #endif

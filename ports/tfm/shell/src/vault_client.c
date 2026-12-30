@@ -84,6 +84,9 @@ static cl_vault_status call_partition(cl_vault *vault, int32_t type, size_t requ
 		return CL_VAULT_NOT_CALLED;
 	}
 	*response_length = output.len;
+	if (vault->on_answer != NULL) {
+		vault->on_answer(vault->on_answer_context);
+	}
 	return CL_VAULT_OK;
 }
 

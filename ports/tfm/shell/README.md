@@ -70,13 +70,53 @@ The hardware blocks the read, TF-M reports it, and the device restarts. Afterwar
 | `rollback <blob>` | Open a blob that an update has retired. This raises its counter, so the blob stays closed | The vault: `RolledBack` |
 | `replay` | Send the backend's last command again | The vault: `Replayed` |
 
+**`journal`** shows how the vault's data is stored, but never the data itself ([below](#watching-the-journal)):
+
+| Command | What it does |
+|---|---|
+| `show [number]` | The sectors of the journal's region, and the last records of the log. With the number of a log sector, all of that sector's records |
+| `watch on`, `watch off` | After each call to the vault, prints the records that the call wrote |
+| `cut [n]` | Cuts the power in the middle of the next commit, or of the n-th |
+
 Zephyr's own `devmem <address>` reads any address too, and `help` lists the rest.
+
+## Watching the journal
+
+The vault's data and its list of keys are in a storage journal in the secure side's flash (`ports/journal/README.md`). A change is first written to a log, as one or more segments. It counts from its commit on, which is a record of its own, or a mark in the segment if there is only one. A checkpoint later moves the changes to the pages, and frees the log's sectors.
+
+Setting the backend's key makes two changes, which must happen together. This cuts the power while their commit is being written:
+
+```text
+vault:~$ journal cut
+Commit 1 from now will be cut: half of its record is written, then the device restarts.
+Now change something, with vault backend_key or vault counter inc 0. After the restart, see journal show.
+This cut is simulated. On a board, pull the cable for a real one.
+vault:~$ vault backend_key
+```
+
+After the restart, the log ends with two segments and half a commit:
+
+```text
+vault:~$ journal show
+...
+  at  288  segment of 4      keys, 40 bytes at 64, commits itself
+  at  352  segment of 5      keys, 8 bytes at 16
+  at  384  segment of 5      data, 1 byte at 1
+  at  408  NOT A VALID RECORD: the log ends here
+  Commit 5 is missing, so its 2 segments don't count: none of them happened.
+```
+
+The vault has no backend key, as before the command, and `vault backend_key` works when it's sent again. In a build for memory like RRAM, the start after the cut writes a stop record over the half commit, and `show` prints that.
+
+These commands need two calls that a product must not have, so they are in the partition only with `CARDLANG_TFM_DEMO` (`ports/tfm/README.md`). Without it, they say so.
 
 ## The sources
 
 - `src/vault_client.c`, with `src/vault_cbor.c`: the vault's client, which builds the requests, calls the partition and reads the answers. It doesn't use the shell, so firmware can use it as an example.
 - `src/backend.c`: the server's side of a signed command.
-- `src/vault_commands.c`, `backend_commands.c`, `tfm_commands.c` and `attack_commands.c`: the commands, and `src/shell_vault.c` what they share.
+- `src/journal_client.c`: the two calls about the journal.
+- `src/vault_commands.c`, `backend_commands.c`, `tfm_commands.c`, `attack_commands.c` and `journal_commands.c`: the commands, and `src/shell_vault.c` what they share.
+- `src/fuzz_commands.c`: malformed calls, for testing ([below](#malformed-calls)).
 - `west.yml`: the workspace's manifest, with the 9 repositories of Zephyr that the build needs.
 
 ## Building
@@ -102,7 +142,13 @@ export PATH=$PATH:$ZEPHYR_SDK_INSTALL_DIR/hosttools/sysroots/x86_64-pokysdk-linu
 ports/tfm/shell/build.sh <build folder>
 ```
 
-The script compiles the vault too. `<build folder>/zephyr/tfm_merged.hex` has the bootloader and both sides.
+The script compiles the vault too. `<build folder>/zephyr/tfm_merged.hex` has the bootloader and both sides. CMake options can follow the build folder:
+
+| Option | What it does |
+|---|---|
+| `-DCARDLANG_TFM_DEMO=OFF` | Leaves out the calls behind the `journal` commands |
+| `-DCARDLANG_TFM_OVERWRITE=ON` | Makes the journal's region act as RRAM and MRAM do |
+| `-DCONFIG_CARDLANG_SHELL_FUZZ=y` | Adds the command `fuzz` |
 
 ## Running
 
@@ -111,3 +157,9 @@ qemu-system-arm -M mps2-an521 -nographic -device loader,file=<build folder>/zeph
 ```
 
 The Tab key completes commands. Ctrl-A, then X, ends QEMU. Its flash is RAM, so each start of QEMU is a new device, while a restart of the device keeps what is stored.
+
+## Malformed calls
+
+`fuzz <first> <count>` sends the partition calls that no honest program makes: wrong types, too many vectors, lengths at the limits, addresses that the caller may not use, and commands to the vault with random bytes in them. Some go to the partition's private flash service, which has to refuse the normal world. After each call, the partition must still answer.
+
+A call follows from its number, so `fuzz 1234 1` sends the same one again. If a call restarts the device, `fuzz <first> <count> v` finds it, because it prints each call before making it. A random command can also be a valid one and change what the vault stores.

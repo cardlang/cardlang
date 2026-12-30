@@ -77,6 +77,60 @@
 /* Answers the partition's stack size, and the most it has used since the start (4 bytes each, little-endian). */
 #define CARDLANG_TFM_STACK     15
 
+/*
+ * In a demo build alone (CARDLANG_TFM_DEMO), for a program that shows how the storage journal works
+ * (ports/journal/README.md). In these two calls, every number is a 32-bit little-endian word.
+ */
+/*
+ * What is in the journal's region, but never the data. Without a request, it answers the region: its first
+ * CARDLANG_TFM_REGION_WORDS words, then the words of each base sector and those of each log sector. With a request of
+ * two words, a log sector's place in the log area and a number n, it answers as many of that sector's records as fit,
+ * from the n-th on, which is 0 for the first. The sector's log is over where the answer has room for more.
+ */
+#define CARDLANG_TFM_JOURNAL 16
+/* A word n: the power is cut in the middle of the n-th commit from now, which leaves half of its record in the flash.
+ * The device then restarts, and the call that commits never returns. */
+#define CARDLANG_TFM_CUT     17
+
+/* The region's words. The kind of memory is as cl_journal.h numbers it: 0 is flash, 1 is overwrite memory. */
+enum {
+	CARDLANG_TFM_REGION_MEMORY_KIND = 0,
+	CARDLANG_TFM_REGION_SECTOR_SIZE,
+	CARDLANG_TFM_REGION_PROGRAM_UNIT,
+	CARDLANG_TFM_REGION_BASE_SECTORS,
+	CARDLANG_TFM_REGION_LOG_SECTORS,
+	/* The sequence number of the next commit. */
+	CARDLANG_TFM_REGION_NEXT_TAG,
+	CARDLANG_TFM_REGION_WORDS
+};
+/* A base sector's words. A spare has only zeros. */
+enum {
+	CARDLANG_TFM_BASE_HAS_PAGE = 0,
+	CARDLANG_TFM_BASE_PAGE,
+	CARDLANG_TFM_BASE_VERSION,
+	/* The highest sequence number of a commit that the page contains. */
+	CARDLANG_TFM_BASE_APPLIED,
+	CARDLANG_TFM_BASE_WORDS
+};
+/* A log sector's words: a state (0 is free, 1 is in use, 2 is the one records are appended to), and its number. */
+enum {
+	CARDLANG_TFM_LOG_STATE = 0,
+	CARDLANG_TFM_LOG_NUMBER,
+	CARDLANG_TFM_LOG_WORDS
+};
+/* A record's words, which are the fields of cl_journal_view_record in ports/journal/journal_view.h. */
+enum {
+	CARDLANG_TFM_RECORD_TYPE = 0,
+	CARDLANG_TFM_RECORD_POSITION,
+	CARDLANG_TFM_RECORD_SIZE,
+	CARDLANG_TFM_RECORD_TAG,
+	CARDLANG_TFM_RECORD_PARTITION,
+	CARDLANG_TFM_RECORD_OFFSET,
+	CARDLANG_TFM_RECORD_LENGTH,
+	CARDLANG_TFM_RECORD_NUMBER,
+	CARDLANG_TFM_RECORD_WORDS
+};
+
 /* The VM's result in out_vec[1]: kind (a cl_result_kind), category, code (2 bytes, little-endian). */
 #define CARDLANG_TFM_RESULT 4u
 

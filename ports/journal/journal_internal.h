@@ -9,7 +9,8 @@
  * - journal_replay.c: reading the log at a start (JNL-22 step 4);
  * - journal_recovery.c: the rest of recovery (JNL-22);
  * - journal_layout.c: what follows from the layout (JNL-29);
- * - cl_journal.c: the functions of cl_journal.h.
+ * - cl_journal.c: the functions of cl_journal.h;
+ * - journal_view.c: what is in the region, for a demonstration (journal_view.h).
  */
 #ifndef CL_JOURNAL_INTERNAL_H
 #define CL_JOURNAL_INTERNAL_H
@@ -231,6 +232,8 @@ typedef struct {
 void cl_log_add_tag(cl_journal *journal, uint32_t log_sector, uint32_t tag);
 /* Forgets a sector's records, so that it's free. */
 void cl_log_release(cl_journal *journal, uint32_t log_sector);
+/* The set of log sectors that have live records: of what is open, or of commits that aren't in every page yet. */
+uint32_t cl_log_sectors_in_use(const cl_journal *journal);
 uint32_t cl_log_count_free(const cl_journal *journal);
 
 /* Closes the current sector, and opens the next free one, if any. */

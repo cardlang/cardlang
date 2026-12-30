@@ -68,7 +68,7 @@ typedef struct {
 	uint32_t region_sectors;
 	/* How many times the journal has been opened. */
 	uint32_t generation;
-	/* The test hook: the commit program to cut the power at (1 = the next), or 0. */
+	/* In a test or a demo build: the commit program to cut the power at (1 = the next), or 0. */
 	uint32_t cut_at_commit;
 	/* The flash stopped: the next call recovers, as the device does when it starts. */
 	bool is_down;

@@ -16,8 +16,12 @@ set(CARDLANG_GENERATED ${CMAKE_BINARY_DIR}/generated/partitions/cardlang)
 set(CARDLANG_TFM_IMAGES "" CACHE STRING "The applets' images built into the CARDLANG partition, separated by ;")
 set(CARDLANG_TFM_BOOT_SESSIONS "" CACHE STRING "The applets whose sessions start with the device, separated by ;")
 option(CARDLANG_TFM_TEST "A build for the test harness, with calls that a product must not have" OFF)
+option(CARDLANG_TFM_DEMO "Calls that show the journal and cut the power at a commit, which a product must not have" OFF)
 option(CARDLANG_TFM_OVERWRITE "The journal's region acts as overwrite memory, as RRAM and MRAM (flash/)" OFF)
 set(CARDLANG_TFM_FLASH_OFFSET "" CACHE STRING "Where the journal's region starts in the flash, if not after the platform's areas")
+if(CARDLANG_TFM_DEMO AND CARDLANG_TFM_TEST)
+    message(FATAL_ERROR "CARDLANG_TFM_DEMO and CARDLANG_TFM_TEST can't be on together: each has its own power cut")
+endif()
 
 # The nRF54L15-DK: less RAM for the secure side, but for a test build, from a region_defs.h that comes before the
 # platform's. TF-M adds the platform's targets after these partitions, so the calls wait for the end of TF-M's
@@ -57,6 +61,8 @@ target_sources(tfm_app_rot_partition_cardlang
         ${CARDLANG_VM_SOURCES}
         ${CARDLANG_JOURNAL_SOURCES}
         $<$<BOOL:${CARDLANG_TFM_TEST}>:${CARDLANG_VM}/test/hal_check.c>
+        $<$<BOOL:${CARDLANG_TFM_DEMO}>:journal_calls.c>
+        $<$<BOOL:${CARDLANG_TFM_DEMO}>:${CARDLANG_JOURNAL}/journal_view.c>
         ${CARDLANG_GENERATED}/auto_generated/intermedia_cardlang_partition.c
 )
 
@@ -82,6 +88,7 @@ target_include_directories(tfm_app_rot_partition_cardlang
 target_compile_definitions(tfm_app_rot_partition_cardlang
     PRIVATE
         $<$<BOOL:${CARDLANG_TFM_TEST}>:CL_TFM_TEST_HOOKS>
+        $<$<BOOL:${CARDLANG_TFM_DEMO}>:CL_TFM_DEMO>
         $<$<BOOL:${CARDLANG_TFM_TEST}>:CL_TEST_CATALOG=1>
         CL_HAL_OP_CTX_SIZE=32u
 )
