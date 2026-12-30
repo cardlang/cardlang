@@ -9,5 +9,6 @@
 
 #define CARDLANG_FLASH_SERVICE_HANDLE ((psa_handle_t)0x40000101)
 #define CARDLANG_SERVICE_HANDLE       ((psa_handle_t)0x40000100)
+#define CARDLANG_SERVICE_SID          0xFFFFF100u
 
 #endif

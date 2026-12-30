@@ -5,12 +5,12 @@
 #include "vault_client.h"
 
 #include <limits.h>
-#include <stddef.h>
 #include <string.h>
 
 #include "psa/client.h"
 #include "psa_manifest/sid.h"
 #include "cardlang_tfm.h"
+#include "vault_cbor.h"
 
 #define TRY(call)                                                                                                      \
 	do {                                                                                                           \
@@ -31,7 +31,8 @@
 #define REQUEST_APPLET        0U
 #define REQUEST_CAPACITY_LOW  1U
 #define REQUEST_CAPACITY_HIGH 2U
-#define REQUEST_HEAD          3U
+#define REQUEST_COMMAND       3U
+#define REQUEST_MAP           4U
 
 /* The raw binding's envelope (BP-53): a category, a two-byte code, then the data. */
 #define ENVELOPE_CATEGORY  0U
@@ -47,119 +48,30 @@ enum {
 
 /* The vault's commands. */
 enum {
-	COMMAND_GET_INFO = 0x01
+	COMMAND_GET_INFO = 0x01,
+	COMMAND_GET_PUBLIC_KEY = 0x02,
+	COMMAND_MAKE_CSR = 0x03,
+	COMMAND_SIGN = 0x04,
+	COMMAND_ATTEST = 0x05,
+	COMMAND_SEAL = 0x10,
+	COMMAND_UNSEAL = 0x11,
+	COMMAND_READ_COUNTER = 0x20,
+	COMMAND_INCREMENT_COUNTER = 0x21,
+	COMMAND_RAISE_COUNTER = 0x22,
+	COMMAND_SET_BACKEND_KEY = 0x30,
+	COMMAND_LOCK = 0x31,
+	COMMAND_VERIFY_COMMAND = 0x32,
+	COMMAND_READ_PCR = 0x40,
+	COMMAND_EXTEND_PCR = 0x41
 };
 
-/* The keys of getInfo's answer. */
-enum {
-	INFO_VERSION = 1,
-	INFO_LOCKED = 2,
-	INFO_SIGNATURE_COUNT = 3,
-	INFO_COUNTER_COUNT = 4,
-	INFO_PCR_COUNT = 5,
-	INFO_ENTRIES = 5
-};
-
-/* CBOR (RFC 8949): the first byte of an item has its major type in the high 3 bits, and a value or its size in the
- * rest. */
-#define CBOR_TYPE_SHIFT    5U
-#define CBOR_VALUE_MASK    0x1FU
-#define CBOR_LARGEST_VALUE 23U
-#define CBOR_ONE_BYTE      24U
-#define CBOR_FOUR_BYTES    26U
-#define CBOR_UNSIGNED      0U
-#define CBOR_TEXT          3U
-#define CBOR_MAP           5U
-#define CBOR_FALSE         0xF4U
-#define CBOR_TRUE          0xF5U
-
-/* What is left to read of an answer. */
-typedef struct {
-	const uint8_t *next;
-	size_t length;
-} cbor_reader;
-
-static cl_vault_status read_byte(cbor_reader *reader, uint8_t *value)
-{
-	if (reader->length == 0U) {
-		return CL_VAULT_BAD_ANSWER;
-	}
-	*value = *reader->next;
-	reader->next++;
-	reader->length--;
-	return CL_VAULT_OK;
-}
-
-/* Reads the head of an item of this major type: a number, or how many entries follow. */
-static cl_vault_status read_head(cbor_reader *reader, uint8_t major_type, uint32_t *value)
-{
-	uint8_t first;
-	size_t extra_bytes;
-
-	TRY(read_byte(reader, &first));
-	if (first >> CBOR_TYPE_SHIFT != major_type) {
-		return CL_VAULT_BAD_ANSWER;
-	}
-
-	*value = first & CBOR_VALUE_MASK;
-	if (*value <= CBOR_LARGEST_VALUE) {
-		return CL_VAULT_OK;
-	}
-	if (*value > CBOR_FOUR_BYTES) {
-		return CL_VAULT_BAD_ANSWER;
-	}
-
-	extra_bytes = (size_t)1 << (*value - CBOR_ONE_BYTE);
-	*value = 0;
-	for (size_t i = 0; i < extra_bytes; i++) {
-		uint8_t byte;
-
-		TRY(read_byte(reader, &byte));
-		*value = (*value << CHAR_BIT) | byte;
-	}
-	return CL_VAULT_OK;
-}
-
-static cl_vault_status expect_number(cbor_reader *reader, uint8_t major_type, uint32_t expected)
-{
-	uint32_t value;
-
-	TRY(read_head(reader, major_type, &value));
-	return value == expected ? CL_VAULT_OK : CL_VAULT_BAD_ANSWER;
-}
-
-static cl_vault_status read_number_at(cbor_reader *reader, uint32_t key, uint32_t *value)
-{
-	TRY(expect_number(reader, CBOR_UNSIGNED, key));
-	return read_head(reader, CBOR_UNSIGNED, value);
-}
-
-static cl_vault_status read_bool_at(cbor_reader *reader, uint32_t key, bool *value)
-{
-	uint8_t byte;
-
-	TRY(expect_number(reader, CBOR_UNSIGNED, key));
-	TRY(read_byte(reader, &byte));
-	*value = byte == CBOR_TRUE;
-	return *value || byte == CBOR_FALSE ? CL_VAULT_OK : CL_VAULT_BAD_ANSWER;
-}
-
-/* Reads a text, and ends it with a 0. A text that doesn't fit is a bad answer. */
-static cl_vault_status read_text_at(cbor_reader *reader, uint32_t key, char *text, size_t size)
-{
-	uint32_t length;
-
-	TRY(expect_number(reader, CBOR_UNSIGNED, key));
-	TRY(read_head(reader, CBOR_TEXT, &length));
-	if (length > reader->length || length >= size) {
-		return CL_VAULT_BAD_ANSWER;
-	}
-	memcpy(text, reader->next, length);
-	text[length] = '\0';
-	reader->next += length;
-	reader->length -= length;
-	return CL_VAULT_OK;
-}
+/* How many entries the maps have that have more than one. */
+#define INFO_ENTRIES          5U
+#define ATTEST_ANSWER_ENTRIES 2U
+#define SEAL_ENTRIES          3U
+#define RAISE_ENTRIES         2U
+#define COMMAND_ENTRIES       3U
+#define EXTEND_ENTRIES        2U
 
 /* Calls the partition with the first bytes of the request buffer. The answer is in the response buffer. */
 static cl_vault_status call_partition(cl_vault *vault, int32_t type, size_t request_length, size_t *response_length)
@@ -175,13 +87,32 @@ static cl_vault_status call_partition(cl_vault *vault, int32_t type, size_t requ
 	return CL_VAULT_OK;
 }
 
-/* A call that runs the vault. The answer's data follows the envelope's head in the response buffer. */
-static cl_vault_status run_vault(cl_vault *vault, int32_t type, size_t request_length, cbor_reader *data)
+/* Starts a request to the vault. Without entries it is the command byte alone. */
+static cl_cbor_writer begin_request(cl_vault *vault, uint8_t command, uint32_t entry_count)
+{
+	uint32_t capacity = (uint32_t)(sizeof vault->response - CARDLANG_TFM_HEADROOM);
+	cl_cbor_writer writer = {&vault->request[REQUEST_MAP], sizeof vault->request - REQUEST_MAP, 0, false};
+
+	vault->request[REQUEST_APPLET] = vault->applet;
+	vault->request[REQUEST_CAPACITY_LOW] = (uint8_t)capacity;
+	vault->request[REQUEST_CAPACITY_HIGH] = (uint8_t)(capacity >> CHAR_BIT);
+	vault->request[REQUEST_COMMAND] = command;
+	if (entry_count > 0U) {
+		cl_cbor_write_map(&writer, entry_count);
+	}
+	return writer;
+}
+
+/* Sends a request, and reads the head of the answer: a map with this many entries, or nothing at all. */
+static cl_vault_status send_request(cl_vault *vault, const cl_cbor_writer *request, uint32_t entry_count,
+				    cl_cbor_reader *answer)
 {
 	size_t length = 0;
 
-	vault->request[REQUEST_APPLET] = vault->applet;
-	TRY(call_partition(vault, type, request_length, &length));
+	if (request->is_full) {
+		return CL_VAULT_TOO_LONG;
+	}
+	TRY(call_partition(vault, CARDLANG_TFM_COMMAND, (size_t)(request->next - vault->request), &length));
 	if (length < ENVELOPE_HEAD) {
 		return CL_VAULT_BAD_ANSWER;
 	}
@@ -195,20 +126,43 @@ static cl_vault_status run_vault(cl_vault *vault, int32_t type, size_t request_l
 		return CL_VAULT_BAD_ANSWER;
 	}
 
-	data->next = &vault->response[ENVELOPE_HEAD];
-	data->length = length - ENVELOPE_HEAD;
+	answer->next = &vault->response[ENVELOPE_HEAD];
+	answer->length = length - ENVELOPE_HEAD;
+	answer->key = 0;
+	return entry_count > 0U ? cl_cbor_read_map(answer, entry_count) : cl_cbor_read_end(answer);
+}
+
+/* Sends a request whose answer is one byte string. */
+static cl_vault_status send_for_bytes(cl_vault *vault, const cl_cbor_writer *request, cl_vault_bytes *data)
+{
+	cl_cbor_reader answer;
+
+	TRY(send_request(vault, request, 1, &answer));
+	TRY(cl_cbor_read_bytes(&answer, data));
+	return cl_cbor_read_end(&answer);
+}
+
+/* Sends a request whose answer is a byte string of a known length, and copies it. */
+static cl_vault_status send_for_copy(cl_vault *vault, const cl_cbor_writer *request, uint8_t *copy, size_t length)
+{
+	cl_vault_bytes data;
+
+	TRY(send_for_bytes(vault, request, &data));
+	if (data.length != length) {
+		return CL_VAULT_BAD_ANSWER;
+	}
+	memcpy(copy, data.data, length);
 	return CL_VAULT_OK;
 }
 
-/* Sends the vault a message that is a command byte alone. */
-static cl_vault_status send_command(cl_vault *vault, uint8_t command, cbor_reader *data)
+/* Sends a request whose answer is one number. */
+static cl_vault_status send_for_number(cl_vault *vault, const cl_cbor_writer *request, uint32_t *value)
 {
-	uint32_t capacity = (uint32_t)(sizeof vault->response - CARDLANG_TFM_HEADROOM);
+	cl_cbor_reader answer;
 
-	vault->request[REQUEST_CAPACITY_LOW] = (uint8_t)capacity;
-	vault->request[REQUEST_CAPACITY_HIGH] = (uint8_t)(capacity >> CHAR_BIT);
-	vault->request[REQUEST_HEAD] = command;
-	return run_vault(vault, CARDLANG_TFM_COMMAND, REQUEST_HEAD + 1U, data);
+	TRY(send_request(vault, request, 1, &answer));
+	TRY(cl_cbor_read_number(&answer, value));
+	return cl_cbor_read_end(&answer);
 }
 
 /* Finds the vault in the partition's applet table by its name, and gives its state there. */
@@ -242,16 +196,170 @@ cl_vault_status cl_vault_open(cl_vault *vault)
 	return state == CARDLANG_TFM_INSTALLED ? CL_VAULT_OK : CL_VAULT_UNAVAILABLE;
 }
 
+const char *cl_vault_error_name(uint16_t error_code)
+{
+	static const char *const names[] = {
+		[CL_VAULT_ERROR_MALFORMED] = "Malformed",
+		[CL_VAULT_ERROR_UNSUPPORTED_COMMAND] = "UnsupportedCommand",
+		[CL_VAULT_ERROR_NOT_PROVISIONED] = "NotProvisioned",
+		[CL_VAULT_ERROR_LOCKED] = "Locked",
+		[CL_VAULT_ERROR_NO_BACKEND_KEY] = "NoBackendKey",
+		[CL_VAULT_ERROR_BAD_COUNTER] = "BadCounter",
+		[CL_VAULT_ERROR_COUNTER_EXHAUSTED] = "CounterExhausted",
+		[CL_VAULT_ERROR_NOT_HIGHER] = "NotHigher",
+		[CL_VAULT_ERROR_BAD_BLOB] = "BadBlob",
+		[CL_VAULT_ERROR_ROLLED_BACK] = "RolledBack",
+		[CL_VAULT_ERROR_BAD_SIGNATURE] = "BadSignature",
+		[CL_VAULT_ERROR_REPLAYED] = "Replayed",
+		[CL_VAULT_ERROR_RESPONSE_TOO_SMALL] = "ResponseTooSmall",
+		[CL_VAULT_ERROR_BAD_PCR] = "BadPcr",
+		[CL_VAULT_ERROR_PCR_MISMATCH] = "PcrMismatch",
+	};
+
+	if (error_code >= sizeof names / sizeof names[0] || names[error_code] == NULL) {
+		return "an unknown error";
+	}
+	return names[error_code];
+}
+
 cl_vault_status cl_vault_get_info(cl_vault *vault, cl_vault_info *info)
 {
-	cbor_reader answer;
+	cl_cbor_reader answer;
+	cl_cbor_writer request = begin_request(vault, COMMAND_GET_INFO, 0);
 
-	TRY(send_command(vault, COMMAND_GET_INFO, &answer));
-	TRY(expect_number(&answer, CBOR_MAP, INFO_ENTRIES));
-	TRY(read_text_at(&answer, INFO_VERSION, info->version, sizeof info->version));
-	TRY(read_bool_at(&answer, INFO_LOCKED, &info->is_locked));
-	TRY(read_number_at(&answer, INFO_SIGNATURE_COUNT, &info->signature_count));
-	TRY(read_number_at(&answer, INFO_COUNTER_COUNT, &info->counter_count));
-	TRY(read_number_at(&answer, INFO_PCR_COUNT, &info->pcr_count));
-	return answer.length == 0U ? CL_VAULT_OK : CL_VAULT_BAD_ANSWER;
+	TRY(send_request(vault, &request, INFO_ENTRIES, &answer));
+	TRY(cl_cbor_read_text(&answer, info->version, sizeof info->version));
+	TRY(cl_cbor_read_bool(&answer, &info->is_locked));
+	TRY(cl_cbor_read_number(&answer, &info->signature_count));
+	TRY(cl_cbor_read_number(&answer, &info->counter_count));
+	TRY(cl_cbor_read_number(&answer, &info->pcr_count));
+	return cl_cbor_read_end(&answer);
+}
+
+cl_vault_status cl_vault_get_public_key(cl_vault *vault, uint8_t point[CL_VAULT_POINT_SIZE])
+{
+	cl_cbor_writer request = begin_request(vault, COMMAND_GET_PUBLIC_KEY, 0);
+
+	return send_for_copy(vault, &request, point, CL_VAULT_POINT_SIZE);
+}
+
+cl_vault_status cl_vault_make_csr(cl_vault *vault, const char *common_name, cl_vault_bytes *csr)
+{
+	cl_cbor_writer request = begin_request(vault, COMMAND_MAKE_CSR, 1);
+
+	cl_cbor_write_text(&request, common_name);
+	return send_for_bytes(vault, &request, csr);
+}
+
+cl_vault_status cl_vault_set_backend_key(cl_vault *vault, const uint8_t point[CL_VAULT_POINT_SIZE])
+{
+	cl_cbor_reader answer;
+	cl_cbor_writer request = begin_request(vault, COMMAND_SET_BACKEND_KEY, 1);
+
+	cl_cbor_write_bytes(&request, point, CL_VAULT_POINT_SIZE);
+	return send_request(vault, &request, 0, &answer);
+}
+
+cl_vault_status cl_vault_lock(cl_vault *vault)
+{
+	cl_cbor_reader answer;
+	cl_cbor_writer request = begin_request(vault, COMMAND_LOCK, 0);
+
+	return send_request(vault, &request, 0, &answer);
+}
+
+cl_vault_status cl_vault_sign(cl_vault *vault, const uint8_t digest[CL_VAULT_DIGEST_SIZE], cl_vault_bytes *signature)
+{
+	cl_cbor_writer request = begin_request(vault, COMMAND_SIGN, 1);
+
+	cl_cbor_write_bytes(&request, digest, CL_VAULT_DIGEST_SIZE);
+	return send_for_bytes(vault, &request, signature);
+}
+
+cl_vault_status cl_vault_attest(cl_vault *vault, const uint8_t *nonce, size_t nonce_length, cl_vault_bytes *signature,
+				uint32_t *signature_count)
+{
+	cl_cbor_reader answer;
+	cl_cbor_writer request = begin_request(vault, COMMAND_ATTEST, 1);
+
+	cl_cbor_write_bytes(&request, nonce, nonce_length);
+	TRY(send_request(vault, &request, ATTEST_ANSWER_ENTRIES, &answer));
+	TRY(cl_cbor_read_bytes(&answer, signature));
+	TRY(cl_cbor_read_number(&answer, signature_count));
+	return cl_cbor_read_end(&answer);
+}
+
+cl_vault_status cl_vault_seal(cl_vault *vault, const uint8_t *data, size_t length, uint32_t counter, uint32_t pcrs,
+			      cl_vault_bytes *blob)
+{
+	cl_cbor_writer request = begin_request(vault, COMMAND_SEAL, SEAL_ENTRIES);
+
+	cl_cbor_write_bytes(&request, data, length);
+	cl_cbor_write_number(&request, counter);
+	cl_cbor_write_number(&request, pcrs);
+	return send_for_bytes(vault, &request, blob);
+}
+
+cl_vault_status cl_vault_unseal(cl_vault *vault, const uint8_t *blob, size_t length, cl_vault_bytes *data)
+{
+	cl_cbor_writer request = begin_request(vault, COMMAND_UNSEAL, 1);
+
+	cl_cbor_write_bytes(&request, blob, length);
+	return send_for_bytes(vault, &request, data);
+}
+
+cl_vault_status cl_vault_read_counter(cl_vault *vault, uint32_t counter, uint32_t *value)
+{
+	cl_cbor_writer request = begin_request(vault, COMMAND_READ_COUNTER, 1);
+
+	cl_cbor_write_number(&request, counter);
+	return send_for_number(vault, &request, value);
+}
+
+cl_vault_status cl_vault_increment_counter(cl_vault *vault, uint32_t counter, uint32_t *value)
+{
+	cl_cbor_writer request = begin_request(vault, COMMAND_INCREMENT_COUNTER, 1);
+
+	cl_cbor_write_number(&request, counter);
+	return send_for_number(vault, &request, value);
+}
+
+cl_vault_status cl_vault_raise_counter(cl_vault *vault, uint32_t counter, uint32_t value)
+{
+	uint32_t new_value;
+	cl_cbor_writer request = begin_request(vault, COMMAND_RAISE_COUNTER, RAISE_ENTRIES);
+
+	cl_cbor_write_number(&request, counter);
+	cl_cbor_write_number(&request, value);
+	TRY(send_for_number(vault, &request, &new_value));
+	return new_value == value ? CL_VAULT_OK : CL_VAULT_BAD_ANSWER;
+}
+
+cl_vault_status cl_vault_verify_command(cl_vault *vault, const cl_vault_command *command,
+					uint8_t digest[CL_VAULT_DIGEST_SIZE])
+{
+	cl_cbor_writer request = begin_request(vault, COMMAND_VERIFY_COMMAND, COMMAND_ENTRIES);
+
+	cl_cbor_write_bytes(&request, command->payload, command->payload_length);
+	cl_cbor_write_number(&request, command->sequence);
+	cl_cbor_write_bytes(&request, command->signature, command->signature_length);
+	return send_for_copy(vault, &request, digest, CL_VAULT_DIGEST_SIZE);
+}
+
+cl_vault_status cl_vault_read_pcr(cl_vault *vault, uint32_t pcr, uint8_t value[CL_VAULT_DIGEST_SIZE])
+{
+	cl_cbor_writer request = begin_request(vault, COMMAND_READ_PCR, 1);
+
+	cl_cbor_write_number(&request, pcr);
+	return send_for_copy(vault, &request, value, CL_VAULT_DIGEST_SIZE);
+}
+
+cl_vault_status cl_vault_extend_pcr(cl_vault *vault, uint32_t pcr, const uint8_t measurement[CL_VAULT_DIGEST_SIZE],
+				    uint8_t value[CL_VAULT_DIGEST_SIZE])
+{
+	cl_cbor_writer request = begin_request(vault, COMMAND_EXTEND_PCR, EXTEND_ENTRIES);
+
+	cl_cbor_write_number(&request, pcr);
+	cl_cbor_write_bytes(&request, measurement, CL_VAULT_DIGEST_SIZE);
+	return send_for_copy(vault, &request, value, CL_VAULT_DIGEST_SIZE);
 }

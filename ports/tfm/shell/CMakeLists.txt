@@ -12,5 +12,20 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/../partition/zephyr.cmake)
 get_filename_component(tfm_config ${CMAKE_CURRENT_SOURCE_DIR}/../include/cardlang_tfm_config.h ABSOLUTE)
 cardlang_zephyr_partition(CONFIG_HEADER ${tfm_config})
 
-target_sources(app PRIVATE src/main.c src/vault_client.c src/vault_commands.c)
+# The version of the TF-M that Zephyr brings, for the shell to show.
+file(STRINGS ${ZEPHYR_TRUSTED_FIRMWARE_M_MODULE_DIR}/cmake/version.cmake tfm_version REGEX "TFM_VERSION_MANUAL")
+string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" tfm_version "${tfm_version}")
+
+target_sources(app PRIVATE
+    src/attack_commands.c
+    src/backend.c
+    src/backend_commands.c
+    src/main.c
+    src/shell_vault.c
+    src/tfm_commands.c
+    src/vault_cbor.c
+    src/vault_client.c
+    src/vault_commands.c
+)
 target_include_directories(app PRIVATE ../include src)
+target_compile_definitions(app PRIVATE CL_SHELL_TFM_VERSION="${tfm_version}")

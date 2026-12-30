@@ -1,6 +1,6 @@
 /*
- * A stand-in for Zephyr's zephyr/kernel.h, so that tests/c_style.py can check ports/tfm/ncs/ without Zephyr: the names it
- * uses, with their types.
+ * A stand-in for Zephyr's zephyr/kernel.h, so that tests/c_style.py can check ports/tfm/ncs/ and ports/tfm/shell/
+ * without Zephyr: the names they use, with their types.
  */
 #ifndef ZEPHYR_KERNEL_H
 #define ZEPHYR_KERNEL_H
@@ -11,7 +11,10 @@ typedef struct {
 	int64_t ticks;
 } k_timeout_t;
 
-#define K_FOREVER ((k_timeout_t){-1})
+#define K_FOREVER      ((k_timeout_t){-1})
+#define K_MSEC(length) ((k_timeout_t){length})
+
+int32_t k_msleep(int32_t length_ms);
 
 struct k_sem {
 	unsigned int count;

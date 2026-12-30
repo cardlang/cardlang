@@ -22,6 +22,8 @@ typedef struct {
 	size_t len;
 } psa_outvec;
 
+uint32_t psa_framework_version(void);
+uint32_t psa_version(uint32_t sid);
 psa_status_t psa_call(psa_handle_t handle, int32_t type, const psa_invec *in_vec, size_t in_len, psa_outvec *out_vec,
 		      size_t out_len);
 

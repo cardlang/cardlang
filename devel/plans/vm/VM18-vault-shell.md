@@ -28,14 +28,14 @@ It runs on two targets: QEMU, for readers without a board, and the nRF54L15 on M
 |---|---|
 | `info`, `pubkey` | The vault's state, and its public key as PEM |
 | `csr <name>` | The certificate request, as PEM |
-| `backend-key`, `lock` | Provisioning. The lock is permanent, so it asks first |
+| `backend_key`, `lock` | Provisioning. The lock is permanent, so it asks first |
 | `sign <text>`, `attest <nonce>` | A signature, with the `openssl` commands that check it on the PC |
 | `seal <name> <text> [counter] [pcrs]`, `unseal <name>` | The shell keeps the blob in normal RAM under its name, and prints it. `unseal` also takes a blob as hex |
 | `counter read`, `inc`, `raise` | The counters |
 | `counter run <n>` | Increments one until a key is pressed, for pulling the cable |
 | `pcr read`, `extend` | The boot measurements |
 
-**`backend`** plays the server. It signs commands for the vault with a published demo key, which `vault backend-key` sets. In a real product that key is never on the device, and the command's help says so.
+**`backend`** plays the server. It signs commands for the vault, with `backend send <text>`, using a published demo key, which `vault backend_key` sets. In a real product that key is never on the device, and the command's help says so.
 
 **`tfm`** shows what the vault stands on: TF-M's version, random bytes, and a key in TF-M's own crypto service that can sign but can't be exported.
 
@@ -51,7 +51,8 @@ It runs on two targets: QEMU, for readers without a board, and the nRF54L15 on M
 | `flip <name> <byte>` | A changed blob is `BadBlob` |
 | `rollback <name>` | Raises the counter, then opens the old blob: `RolledBack` |
 | `replay` | Sends the last backend command again: `Replayed` |
-| `export-key` | Asks TF-M for the vault's key by its number. It must be refused |
+| `export_key` | Asks TF-M for the vault's keys by their numbers, and to sign with them. It must be refused |
+| `session` | Tries every call that could restart the vault's session (S1). The PCRs stay |
 
 At the start, the shell says what it is: a demo, with TF-M's development settings and no secure boot. On QEMU it adds that the keys are not secret, because TF-M's random generator has a fixed seed there. It ends with three commands to try first.
 
@@ -74,7 +75,7 @@ That is a sketch. The numbers and the order come from the real thing.
 - **`journal watch on`** prints the records that each command adds, right after the command. When a checkpoint runs, it prints which pages were rewritten and which sectors came free.
 - **`journal cut`** arms a power cut at the next commit. The partition writes only half of the commit's record, then restarts the chip, and the journal recovers as it would after a real one. The shell reminds the user that this is a simulated cut and that pulling the cable is a real one.
 
-**The best case for the cut is `vault backend-key`.** It replaces a key and changes a variable in one transaction. After a cut, `journal show` lists its segments with no commit, and `vault lock` answers `NoBackendKey`: neither change happened. A counter is one segment that commits itself, so on the nRF54L15 only a stop record is left where it was cut.
+**The best case for the cut is `vault backend_key`.** It replaces a key and changes a variable in one transaction. After a cut, `journal show` lists its segments with no commit, and `vault lock` answers `NoBackendKey`: neither change happened. A counter is one segment that commits itself, so on the nRF54L15 only a stop record is left where it was cut.
 
 **On the secure side,** a build option `CARDLANG_TFM_DEMO` adds two calls, off by default and refused together with `CARDLANG_TFM_TEST`:
 
@@ -100,7 +101,11 @@ Sizes and offsets show which variable a command changed, which is the point here
 
    **Done on 2026-12-29** (V-63). The build names the vault in `CARDLANG_TFM_BOOT_SESSIONS`. `tests/tfm_boot_session.py` extends a PCR, then tries every call that could reset it, alone and in a row: the PCR stays, and only a restart of the device brings it back to zero. It passes on a build without the test calls and on a test build in overwrite mode, and CI runs it. The port's other checks pass as before, on QEMU. A power cut injected into the vault's installation at the start leaves the vault unavailable and the device running. The NCS build compiles with the option, and hasn't run on the kit. Found on the way: Zephyr configures TF-M once per build folder, so it ignored a changed setting. `partition/zephyr.cmake` now makes TF-M configure again.
 4. **`vault`, `backend`, `tfm` and `attack`,** in `ports/tfm/shell/`, in C, following `vm/c-style.md`. The client part, which builds the requests and reads the answers, is separate from the shell's commands, so that firmware can use it as an example. *Done when* every command in section 2 gives its expected answer on QEMU.
-5. **`journal`,** with the demo option. *Done when* the view agrees with an independent reader: a script that parses QEMU's flash by the README's formats. A cut at each commit of `vault backend-key` leaves the old state, on both kinds of memory.
+
+   **Done on 2026-12-29.** A script typed every command of section 2 but `journal` into the shell on QEMU: 78 checks, all as expected. The printed `openssl` commands were run as they are, and accept the signatures, the attestations and the CSR. After the forbidden reads, the vault has the same key, the lock and its counters, and opens a blob from before when it's pasted as hex. A signature takes about 0.15 seconds on QEMU. None of it has run on the kit.
+
+   Differences from section 2 as it was planned: the names have underscores, because the formatter puts spaces around a hyphen; the last sequence number is in TF-M's internal trusted storage, so that the demo backend goes on after a restart; and `attack session` is new, since a reader can't type a PSA call. Ten other addresses were read, each on a fresh QEMU, and every one gave a value or a restart. On the kit, where Zephyr gets the fault first, step 6 has to check that the shell comes back.
+5. **`journal`,** with the demo option. *Done when* the view agrees with an independent reader: a script that parses QEMU's flash by the README's formats. A cut at each commit of `vault backend_key` leaves the old state, on both kinds of memory.
 6. **The kit.** The same shell in the NCS build, on UARTE30. Writing it **erases the whole chip, so the user is asked first**. *Done when* the test of step 7 passes on the kit, and the counter survives the cable being pulled while `vault counter run` is running.
 7. **A test,** `tests/tfm_shell.py`: it types the commands and checks the answers, on QEMU or a serial port, and verifies the signatures with `cryptography`. CI runs it on QEMU, in a job of its own. It also checks that a build without the option refuses the two demo calls.
 8. **The browser trial (S6).** Build QEMU for WebAssembly, run the QEMU image from step 4 in a page on this PC, and measure three things: the time to the first prompt, the time of `vault sign`, and the size of the download. *Done when* the numbers are here and S6 is settled. At most two days, and nothing waits for it but the page.

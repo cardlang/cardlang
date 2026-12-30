@@ -1,0 +1,9 @@
+# The settings of the shell on the device vault.
+
+config CARDLANG_SECURE_ADDRESS
+	hex "An address in the secure side's RAM"
+	default 0x38000000 if BOARD_MPS2
+	help
+	  What the shell's `attack read secure` and `attack pointer` aim at.
+
+source "Kconfig.zephyr"
