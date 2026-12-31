@@ -122,7 +122,9 @@ static void *pick_bad_address(void)
 		CONFIG_CARDLANG_SECURE_ADDRESS - 4U,
 		UINTPTR_MAX,
 		UINTPTR_MAX - 3U,
+#ifdef CONFIG_CARDLANG_SHELL_FUZZ_NO_MEMORY
 		INTPTR_MAX,
+#endif
 	};
 
 	return (void *)addresses[below(ARRAY_SIZE(addresses))];

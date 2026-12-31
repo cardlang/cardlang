@@ -5,6 +5,7 @@
 #ifndef ZEPHYR_KERNEL_H
 #define ZEPHYR_KERNEL_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef struct {
@@ -12,9 +13,11 @@ typedef struct {
 } k_timeout_t;
 
 #define K_FOREVER      ((k_timeout_t){-1})
+#define K_NO_WAIT      ((k_timeout_t){0})
 #define K_MSEC(length) ((k_timeout_t){length})
 
 int32_t k_msleep(int32_t length_ms);
+bool k_is_pre_kernel(void);
 
 struct k_sem {
 	unsigned int count;

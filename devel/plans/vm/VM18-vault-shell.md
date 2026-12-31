@@ -118,6 +118,18 @@ Sizes and offsets show which variable a command changed, which is the point here
 
    Differences from the plan: `cut` takes a number, to cut a later commit; `watch` prints the records before the command's own answer; and the caller names a record by its number in the sector, not by its place in the flash, so that it can't have the bytes in the middle of a record read as one.
 6. **The kit.** The same shell in the NCS build, on UARTE30. Writing it **erases the whole chip, so the user is asked first**. *Done when* the test of step 7 passes on the kit, and the counter survives the cable being pulled while `vault counter run` is running.
+
+   **Done on 2026-12-31.** `CARDLANG_TFM_SHELL=ON` makes `ports/tfm/ncs/build.sh` build the shell, whose TF-M settings are now in a file that the bridge's build shares, `ports/tfm/ncs/tfm.conf`. The secure side uses 67 of its 80 KiB. Step 7's test doesn't exist yet, so the scripts of steps 4 and 5 ran over the serial port instead:
+
+   - every command, with the printed `openssl` commands: 78 checks, all as expected. The shell comes back after a forbidden read, in 0.6 seconds, and names the address;
+   - the journal's view against `tests/journal_reader.py`, with the region read through the debug probe, and a cut of `backend_key`, `lock`, a counter, a signature and a counter's run: 28 checks, all as expected;
+   - 47 resets at random moments of `vault counter run`: the counter had the last value shown or one more;
+   - 5 pulls of the cable during `vault counter run`: the counter never had less than the last value received. It had 3 to 5 more, which are lines lost on the way: the script held back up to 4, and the kit's USB controller sends several at a time;
+   - the port's checks and the test suite on the bridge's test build.
+
+   **The fuzzer restarted the kit,** which it never did on QEMU. The cause is TF-M's port to the chip, which takes an address without memory for the normal world's. Our partition can't see the address, and the normal world may restart this firmware anyway, so `ports/tfm/README.md` documents it and the fuzzer leaves that address out here. Another 14,000 calls then caused no restart.
+
+   **The kit's USB controller loses characters** that follow a pause of 1 to 3 ms, such as a call to the secure side makes: 43 of 60 answers to `vault info` were garbled. A busy wait of the same length does the same, and the controller's source has a receive timeout of 1 ms. On this board the shell now waits 3 ms after each call (`call_pause.c`). None of 340 answers was garbled after that. The test of step 7 has to send whole lines, since single characters sent faster than one every 2 ms get lost too.
 7. **A test,** `tests/tfm_shell.py`: it types the commands and checks the answers, on QEMU or a serial port, and verifies the signatures with `cryptography`. CI runs it on QEMU, in a job of its own. It also checks that a build without the option refuses the two demo calls.
 8. **The browser trial (S6).** Build QEMU for WebAssembly, run the QEMU image from step 4 in a page on this PC, and measure three things: the time to the first prompt, the time of `vault sign`, and the size of the download. *Done when* the numbers are here and S6 is settled. At most two days, and nothing waits for it but the page.
 9. **The reader's way in.** A page in the guide under *Try it*: a tour of about ten commands, first on QEMU, then on the board. A reader should be able to start with one downloaded file and one command, without building anything (S4).

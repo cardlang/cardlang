@@ -35,7 +35,8 @@ enum {
 /* The arguments of a printf that writes an attestation's message: the format, then the nonce in quotes. */
 #define ATTESTATION_SIZE (64U + QUOTED_SIZE(CL_VAULT_MAX_NONCE))
 
-/* How long `counter run` waits for the Enter key after each step. */
+/* How long `counter run` waits after each step, before it looks for the Enter key. Waiting for the key itself could
+ * answer it within a few milliseconds of the last line, which a board's USB bridge may not bear (call_pause.c). */
 #define RUN_PAUSE_MS 10
 
 #define BYTE_MASK    0xFFU
@@ -147,7 +148,7 @@ static int lock_vault(const struct shell *shell, size_t argument_count, char **a
 	}
 
 	shell_print(shell, "This ends the provisioning for good: no new backend key and no CSR.");
-	shell_readline_prompt_set(shell, "Type yes to lock the vault: ");
+	shell_fprintf(shell, SHELL_NORMAL, "Type yes to lock the vault: ");
 	if (shell_readline(shell, answer, sizeof answer, K_FOREVER) < 0 || strcmp((const char *)answer, yes) != 0) {
 		shell_print(shell, "The vault isn't locked.");
 		return 0;
@@ -385,7 +386,9 @@ static int run_counter(const struct shell *shell, size_t argument_count, char **
 	shell_print(shell, "Pull the cable whenever you like. The Enter key stops it.");
 	while (result == 0 && key == -ETIMEDOUT) {
 		result = print_counter(shell, cl_vault_increment_counter(vault, counter, &value), counter, value);
-		key = shell_readline(shell, line, sizeof line, K_MSEC(RUN_PAUSE_MS));
+		/* Only a wake-up ends a sleep early, and nothing wakes this thread. */
+		(void)k_msleep(RUN_PAUSE_MS);
+		key = shell_readline(shell, line, sizeof line, K_NO_WAIT);
 	}
 	return result;
 }

@@ -27,7 +27,6 @@ enum shell_color {
 void shell_fprintf(const struct shell *shell, enum shell_color color, const char *format, ...);
 void shell_print(const struct shell *shell, const char *format, ...);
 void shell_error(const struct shell *shell, const char *format, ...);
-void shell_readline_prompt_set(const struct shell *shell, const char *prompt);
 int shell_readline(const struct shell *shell, uint8_t *line, size_t size, k_timeout_t timeout);
 unsigned long shell_strtoul(const char *text, int base, int *error);
 

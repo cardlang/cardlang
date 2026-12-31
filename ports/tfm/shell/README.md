@@ -1,10 +1,10 @@
 # A shell on the device vault
 
-A Zephyr shell in the normal world, whose commands use the device vault (`examples/device-vault/`) in the CARDLANG partition. It has the same rights as any firmware in the normal world, so what it's refused is what TF-M and the vault protect. It runs on QEMU's MPS2 AN521, with Zephyr v4.5.1 and the TF-M 2.3.1 that Zephyr brings.
+A Zephyr shell in the normal world, whose commands use the device vault (`examples/device-vault/`) in the CARDLANG partition. It has the same rights as any firmware in the normal world, so what it's refused is what TF-M and the vault protect. It runs on QEMU's MPS2 AN521, with Zephyr v4.5.1 and the TF-M 2.3.1 that Zephyr brings, and on Nordic's nRF54L15, with the nRF Connect SDK ([below](#on-the-nrf54l15)).
 
 It's under active development.
 
-**It's a demo.** TF-M's development settings are on: dummy keys, a fixed seed for its random generator, and MCUboot's example signing keys. On QEMU, nothing is secret.
+**It's a demo.** On QEMU nothing is secret, because TF-M's development settings are on: dummy keys, a fixed seed for its random generator, and MCUboot's example signing keys. On the nRF54L15, the chip makes the random numbers and the keys, but there is no secure boot and the debug port is open. So it withstands the firmware in the normal world, not someone who has the board and a debug probe.
 
 ## A first session
 
@@ -54,7 +54,7 @@ The hardware blocks the read, TF-M reports it, and the device restarts. Afterwar
 | `counter read`, `inc`, `raise`, `run` | The eight counters. `run` adds 1 until Enter is pressed |
 | `pcr read`, `extend` | The four PCRs. `extend` measures a text, which stands for a boot stage |
 
-**`backend send <text>`** plays the server: it signs a command for this device, and the vault checks it. Its private key is a published one, from the test vectors of RFC 6979. In a product, the backend's private key is never on the device.
+**`backend send <text>`** plays the server: it signs a command for this device, and the vault checks it. Its private key is a published one, from the test vectors of RFC 6979. In a product, the server keeps its private key to itself, and the device has only the public key.
 
 **`tfm`** uses TF-M directly: `version`, `random [count]`, and `key`, which makes a key that signs but can't be exported.
 
@@ -117,11 +117,13 @@ These commands need two calls that a product must not have, so they are in the p
 - `src/journal_client.c`: the two calls about the journal.
 - `src/vault_commands.c`, `backend_commands.c`, `tfm_commands.c`, `attack_commands.c` and `journal_commands.c`: the commands, and `src/shell_vault.c` what they share.
 - `src/fuzz_commands.c`: malformed calls, for testing ([below](#malformed-calls)).
+- `src/call_pause.c`: a pause after each call to the secure side, which one board's USB bridge needs ([below](#on-the-nrf54l15)).
+- `boards/`: the settings that differ between QEMU and the nRF54L15.
 - `west.yml`: the workspace's manifest, with the 9 repositories of Zephyr that the build needs.
 
 ## Building
 
-On Linux, with CMake, Ninja and Python 3.12 or later. Once, from the repository root, make a workspace, about 1 GB, and its toolchain, the Zephyr SDK 1.0.1:
+This is the build for QEMU. On Linux, with CMake, Ninja and Python 3.12 or later. Once, from the repository root, make a workspace, about 1 GB, and its toolchain, the Zephyr SDK 1.0.1:
 
 ```bash
 mkdir -p <workspace>/manifest && cp ports/tfm/shell/west.yml <workspace>/manifest/ && cd <workspace>
@@ -158,8 +160,42 @@ qemu-system-arm -M mps2-an521 -nographic -device loader,file=<build folder>/zeph
 
 The Tab key completes commands. Ctrl-A, then X, ends QEMU. Its flash is RAM, so each start of QEMU is a new device, while a restart of the device keeps what is stored.
 
+## On the nRF54L15
+
+The board is Makerdiary's Connect Kit. With the NCS workspace and the environment of [its instructions](../boards/nrf54l15-connectkit/README.md#building-with-ncs), from the repository root:
+
+```bash
+CARDLANG_TFM_SHELL=ON ports/tfm/ncs/build.sh <build folder>
+```
+
+This compiles the vault too, and makes a demo build. CMake options can follow the build folder, such as `-DCONFIG_CARDLANG_SHELL_FUZZ=y`. The journal's region is in RRAM.
+
+Writing it **erases the whole chip,** and the vault on it. Then restart the chip, and open its console with any serial terminal at 115200 baud. Here the console is `COM7` and the shell of the kit's own controller `COM8`:
+
+```bash
+uv run python ports/tfm/boards/nrf54l15-connectkit/new_device.py <build folder>
+uv run python ports/tfm/boards/nrf54l15-connectkit/reset.py COM8
+uv run python -m serial.tools.miniterm COM7 115200
+```
+
+What differs from QEMU:
+
+- **The vault stays.** It's still there after a restart or without power, and a locked vault stays locked. Only erasing the chip makes a new one.
+- **A forbidden read** ends in Zephyr's fault handler, which names the address, then restarts the chip:
+  ```text
+  vault:~$ attack read secure
+  Reading 0x20000000. If the hardware blocks it, the device restarts.
+  E: ***** SECURE FAULT *****
+  E:   Address: 0x20000000
+  E:   Attribution unit violation
+  ```
+- **The power can really fail.** Pull the cable during `vault counter run 0`. After the restart, `vault counter read 0` gives the last value shown or a few more, because the last lines are lost on their way to the PC. It never gives less.
+- **Each call to the secure side takes 3 ms longer.** The kit's USB controller can lose characters that follow a pause of 1 to 3 ms in the output, so the shell makes every pause longer (`CONFIG_CARDLANG_SHELL_CALL_PAUSE_MS`). A script should send a whole line at once, not character by character.
+
 ## Malformed calls
 
 `fuzz <first> <count>` sends the partition calls that no honest program makes: wrong types, too many vectors, lengths at the limits, addresses that the caller may not use, and commands to the vault with random bytes in them. Some go to the partition's private flash service, which has to refuse the normal world. After each call, the partition must still answer.
 
 A call follows from its number, so `fuzz 1234 1` sends the same one again. If a call restarts the device, `fuzz <first> <count> v` finds it, because it prints each call before making it. A random command can also be a valid one and change what the vault stores.
+
+On the nRF54L15, the fuzzer leaves out one kind of address, which restarts the chip: one where there is no memory ([why](../README.md#the-service)).

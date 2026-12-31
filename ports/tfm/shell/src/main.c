@@ -11,9 +11,10 @@ int main(void)
 {
 	printk("\nA shell in the normal world of a TrustZone-M device, with CardLang's device vault on the secure "
 	       "side.\n"
-	       "This is a demo: TF-M has its development settings, and there is no secure boot.\n");
+	       "This is a demo: there is no secure boot, and the debug port is open.\n");
 	if (IS_ENABLED(CONFIG_QEMU_TARGET)) {
-		printk("On QEMU nothing is secret, because TF-M's random generator has a fixed seed here.\n");
+		printk("On QEMU nothing is secret: TF-M has its development keys, and a random generator with a fixed "
+		       "seed.\n");
 	}
 	printk("Try: vault info, tfm key, attack read secure. The Tab key lists the commands.\n");
 	if (cl_shell_open_vault() != CL_VAULT_OK) {

@@ -67,4 +67,6 @@ SHELL_STATIC_SUBCMD_SET_CREATE(BACKEND_COMMANDS,
 					     send_text, 2, 0),
 			       SHELL_SUBCMD_SET_END);
 SHELL_CMD_REGISTER(backend, &BACKEND_COMMANDS,
-		   "The server. Its private key is a published demo key: a real one is never on the device", NULL);
+		   "Plays the server, which signs commands for the vault. In a product, the server keeps its "
+		   "private key to itself; this demo key is a published one.",
+		   NULL);
