@@ -160,6 +160,18 @@ qemu-system-arm -M mps2-an521 -nographic -device loader,file=<build folder>/zeph
 
 The Tab key completes commands. Ctrl-A, then X, ends QEMU. Its flash is RAM, so each start of QEMU is a new device, while a restart of the device keeps what is stored.
 
+## Testing
+
+`tests/tfm_shell.py` types the commands and checks the answers. It also checks the signatures, cuts the power in several changes, and compares what `journal` shows with QEMU's flash. With the `cardlang` package installed, from the repository root:
+
+```bash
+uv run python -I tests/tfm_shell.py <build folder>
+```
+
+`--without-demo` is for a build without the demo calls, which has to refuse them. `--fuzz 5000` also sends that many malformed calls ([below](#malformed-calls)), if the build has the fuzzer. The CI workflow `.github/workflows/tfm.yml` builds the shell in three ways and runs the test on each.
+
+The test runs on the nRF54L15 too, with the variables that [the board's instructions](../boards/nrf54l15-connectkit/README.md#writing-it-to-the-kit-and-running-the-checks) set. It **erases the chip** at the start of each part, two or three times in all. A board can't show its flash, so there the comparison is left out.
+
 ## On the nRF54L15
 
 The board is Makerdiary's Connect Kit. With the NCS workspace and the environment of [its instructions](../boards/nrf54l15-connectkit/README.md#building-with-ncs), from the repository root:

@@ -1,6 +1,7 @@
 # Builds Trusted Firmware-M with the CARDLANG partition and the non-secure bridge (ports/tfm/), and calls the partition
 # on QEMU's MPS2 AN521. A push or pull request that touches the VM, the partition or this workflow. It runs twice: with
-# the journal's region as flash, and as overwrite memory, as RRAM and MRAM (CARDLANG_TFM_OVERWRITE).
+# the journal's region as flash, and as overwrite memory, as RRAM and MRAM (CARDLANG_TFM_OVERWRITE). Another job builds the
+# shell on the device vault (ports/tfm/shell/) with Zephyr and its TF-M, and types its commands.
 name: TF-M on QEMU
 
 on:
@@ -12,6 +13,7 @@ on:
       - "examples/**"
       - "language/conformance/**"
       - "tests/tfm_*.py"
+      - "tests/journal_reader.py"
       - ".github/workflows/tfm.yml"
   pull_request:
     paths:
@@ -21,6 +23,7 @@ on:
       - "examples/**"
       - "language/conformance/**"
       - "tests/tfm_*.py"
+      - "tests/journal_reader.py"
       - ".github/workflows/tfm.yml"
   workflow_dispatch:
 
@@ -36,6 +39,10 @@ env:
   # TF-M 2.3.1 refuses Ubuntu 24.04's packaged arm-none-eabi-gcc for a compiler bug, so the build uses Arm's own.
   ARM_GNU_URL: https://developer.arm.com/-/media/Files/downloads/gnu/14.3.rel1/binrel/arm-gnu-toolchain-14.3.rel1-x86_64-arm-none-eabi.tar.xz
   ARM_GNU_SHA256: 8f6903f8ceb084d9227b9ef991490413014d991874a1e34074443c2a72b14dbd
+  # The Zephyr SDK and its toolchain for Arm, which the shell's build uses.
+  ZEPHYR_SDK_URL: https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v1.0.1
+  ZEPHYR_SDK_SHA256: ca9bc0ff66fafca1dac9d592a36d953cf16d096a9d09b1c0357f021cf9f6a7eb
+  ZEPHYR_ARM_SHA256: 21b85981cb5a1818d9bc53d82af80f208946ec038b982ff1907287572ed3a634
 
 jobs:
   qemu:
@@ -123,3 +130,62 @@ jobs:
         run: |
           python3 tests/tfm_restart.py "$RUNNER_TEMP/build" $APPLETS
           python3 tests/tfm_restart.py "$RUNNER_TEMP/build-production" $APPLETS
+
+  shell:
+    name: The shell on the device vault
+    runs-on: ubuntu-24.04
+    env:
+      ZEPHYR_TOOLCHAIN_VARIANT: zephyr
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: Say where Zephyr and its SDK go
+        run: |
+          echo "ZEPHYR_WORKSPACE=$RUNNER_TEMP/zephyr" >> "$GITHUB_ENV"
+          echo "ZEPHYR_SDK_INSTALL_DIR=$RUNNER_TEMP/zephyr-sdk" >> "$GITHUB_ENV"
+      - name: Install Ninja, QEMU and the device tree compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build qemu-system-arm device-tree-compiler
+      - name: Cache the Zephyr SDK
+        id: sdk
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/zephyr-sdk
+          key: zephyr-sdk-${{ env.ZEPHYR_SDK_SHA256 }}-${{ env.ZEPHYR_ARM_SHA256 }}
+      - name: Fetch the Zephyr SDK
+        if: steps.sdk.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/sdk.tar.xz" "$ZEPHYR_SDK_URL/zephyr-sdk-1.0.1_linux-x86_64_minimal.tar.xz"
+          curl -fsSL -o "$RUNNER_TEMP/arm.tar.xz" "$ZEPHYR_SDK_URL/toolchain_gnu_linux-x86_64_arm-zephyr-eabi.tar.xz"
+          echo "$ZEPHYR_SDK_SHA256  $RUNNER_TEMP/sdk.tar.xz" | sha256sum -c -
+          echo "$ZEPHYR_ARM_SHA256  $RUNNER_TEMP/arm.tar.xz" | sha256sum -c -
+          mkdir -p "$ZEPHYR_SDK_INSTALL_DIR/gnu"
+          tar -xf "$RUNNER_TEMP/sdk.tar.xz" -C "$ZEPHYR_SDK_INSTALL_DIR" --strip-components=1
+          tar -xf "$RUNNER_TEMP/arm.tar.xz" -C "$ZEPHYR_SDK_INSTALL_DIR/gnu"
+      - name: Fetch Zephyr and its TF-M
+        run: |
+          uv venv --python 3.12 "$RUNNER_TEMP/zephyr-venv"
+          export VIRTUAL_ENV="$RUNNER_TEMP/zephyr-venv"
+          uv pip install west==1.5.0
+          echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
+          mkdir -p "$ZEPHYR_WORKSPACE/manifest"
+          cp ports/tfm/shell/west.yml "$ZEPHYR_WORKSPACE/manifest/"
+          cd "$ZEPHYR_WORKSPACE"
+          "$VIRTUAL_ENV/bin/west" init -l manifest
+          "$VIRTUAL_ENV/bin/west" update --narrow -o=--depth=1
+          uv pip install -r zephyr/scripts/requirements-base.txt ./modules/tee/tf-m/trusted-firmware-m
+      - name: Build the shell
+        run: ports/tfm/shell/build.sh "$RUNNER_TEMP/shell"
+      - name: Build it with the journal in overwrite memory
+        run: ports/tfm/shell/build.sh "$RUNNER_TEMP/shell-overwrite" -DCARDLANG_TFM_OVERWRITE=ON
+      - name: Build it without the demo calls, and with the fuzzer
+        run: ports/tfm/shell/build.sh "$RUNNER_TEMP/shell-fuzz" -DCARDLANG_TFM_DEMO=OFF -DCONFIG_CARDLANG_SHELL_FUZZ=y
+      - name: Install the cardlang package
+        run: uv sync --locked
+      - name: Type the shell's commands
+        run: |
+          uv run python -I tests/tfm_shell.py "$RUNNER_TEMP/shell"
+          uv run python -I tests/tfm_shell.py "$RUNNER_TEMP/shell-overwrite"
+      - name: Send malformed calls, and check that the demo calls are refused
+        run: uv run python -I tests/tfm_shell.py "$RUNNER_TEMP/shell-fuzz" --without-demo --fuzz 5000
