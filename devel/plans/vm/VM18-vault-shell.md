@@ -159,7 +159,7 @@ Sizes and offsets show which variable a command changed, which is the point here
    Pointers, attacks, the backend and a power cut with the journal behave as on normal QEMU, and OpenSSL accepts a signature made in the browser. **Not tried:** Firefox, Safari, a phone, and the service worker next to the guide's playground. `tests/tfm_shell.py` can't drive the page yet. The trial's files are in `~/qemu-wasm/trial` in WSL, and nothing of them is in the repository.
 9. **The reader's way in.** A page in the guide under *Try it*: a tour of about ten commands, first on QEMU, then on the board. A reader should be able to start with one downloaded file and one command, without building anything (S4).
 
-   **Done on 2026-12-31, but not published.** The page is `guide/docs/vault-shell.md`, "Attack a device vault". Its text is a tour of nine command blocks, each with a button that types them, and the terminal stays in view next to it. The browser goes on from a saved state, and the first prompt took 1.5 s in Chromium on this PC, from a local server.
+   **Done on 2026-12-31, and published.** The page is `guide/docs/vault-shell.md`, "Attack a device vault". Its text is a tour of nine command blocks, each with a button that types them, and the terminal stays in view next to it. The browser goes on from a saved state, and the first prompt took 1.5 s in Chromium on this PC, from a local server.
 
    `ports/tfm/shell/browser/` builds what the page needs. Its script built QEMU from scratch in 6 minutes here. `tests/vault_shell_browser_check.py` goes through the tour in a browser, and then on to the playground, which isn't affected by the headers that QEMU needs. The guide's workflow builds all of it and runs the test in Chromium, Firefox and WebKit.
 
@@ -168,6 +168,8 @@ Sizes and offsets show which variable a command changed, which is the point here
    Publishing the page also publishes a build of QEMU, and the GPL asks for its source to be offered with it. The source is in the GitHub release `qemu-wasm-11.2.0-1`, and the licence texts are next to the page. The two scripts that run in the page with QEMU can also be used under the MIT licence, because Apache 2.0 isn't compatible with GPL version 2.
 
    In the first run on GitHub, the tour passed in all three browsers. WebKit didn't load the guide's search on this page, so the page now has its own copy of that script. GitHub's firmware also printed less than the one on this PC, whose build folder still had older settings from before step 6, with isolation level 1 and not 2. After a build from scratch, all of the shell's tests passed here again. When a build's settings files move, delete the build folder.
+
+   On the published site, the device first didn't start for a reader who came through a link in the guide. The theme then keeps the document of the first page, and the page waited for a service worker of that one. The test had missed it, because the theme only does so for the addresses in the site map, and those were not the test server's. Now they are.
 
    Still open: nobody has tried the page on a phone, only in a window of a phone's size.
 
