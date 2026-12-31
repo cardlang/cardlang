@@ -3,10 +3,11 @@
  * (applets.h), on the HAL of TF-M, behind one service (cardlang_tfm.h).
  *
  * At start it opens the storage journal, with one data partition, one key map and one install record for each applet,
- * loads each applet's image, and resumes those that are installed. Each applet has its own VM context, HAL context,
- * SESSION and STACK areas and operation contexts, taken from one arena, which is as large as the applets built in need
- * (cardlang_applet_sizes.h). They share the partition's C stack and the HAL's memory for inputs and results, since one
- * applet runs at a time.
+ * loads each applet's image, and resumes those that are installed. It also installs the applets marked with
+ * session_at_boot, and starts their sessions, which the normal world can't end or start again. Each applet has its own
+ * VM context, HAL context, SESSION and STACK areas and operation contexts, taken from one arena, which is as large as
+ * the applets built in need (cardlang_applet_sizes.h). They share the partition's C stack and the HAL's memory for
+ * inputs and results, since one applet runs at a time.
  */
 #include <limits.h>
 #include <stddef.h>
@@ -22,6 +23,9 @@
 #include "hal_tfm.h"
 #ifdef CL_TFM_TEST_HOOKS
 #include "hal_check.h"
+#endif
+#ifdef CL_TFM_DEMO
+#include "journal_calls.h"
 #endif
 
 #ifndef CARDLANG_TFM_INSTRUCTIONS
@@ -96,7 +100,7 @@ static uint32_t slot_count;
 static const cardlang_applet *table = CARDLANG_APPLETS;
 #ifdef CL_TFM_TEST_HOOKS
 static _Alignas(IMAGE_ALIGN) uint8_t load_image[LOAD_MAX];
-static cardlang_applet load_entry = {"loaded", load_image, 0, {0}};
+static cardlang_applet load_entry = {"loaded", load_image, 0, {0}, false};
 #endif
 static _Alignas(ARENA_ALIGN) uint8_t arena[ARENA_SIZE];
 static uint32_t arena_used;
@@ -159,6 +163,70 @@ static void resume(uint32_t index)
 		slot->other_data = true;
 	} else if (installed) {
 		(void)cl_vm_resume(&slot->vm);
+	}
+}
+
+/*
+ * Install an applet that isn't installed. The install record comes last, so a power cut before it leaves the applet not
+ * installed, whatever else was stored, and the next install starts over. If the storage doesn't fail, result is
+ * on_install's, and the applet is installed only if that is OK.
+ */
+static cl_status install_slot(applet_slot *slot, const uint8_t identity[CL_TFM_IDENTITY], cl_result *result)
+{
+	cl_status status = cl_tfm_hal_clear(&slot->hal);
+	cl_status cleared;
+
+	if (status != CL_OK) {
+		return status;
+	}
+	*result = cl_vm_install(&slot->vm);
+	if (result->kind == CL_RESULT_NONE) {
+		return CL_FATAL;
+	}
+	if (result->kind == CL_RESULT_OK) {
+		status = cl_tfm_install_write(&slot->hal, identity);
+		if (status == CL_OK) {
+			return CL_OK;
+		}
+		slot->vm.state = CL_STATE_NOT_INSTALLED;
+	}
+	if (status == CL_FATAL) {
+		return CL_FATAL;
+	}
+	/* A failed install leaves nothing (BP-55). */
+	cleared = cl_tfm_hal_clear(&slot->hal);
+	return cleared == CL_FATAL ? CL_FATAL : status;
+}
+
+/* At a start, for an applet with session_at_boot: installs it if it isn't installed, and starts its session. Whether
+ * the applet can be used. */
+static bool start_boot_session(uint32_t index)
+{
+	applet_slot *slot = &slots[index];
+	uint8_t identity[CL_TFM_IDENTITY];
+	cl_result result;
+
+	if (slot->vm.state == CL_STATE_NOT_INSTALLED &&
+	    (!identity_of(index, identity) || install_slot(slot, identity, &result) != CL_OK ||
+	     result.kind != CL_RESULT_OK)) {
+		return false;
+	}
+	/* If on_session_start fails, the VM refuses the applet's commands, until the next start of the device. */
+	return cl_vm_session_start(&slot->vm).kind != CL_RESULT_NONE;
+}
+
+/* The sessions that start with the device. As in the rest of the start, a failure makes applets unavailable, and
+ * doesn't restart the device: it would restart over and over. */
+static void start_boot_sessions(void)
+{
+	for (uint32_t index = 0; index < slot_count; index++) {
+		if (table[index].session_at_boot && slots[index].loaded) {
+			slots[index].loaded = start_boot_session(index);
+			cl_tfm_store_wipe(&store);
+		}
+	}
+	for (uint32_t index = 0; store.is_down && index < slot_count; index++) {
+		slots[index].loaded = false;
 	}
 }
 
@@ -228,6 +296,7 @@ static void start_applets(bool erase)
 	for (uint32_t index = 0; index < slot_count; index++) {
 		load_slot(index);
 	}
+	start_boot_sessions();
 }
 
 /* Fatal failures. */
@@ -323,6 +392,22 @@ static psa_status_t respond(const psa_msg_t *msg, const applet_slot *slot, cl_re
 	return PSA_SUCCESS;
 }
 
+/* Requests. */
+
+/* Reads all of a call's request into the request buffer. A request that doesn't fit is refused, not cut short, and TF-M
+ * is only asked for one that is there. */
+static psa_status_t read_request(const psa_msg_t *msg, uint32_t *length)
+{
+	*length = 0;
+	if (msg->in_size[0] > sizeof request) {
+		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+	if (msg->in_size[0] > 0) {
+		*length = (uint32_t)psa_read(msg->handle, 0, request, sizeof request);
+	}
+	return PSA_SUCCESS;
+}
+
 /* The calls. */
 
 /* The most a ping echoes. */
@@ -331,14 +416,17 @@ static psa_status_t respond(const psa_msg_t *msg, const applet_slot *slot, cl_re
 static psa_status_t ping(const psa_msg_t *msg)
 {
 	uint8_t echo[PING_ECHO];
-	size_t length;
+	size_t length = msg->in_size[0];
 
-	if (msg->out_size[0] < sizeof CARDLANG_TFM_HELLO - 1u + msg->in_size[0] || msg->in_size[0] > sizeof echo) {
+	if (length > sizeof echo || msg->out_size[0] < sizeof CARDLANG_TFM_HELLO - 1u + length) {
 		return PSA_ERROR_BUFFER_TOO_SMALL;
 	}
-	length = psa_read(msg->handle, 0, echo, sizeof echo);
 	psa_write(msg->handle, 0, CARDLANG_TFM_HELLO, sizeof CARDLANG_TFM_HELLO - 1u);
-	psa_write(msg->handle, 0, echo, length);
+	/* As in read_request, nothing is read if nothing was sent. */
+	if (length > 0) {
+		length = psa_read(msg->handle, 0, echo, sizeof echo);
+		psa_write(msg->handle, 0, echo, length);
+	}
 	return PSA_SUCCESS;
 }
 
@@ -397,6 +485,9 @@ static psa_status_t stack_used(const psa_msg_t *msg)
 	uint32_t answer[] = {STACK_SIZE, STACK_SIZE};
 	uint32_t *used = &answer[1];
 
+	if (msg->out_size[0] < sizeof answer) {
+		return PSA_ERROR_BUFFER_TOO_SMALL;
+	}
 	while (*used > 0 && tfm_sp_cardlang_stack[STACK_SIZE - *used] == STACK_FILL) {
 		(*used)--;
 	}
@@ -405,8 +496,20 @@ static psa_status_t stack_used(const psa_msg_t *msg)
 }
 #endif
 
+/* An applet's entry in the list, before its name: its binding, its state, its SHA-256 and the name's length. */
+#define ENTRY_HEAD (2u + SHA256_SIZE + 1u)
+
 static psa_status_t applet_list(const psa_msg_t *msg)
 {
+	size_t size = 0;
+
+	for (uint32_t index = 0; index < slot_count; index++) {
+		size += ENTRY_HEAD + strlen(table[index].name);
+	}
+	/* A psa_write past the caller's buffer would restart the device. */
+	if (msg->out_size[0] < size) {
+		return PSA_ERROR_BUFFER_TOO_SMALL;
+	}
 	for (uint32_t index = 0; index < slot_count; index++) {
 		const cardlang_applet *entry = &table[index];
 		const applet_slot *slot = &slots[index];
@@ -437,8 +540,8 @@ static psa_status_t applet_list(const psa_msg_t *msg)
 
 static psa_status_t load_part(const psa_msg_t *msg)
 {
-	uint32_t length = (uint32_t)psa_read(msg->handle, 0, request, sizeof request);
-	if (length < NUMBER_SIZE) {
+	uint32_t length;
+	if (read_request(msg, &length) != PSA_SUCCESS || length < NUMBER_SIZE) {
 		return PSA_ERROR_INVALID_ARGUMENT;
 	}
 	uint32_t offset = get_le32(request);
@@ -454,10 +557,14 @@ static psa_status_t load_part(const psa_msg_t *msg)
 
 static psa_status_t load_start(const psa_msg_t *msg)
 {
-	uint32_t length = (uint32_t)psa_read(msg->handle, 0, request, sizeof request);
+	uint32_t length;
 
-	if ((length != NUMBER_SIZE && length != NUMBER_SIZE + 1u) || get_le32(request) > LOAD_MAX) {
+	if (read_request(msg, &length) != PSA_SUCCESS || (length != NUMBER_SIZE && length != NUMBER_SIZE + 1u) ||
+	    get_le32(request) > LOAD_MAX) {
 		return PSA_ERROR_INVALID_ARGUMENT;
+	}
+	if (msg->out_size[0] < sizeof slots[0].status) {
+		return PSA_ERROR_BUFFER_TOO_SMALL;
 	}
 	load_entry.size = get_le32(request);
 	table = &load_entry;
@@ -467,8 +574,6 @@ static psa_status_t load_start(const psa_msg_t *msg)
 }
 #endif
 
-/* Install an applet that isn't installed. The install record comes last, so a power cut before it leaves the applet not
- * installed, whatever else was stored, and the next install starts over. */
 static psa_status_t install(const psa_msg_t *msg, applet_slot *slot, uint8_t *data)
 {
 	uint8_t identity[CL_TFM_IDENTITY];
@@ -477,30 +582,17 @@ static psa_status_t install(const psa_msg_t *msg, applet_slot *slot, uint8_t *da
 	if (!identity_of((uint32_t)(slot - slots), identity)) {
 		return PSA_ERROR_GENERIC_ERROR;
 	}
-	if (check(cl_tfm_hal_clear(&slot->hal)) != CL_OK) {
+	if (check(install_slot(slot, identity, &result)) != CL_OK) {
 		return PSA_ERROR_STORAGE_FAILURE;
-	}
-	result = cl_vm_install(&slot->vm);
-	if (result.kind == CL_RESULT_OK) {
-		if (check(cl_tfm_install_write(&slot->hal, identity)) == CL_OK) {
-			return respond(msg, slot, result, data);
-		}
-		slot->vm.state = CL_STATE_NOT_INSTALLED;
-		(void)check(cl_tfm_hal_clear(&slot->hal));
-		return PSA_ERROR_STORAGE_FAILURE;
-	}
-	if (result.kind != CL_RESULT_NONE) {
-		/* A failed install leaves nothing (BP-55). */
-		(void)check(cl_tfm_hal_clear(&slot->hal));
 	}
 	return respond(msg, slot, result, data);
 }
 
-/* A security reset (RTF-9): as a session end, for every applet. */
+/* A security reset (RTF-9): as a session end, for every applet whose session the normal world controls. */
 static psa_status_t reset_all(void)
 {
 	for (uint32_t index = 0; index < slot_count; index++) {
-		if (slots[index].loaded) {
+		if (slots[index].loaded && !table[index].session_at_boot) {
 			cl_vm_security_reset(&slots[index].vm);
 			cl_tfm_store_wipe(&store);
 		}
@@ -544,6 +636,10 @@ static psa_status_t budget_used(const psa_msg_t *msg, const applet_slot *slot)
 {
 	uint8_t bytes[NUMBER_SIZE];
 	uint32_t used = slot->vm.budget_cfg - slot->vm.budget;
+
+	if (msg->out_size[0] < sizeof bytes) {
+		return PSA_ERROR_BUFFER_TOO_SMALL;
+	}
 	bytes[0] = (uint8_t)used;
 	bytes[SECOND] = (uint8_t)(used >> (SECOND * CHAR_BIT));
 	bytes[THIRD] = (uint8_t)(used >> (THIRD * CHAR_BIT));
@@ -574,9 +670,27 @@ static psa_status_t call_test_hook(const psa_msg_t *msg, applet_slot *slot, uint
 }
 #endif
 
+/* Whether a call would install an applet, or start or end its session. */
+static bool is_lifecycle_call(int32_t type)
+{
+	switch (type) {
+	case CARDLANG_TFM_INSTALL:
+	case CARDLANG_TFM_SESSION_START:
+	case CARDLANG_TFM_SESSION_END:
+	case CARDLANG_TFM_DESELECT:
+		return true;
+	default:
+		return false;
+	}
+}
+
 static psa_status_t call_applet(const psa_msg_t *msg, applet_slot *slot, uint32_t length)
 {
 	uint8_t *data = response + ENVELOPE_HEAD;
+
+	if (table[slot - slots].session_at_boot && is_lifecycle_call(msg->type)) {
+		return PSA_ERROR_NOT_PERMITTED;
+	}
 
 	switch (msg->type) {
 	case CARDLANG_TFM_INSTALL:
@@ -608,10 +722,14 @@ static psa_status_t call_applet(const psa_msg_t *msg, applet_slot *slot, uint32_
 /* One call to an applet. What it left in the buffers is gone before another applet runs. */
 static psa_status_t serve_applet(const psa_msg_t *msg)
 {
-	uint32_t length = (uint32_t)psa_read(msg->handle, 0, request, sizeof request);
-	psa_status_t status = PSA_ERROR_DOES_NOT_EXIST;
+	uint32_t length;
+	psa_status_t status = read_request(msg, &length);
 	bool was_down = store.is_down;
 
+	if (status != PSA_SUCCESS) {
+		return status;
+	}
+	status = PSA_ERROR_DOES_NOT_EXIST;
 	if (length >= APPLET_INDEX && request[0] < slot_count && slots[request[0]].loaded) {
 		applet_slot *slot = &slots[request[0]];
 		status = call_applet(msg, slot, length);
@@ -625,6 +743,17 @@ static psa_status_t serve_applet(const psa_msg_t *msg)
 	memset(response, 0, sizeof response);
 	return status;
 }
+
+#ifdef CL_TFM_DEMO
+/* A flash that doesn't answer is as fatal for the journal's view as for an applet. */
+static psa_status_t check_storage(psa_status_t status)
+{
+	if (status == PSA_ERROR_STORAGE_FAILURE) {
+		(void)check(CL_FATAL);
+	}
+	return status;
+}
+#endif
 
 static psa_status_t serve(const psa_msg_t *msg)
 {
@@ -655,6 +784,12 @@ static psa_status_t serve(const psa_msg_t *msg)
 		return load_part(msg);
 	case CARDLANG_TFM_START:
 		return load_start(msg);
+#endif
+#ifdef CL_TFM_DEMO
+	case CARDLANG_TFM_JOURNAL:
+		return check_storage(cl_tfm_show_journal(&store, msg));
+	case CARDLANG_TFM_CUT:
+		return cl_tfm_cut_commit(&store, msg);
 #endif
 	default:
 		return PSA_ERROR_NOT_SUPPORTED;

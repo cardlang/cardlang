@@ -10,20 +10,34 @@ The playground (docs/playground.md) runs the toolchain in the reader's browser. 
 - next to the page, in the built site: toolchain.zip, the toolchain bundle of editors/vscode/bundle.py, laid out
   like the repository; examples.json, those programs and scenarios; and language.json, the word lists of the
   VS Code grammars, which the page's editor colours as the extension does.
+
+The vault's shell (docs/vault-shell.md) runs its firmware in QEMU in the reader's browser. Next to that page go device.js,
+which starts it, and what ports/tfm/shell/browser/README.md builds, from the folder that CARDLANG_GUIDE_SHELL names.
+Without the variable, the site builds all the same, and only the device on that page doesn't start. The page also gets its
+own copy of the theme's search script. It has to come with the headers that sw.js adds, and WebKit asks a service worker
+only for the scripts in its own folder.
 """
 
 import importlib.util
 import json
+import os
 import pathlib
 import re
+import shutil
 import sys
 import zipfile
+
+from mkdocs.exceptions import PluginError
 
 MARKS = {"Does not compile": "cl-fails", "Contains a bug": "cl-buggy"}
 TITLE = re.compile(r'<span class="filename">(' + "|".join(map(re.escape, MARKS)) + r")")
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PLAYGROUND = "playground"
+SHELL = "vault-shell"
+SEARCH_WORKER = re.compile(r'"search": "\.\./assets/javascripts/workers/([^"/]+)"')
+SHELL_FILES = ["qemu-system-arm.js", "qemu-system-arm.wasm", "vault-shell.hex", "state.gz", "start.txt",
+               "licences-qemu.txt", "licences-firmware.txt"]
 WORDS = re.compile(r"^\\b\(\?:([A-Za-z0-9_|]+)\)\\b$")
 FENCE = re.compile(r"\s*(`{3,}|~{3,})")
 
@@ -102,8 +116,27 @@ def grammar_words(path):
     return out
 
 
+def on_post_page(output, page, **kwargs):
+    if page.file.src_uri == f"{SHELL}.md":
+        output, changed = SEARCH_WORKER.subn(r'"search": "\1"', output)
+        if changed != 1:
+            raise PluginError(f"{SHELL}.md: the theme's search script isn't where the hook looks for it")
+    return output
+
+
+def add_shell(site, L):
+    out = site / SHELL
+    for worker in (site / "assets" / "javascripts" / "workers").glob("search.*.js"):
+        shutil.copy(worker, out)
+    shutil.copy(L.tfm / "shell" / "browser" / "device.js", out)
+    if built := os.environ.get("CARDLANG_GUIDE_SHELL"):
+        for name in SHELL_FILES:
+            shutil.copy(pathlib.Path(built) / name, out)
+
+
 def on_post_build(config, **kwargs):
     L = layout.at(ROOT)
+    add_shell(pathlib.Path(config["site_dir"]), L)
     out = pathlib.Path(config["site_dir"]) / PLAYGROUND
     out.mkdir(parents=True, exist_ok=True)
     spec = importlib.util.spec_from_file_location("bundle", L.vscode / "bundle.py")

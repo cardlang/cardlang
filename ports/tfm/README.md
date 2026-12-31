@@ -9,8 +9,10 @@ The C VM as a secure partition of Trusted Firmware-M (TF-M), on Armv8-M with Tru
 - `include/cardlang_tfm.h`: the service's calls and the bridge's frames, shared by both worlds. `include/cardlang_tfm_config.h`: the TF-M options the partition needs, which are room in the internal trusted storage for every applet's persistent keys, and a smaller heap for the crypto library.
 - `bridge/`: the non-secure side's bridge, `bridge.c`. It reads request frames from the UART, makes each a call to the partition, and writes back the response. Each build gives it a UART.
 - `upstream/`: the build with upstream TF-M 2.3.1, for QEMU and the nRF54L15. `build.sh` builds both images. In `ns/` is the non-secure one, TF-M's bare test application (`app_broker`, from tf-m-tests) with the bridge as its thread, over the platform's CMSIS driver (`uart_cmsis.c`). `patches/` has fixes to TF-M, which `build.sh` applies to the checkout, `nrf54l15dk/` what TF-M's nRF54L15 target lacks, and `nrf54l15-connectkit/` the Connect Kit's UART pins.
-- `ncs/`: the build with the nRF Connect SDK (NCS) v3.4.3, for Nordic's nRF54L15, with the crypto service on the chip's CRACEN accelerator. The non-secure image is a Zephyr application. NCS is fetched, never part of this repository, and its licence allows its use on Nordic's chips only.
-- `boards/`: the instructions and the scripts for each board, which serve both builds.
+- `ncs/`: the build with the nRF Connect SDK (NCS) v3.4.3, for Nordic's nRF54L15, with the crypto service on the chip's CRACEN accelerator. The non-secure image is a Zephyr application: the bridge, or the shell of `shell/`. NCS is fetched, never part of this repository, and its licence allows its use on Nordic's chips only.
+- `shell/`: a Zephyr shell in the normal world that uses the device vault, on QEMU and on the nRF54L15 ([its README](shell/README.md)). It's a demo, built with Zephyr's own TF-M 2.3.1 for QEMU and with NCS for the nRF54L15.
+- `partition/zephyr.cmake`: adds the partitions to the TF-M that a Zephyr application builds, for `ncs/` and `shell/`.
+- `boards/`: the instructions and the scripts for each board, which serve the builds in `upstream/` and `ncs/`.
 - `src/cardlang/harness/tfm_bridge.py`: the host side. It starts QEMU, or restarts a board, and exchanges frames with the bridge.
 
 ## Building
@@ -32,9 +34,11 @@ export CARDLANG_TFM_IMAGES=$(python3 tests/tfm_applets.py images <images folder>
 TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> ports/tfm/upstream/build.sh <build folder>
 ```
 
-`CARDLANG_TFM_IMAGES` names the applets built into the partition, as paths to their images separated by semicolons. Without it, the partition has none. The images must have no debug information, as `clc build --no-debug` makes them, and the build refuses one that has. `CARDLANG_TFM_BUILD_TYPE=MinSizeRel` makes the smallest firmware; the default is `Release`. Whatever the type, the script makes a panic in TF-M restart the device instead of halting it (`CONFIG_TFM_HALT_ON_CORE_PANIC`). On another board, keep it that way.
+`CARDLANG_TFM_IMAGES` names the applets built into the partition, as paths to their images separated by semicolons. Without it, the partition has none. `CARDLANG_TFM_BOOT_SESSIONS` names those whose sessions the secure side runs ([below](#the-service)), and by default there are none. The images must have no debug information, as `clc build --no-debug` makes them, and the build refuses one that has. `CARDLANG_TFM_BUILD_TYPE=MinSizeRel` makes the smallest firmware; the default is `Release`. Whatever the type, the script makes a panic in TF-M restart the device instead of halting it (`CONFIG_TFM_HALT_ON_CORE_PANIC`). On another board, keep it that way.
 
 `CARDLANG_TFM_OVERWRITE=ON` makes the journal's region act as overwrite memory, as RRAM and MRAM are (`ports/journal/README.md` JNL-31): written in 16-byte lines, over whatever is there, and never erased. The journal then runs in its overwrite mode. AN521's flash on QEMU is RAM, and its driver writes over anything, so this is how that mode is checked on TF-M; CI runs every check in both modes. On a board, the mode follows its memory, and the flash service needs that memory's own program and read paths.
+
+The first build downloads what TF-M's own build fetches: MCUboot, TF-PSA-Crypto, QCBOR, t_cose and CMSIS. The images end up in `<build folder>/spe/bin/bl2.axf`, which is MCUboot, and `<build folder>/ns/bin/tfm_s_ns_signed.bin`, the signed secure and non-secure images.
 
 ### The test build
 
@@ -45,9 +49,16 @@ TFM_PATH=<trusted-firmware-m> TFM_TESTS_PATH=<tf-m-tests> ports/tfm/upstream/bui
 - **the HAL check,** which erases the storage, and calls that read the instructions and the stack used;
 - **the test-only catalog** (`card.test.*`, V-33), which the corpus uses.
 
-The build without it isn't a product yet either. TF-M's development defaults are on: dummy provisioning, a fixed seed for its random generator, and MCUboot's example signing keys.
+### The demo build
 
-The first build downloads what TF-M's own build fetches: MCUboot, TF-PSA-Crypto, QCBOR, t_cose and CMSIS. The images end up in `<build folder>/spe/bin/bl2.axf`, which is MCUboot, and `<build folder>/ns/bin/tfm_s_ns_signed.bin`, the signed secure and non-secure images.
+`CARDLANG_TFM_DEMO=ON` adds two calls for showing the storage journal, which the shell uses ([its README](shell/README.md)). It's off by default, a product must not have it, and it can't be on together with `CARDLANG_TFM_TEST`. The calls are:
+
+- **what is in the journal's region:** its sectors, and the records of its log, with their places and lengths. The answer is made from those numbers alone and has no stored data. It does show when the applets store something, and how much;
+- **a power cut in the middle of a commit:** half of the commit's record is written, then the device restarts. Any firmware in the normal world could use it to restart the device at a chosen commit.
+
+### Before a product
+
+The build without either isn't a product yet. TF-M's development defaults are on: dummy provisioning, a fixed seed for its random generator, and MCUboot's example signing keys.
 
 ## Running
 
@@ -65,6 +76,12 @@ Both builds have the check of restarts, again with the same projects, the device
 
 ```bash
 python3 tests/tfm_restart.py <build folder> examples/device-vault examples/piv
+```
+
+A build with `CARDLANG_TFM_BOOT_SESSIONS=device-vault` and two applets has a check that the normal world can't reset the vault's PCRs:
+
+```bash
+python3 tests/tfm_boot_session.py <build folder> examples/device-vault examples/piv
 ```
 
 The other checks need a test build. With the C VM built for the host (`ports/host/README.md`), the HAL check compares the HAL on TF-M with the host HAL:
@@ -98,11 +115,14 @@ The CI workflow `.github/workflows/tfm.yml` makes both builds, with the device v
 Each call is a `psa_call` whose type names the operation (`include/cardlang_tfm.h`): install, session start and end, command, select and deselect, each for the applet its request starts with, and a security reset for all of them. `on_install`, `on_session_start` and the others run as `vm/c/include/cl_vm.h` describes.
 
 - **The response** is the binding's: for an applet with the raw binding, the envelope of BP-53; for ISO 7816, the data and the status word (BP-51).
+- **A malformed call** is refused with an error, and doesn't restart the device, with one exception below. That covers a request that is too long, an answer that doesn't fit the caller's buffer, an unknown type, and addresses the caller may not use, which TF-M checks. The shell's `fuzz` command tests it ([its README](shell/README.md#malformed-calls)).
+- **The exception is an address without memory on the nRF54L15.** TF-M's port to this chip counts almost every address above the normal world's RAM as the normal world's. So an address where there is no memory passes TF-M's check, and the chip restarts when TF-M reads or writes there. The partition never sees the address, so it can't refuse the call. Nothing secure can be read or changed that way: secure addresses are refused as on QEMU. The normal world gains no new power either, since with NCS it may restart the chip at any time.
 - **A second output,** for the test harness, gives the VM's result: its kind, category and code, such as the kind of a trap, which the envelope doesn't show.
 - **Each applet** has its own VM and HAL contexts, storage and keys (HAL-5), and its SESSION, STACK and operation areas in one arena. The build makes the arena as large as the applets built in need, from their images' headers. The VM's C stack and the HAL's memory for inputs and results are shared, since one applet runs at a time.
 - **Installing** gives the applet a new, zeroed partition with no keys, runs `on_install`, and then writes the applet's *install record*, in one atomic update. If the power goes before that, the applet isn't installed, and the next install starts over. An applet that is installed stays as it is, and the call fails with `PSA_ERROR_ALREADY_EXISTS`. Nothing removes an applet's data from a device.
 - **At a start,** an applet with an install record is resumed: it's installed, with its data and keys, and has no session (VEX-43). The record holds a SHA-256 of the applet's name and its storage fingerprint (IMG-14). So a new version of an applet in new firmware takes over the data if it stores the same data, and otherwise it isn't available and the data stays. The name keeps one applet from taking over the data of another. It's the image's file name, so it must stay the same from one firmware to the next.
-- **A security reset** ends every applet's session, and keeps what is persistent (RTF-9). The normal world asks for it with a call, and nothing restarts.
+- **Sessions the secure side runs:** `CARDLANG_TFM_BOOT_SESSIONS` names applets, by their images' file names without the extension, whose sessions follow the device's starts. The partition installs such an applet at the first start and starts its session at every start, before it serves any call. The normal world can then only send it commands: installing it, starting or ending its session, and deselecting it fail with `PSA_ERROR_NOT_PERMITTED`, and a security reset leaves its session as it is. An applet whose session state records what booted needs this, such as the device vault with its PCRs, or a compromised normal world could start a new session and measure a good boot again. If installing it or starting its session fails, the applet can't be used until the next start.
+- **A security reset** ends every other applet's session, and keeps what is persistent (RTF-9). The normal world asks for it with a call, and nothing restarts.
 - **A fatal failure restarts the whole chip,** through `psa_panic()`. It's one after which the VM can't say what was stored, such as a flash that doesn't answer, and a memory error in this partition could be behind it. The restart clears every volatile state there is, in this partition, in the crypto service and in the normal world, and the journal recovers at the start (JNL-22). The call never returns, so a caller must be ready to start again in the middle of one, and ask for the applets' states. A failure during the start itself doesn't restart the chip. The applets it concerns aren't available.
 - **After each call to an applet,** the partition wipes the request and response buffers, and the HAL's memory for inputs and results.
 - **The list of applets** gives each one's state: not installed, installed, or not available, because the data isn't its own or because it couldn't be loaded.

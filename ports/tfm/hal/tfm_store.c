@@ -8,6 +8,9 @@
 #include "psa/client.h"
 #include "psa_manifest/sid.h"
 #include "tfm_internal.h"
+#ifdef CL_TFM_DEMO
+#include "psa/service.h"
+#endif
 
 /* The journal's records that commit (JNL-9): a commit record, or a segment with its commit bit. */
 #define COMMIT_RECORD     0xC0u
@@ -70,29 +73,61 @@ static int flash_read(void *context, uint32_t address, uint8_t *destination, uin
 	return status == PSA_SUCCESS ? 0 : 1;
 }
 
+static int send_program(uint32_t address, const uint8_t *source, uint32_t length)
+{
+	uint8_t request[FLASH_ADDRESS_REQUEST];
+	cl_tfm_put_le32(request, address);
+	psa_invec request_vectors[PROGRAM_VECTORS] = {{request, sizeof request}, {source, length}};
+	psa_status_t status = psa_call(CARDLANG_FLASH_SERVICE_HANDLE, CARDLANG_FLASH_PROGRAM, request_vectors,
+				       PROGRAM_VECTORS, NULL, 0);
+	return status == PSA_SUCCESS ? 0 : 1;
+}
+
+#ifdef CL_TFM_DEMO
+/* A cut lets a program's first half through: its length divided by this. */
+#define CUT_DIVISOR 2u
+
+/* What a power cut in the middle of a program can leave: the first half of the bytes, and behind them what was there
+ * before. The device then restarts, whatever these calls of the flash return, since nothing goes on after a cut. */
+static _Noreturn void cut_program(cl_tfm_store *store, uint32_t address, const uint8_t *source, uint32_t length)
+{
+	static uint8_t unit[CL_JOURNAL_MAX_UNIT];
+	uint32_t unit_size = store->flash.program_unit;
+	uint32_t half = length / CUT_DIVISOR;
+	uint32_t whole_units = half / unit_size * unit_size;
+
+	if (whole_units > 0) {
+		(void)send_program(address, source, whole_units);
+	}
+	if (half > whole_units && flash_read(store, address + whole_units, unit, unit_size) == 0) {
+		memcpy(unit, source + whole_units, half - whole_units);
+		(void)send_program(address + whole_units, unit, unit_size);
+	}
+	psa_panic();
+}
+#endif
+
 /*
- * A commit program is a commit record or a self-committing segment (JNL-9): the test hook cuts the power there,
- * before any of it reaches the flash, as the host HAL does.
+ * A commit program is a commit record or a self-committing segment (JNL-9). The test hook cuts the power there, before
+ * any of it reaches the flash, as the host HAL does. A demo build cuts it halfway, and restarts the device.
  */
 static int flash_program(void *context, uint32_t address, const uint8_t *source, uint32_t length)
 {
 	cl_tfm_store *store = (cl_tfm_store *)context;
-	uint8_t request[FLASH_ADDRESS_REQUEST];
 	bool commits =
 		length >= RECORD_HEAD_BYTES &&
 		(source[0] == COMMIT_RECORD || (source[0] == SEGMENT_RECORD && (source[1] & SEGMENT_COMMITS) != 0));
 	if (commits && store->cut_at_commit != 0) {
 		store->cut_at_commit--;
 		if (store->cut_at_commit == 0) {
+#ifdef CL_TFM_DEMO
+			cut_program(store, address, source, length);
+#endif
 			store->is_down = true;
 			return 1;
 		}
 	}
-	cl_tfm_put_le32(request, address);
-	psa_invec request_vectors[PROGRAM_VECTORS] = {{request, sizeof request}, {source, length}};
-	psa_status_t status = psa_call(CARDLANG_FLASH_SERVICE_HANDLE, CARDLANG_FLASH_PROGRAM, request_vectors,
-				       PROGRAM_VECTORS, NULL, 0);
-	return status == PSA_SUCCESS ? 0 : 1;
+	return send_program(address, source, length);
 }
 
 static int flash_erase(void *context, uint32_t sector)

@@ -85,7 +85,8 @@ def compile_flags(path=None):
     if path is not None and L.tfm in pathlib.Path(path).resolve().parents:
         include = [L.vm_c / "include", L.vm_c / "test", L.journal]
         include += [L.tfm / d for d in ("include", "hal", "partition", "bridge")] + [SAMPLES / "tfm"]
-        flags.append("-DCL_TFM_TEST_HOOKS=1")
+        flags += ["-DCL_TFM_TEST_HOOKS=1", "-DCL_TFM_DEMO=1", "-DCONFIG_CARDLANG_SECURE_ADDRESS=0x38000000",
+                  "-DCONFIG_CARDLANG_SHELL_CALL_PAUSE_MS=3", '-DCL_SHELL_TFM_VERSION="2.3.1"']
     else:
         flags.append("-DCL_TEST_CATALOG=1")
     return [*flags, *(f"-I{d}" for d in include), "-isystem", str(mbedtls())]

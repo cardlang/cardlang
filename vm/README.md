@@ -32,7 +32,7 @@ The VM is a library (V-6): the platform calls it through `cl_vm.h` and it calls 
 
 | Document | Content | Status |
 |---|---|---|
-| `decisions.md` | The decision register (V-n) | V-1 to V-62 |
+| `decisions.md` | The decision register (V-n) | V-1 to V-63 |
 | `execution-model.md` | Values, memory regions, views, frames, calls, outcomes, traps, the VM context (`VEX-n`); what the HAL must provide | VEX-1 to VEX-50 |
 | `hal.md` | The HAL interface (`HAL-n`): storage, keys, all cryptography, randomness, test hooks; the catalog map. Declarations in `c/include/cl_hal.h` and `cl_hal_test.h` | HAL-1 to HAL-31 |
 | `bytecode.md` | The instruction set, its encoding, the calling convention and the native numbers (`BC-n`); compiled examples | version 1: BC-1 to BC-40 (living until a public release, V-51) |

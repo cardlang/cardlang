@@ -1,6 +1,7 @@
 # Builds Trusted Firmware-M with the CARDLANG partition and the non-secure bridge (ports/tfm/), and calls the partition
 # on QEMU's MPS2 AN521. A push or pull request that touches the VM, the partition or this workflow. It runs twice: with
-# the journal's region as flash, and as overwrite memory, as RRAM and MRAM (CARDLANG_TFM_OVERWRITE).
+# the journal's region as flash, and as overwrite memory, as RRAM and MRAM (CARDLANG_TFM_OVERWRITE). Another job builds the
+# shell on the device vault (ports/tfm/shell/) with Zephyr and its TF-M, and types its commands.
 name: TF-M on QEMU
 
 on:
@@ -12,6 +13,8 @@ on:
       - "examples/**"
       - "language/conformance/**"
       - "tests/tfm_*.py"
+      - "tests/journal_reader.py"
+      - ".github/actions/zephyr/**"
       - ".github/workflows/tfm.yml"
   pull_request:
     paths:
@@ -21,6 +24,8 @@ on:
       - "examples/**"
       - "language/conformance/**"
       - "tests/tfm_*.py"
+      - "tests/journal_reader.py"
+      - ".github/actions/zephyr/**"
       - ".github/workflows/tfm.yml"
   workflow_dispatch:
 
@@ -98,6 +103,13 @@ jobs:
         run: CARDLANG_TFM_TEST=ON ports/tfm/upstream/build.sh "$RUNNER_TEMP/build"
       - name: Build without the test calls
         run: CARDLANG_TFM_BUILD_TYPE=MinSizeRel ports/tfm/upstream/build.sh "$RUNNER_TEMP/build-production"
+      - name: Build with the vault's session run by the secure side
+        run: |
+          images=$(python3 tests/tfm_applets.py images "$RUNNER_TEMP/images-boot" examples/device-vault examples/piv)
+          CARDLANG_TFM_IMAGES="$images" CARDLANG_TFM_BOOT_SESSIONS=device-vault CARDLANG_TFM_BUILD_TYPE=MinSizeRel \
+            ports/tfm/upstream/build.sh "$RUNNER_TEMP/build-boot"
+      - name: Try to reset the vault from the normal world
+        run: python3 tests/tfm_boot_session.py "$RUNNER_TEMP/build-boot" examples/device-vault examples/piv
       - name: Call the partition on QEMU
         run: python3 tests/tfm_hello.py "$RUNNER_TEMP/build"
       - name: Compare the HAL on TF-M with the host HAL
@@ -116,3 +128,25 @@ jobs:
         run: |
           python3 tests/tfm_restart.py "$RUNNER_TEMP/build" $APPLETS
           python3 tests/tfm_restart.py "$RUNNER_TEMP/build-production" $APPLETS
+
+  shell:
+    name: The shell on the device vault
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: ./.github/actions/zephyr
+      - name: Build the shell
+        run: ports/tfm/shell/build.sh "$RUNNER_TEMP/shell"
+      - name: Build it with the journal in overwrite memory
+        run: ports/tfm/shell/build.sh "$RUNNER_TEMP/shell-overwrite" -DCARDLANG_TFM_OVERWRITE=ON
+      - name: Build it without the demo calls, and with the fuzzer
+        run: ports/tfm/shell/build.sh "$RUNNER_TEMP/shell-fuzz" -DCARDLANG_TFM_DEMO=OFF -DCONFIG_CARDLANG_SHELL_FUZZ=y
+      - name: Install the cardlang package
+        run: uv sync --locked
+      - name: Type the shell's commands
+        run: |
+          uv run python -I tests/tfm_shell.py "$RUNNER_TEMP/shell"
+          uv run python -I tests/tfm_shell.py "$RUNNER_TEMP/shell-overwrite"
+      - name: Send malformed calls, and check that the demo calls are refused
+        run: uv run python -I tests/tfm_shell.py "$RUNNER_TEMP/shell-fuzz" --without-demo --fuzz 5000

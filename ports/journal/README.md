@@ -753,6 +753,8 @@ The module is this folder, in C11 like the VM, with no heap and no global state.
 | `journal_recovery.c` | Recovery: what is in the region, and which copy of each page counts |
 | `journal_replay.c` | Reading the log at a start |
 
+`journal_view.c`, with `journal_view.h`, isn't in that list. It's for tools that show the journal: it reads the sectors' states and the log's records, without their data, and changes nothing. A build that wants it adds it. `tests/journal_reader.py` reads the same from a dump of the flash, and shares no code with it.
+
 Every table has a fixed maximum, which a build may lower. In outline:
 
 ```c

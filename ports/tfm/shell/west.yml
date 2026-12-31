@@ -1,0 +1,22 @@
+# The parts of Zephyr v4.5.1 that ports/tfm/shell/ needs: 9 repositories, without the chip vendors' HALs and the rest.
+# Zephyr v4.5.1 carries TF-M 2.3.1. A west manifest: README.md says how to make a workspace from it.
+manifest:
+  remotes:
+    - name: zephyrproject
+      url-base: https://github.com/zephyrproject-rtos
+  projects:
+    - name: zephyr
+      remote: zephyrproject
+      revision: v4.5.1
+      import:
+        name-allowlist:
+          - trusted-firmware-m
+          - tf-m-tests
+          - mbedtls
+          - tf-psa-crypto
+          - tf-psa-crypto-drivers
+          - mcuboot
+          - cmsis
+          - cmsis_6
+  self:
+    path: manifest

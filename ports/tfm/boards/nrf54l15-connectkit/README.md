@@ -48,6 +48,8 @@ export CARDLANG_TFM_IMAGES=$(python3 tests/tfm_applets.py images <images folder>
 CARDLANG_TFM_TEST=ON ports/tfm/ncs/build.sh <build folder>
 ```
 
+With `CARDLANG_TFM_SHELL=ON`, the same script builds the shell on the device vault instead, to try by hand ([its README](../../shell/README.md#on-the-nrf54l15)).
+
 The firmware is `<build folder>/zephyr/tfm_merged.hex`, both sides in one file. At its first start, NCS writes random filler to two reserved slots of the chip's key store (KMU).
 
 ## Writing it to the kit, and running the checks
