@@ -272,7 +272,7 @@ def provision(checks, device):
     key = pem_in(checks.answer(device, "vault pubkey", "BEGIN PUBLIC KEY"))
     check_request(checks, checks.answer(device, "vault csr sensor-17", "BEGIN CERTIFICATE REQUEST"), key)
     checks("no lock without a backend key", "NoBackendKey" in (text := lock_vault(device)), text)
-    checks.answer(device, "vault backend_key", "now accepts")
+    checks.answer(device, "vault backend_key", "now knows the backend.s key")
     checks("no lock without a yes", "isn't locked" in (text := lock_vault(device, "no")), text)
     checks("the lock", "locked and in use" in (text := lock_vault(device)), text)
     checks.answer(device, "vault csr late", "Locked")
@@ -499,7 +499,7 @@ def check_journal(checks, device):
     view.cut("vault backend_key")
     checks.answer(device, "journal show", "is missing, so its 2 segments don't count")
     checks("the vault has no backend key then", "NoBackendKey" in (text := lock_vault(device)), text)
-    checks.answer(device, "vault backend_key", "now accepts")
+    checks.answer(device, "vault backend_key", "now knows the backend.s key")
     view.cut("vault lock", asks=True)
     checks.answer(device, "vault info", r"^phase +provisioning$")
     checks("the lock works then", "locked and in use" in (text := lock_vault(device)), text)
@@ -528,7 +528,7 @@ def check_no_journal(checks, device):
     """A build without the demo calls: nothing shows the journal or cuts the power."""
     for line in ("journal show", "journal watch on", "journal cut"):
         checks.answer(device, line, "built without CARDLANG_TFM_DEMO")
-    checks.answer(device, "vault backend_key", "now accepts")
+    checks.answer(device, "vault backend_key", "now knows the backend.s key")
     checks("the lock", "locked and in use" in (text := lock_vault(device)), text)
 
 

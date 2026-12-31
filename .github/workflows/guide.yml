@@ -4,6 +4,9 @@
 #   its playground runs (src/, and the files editors/vscode/bundle.py carries), or this workflow: guidecheck.py,
 #   playground_check.py, then mkdocs build --strict, whose hook puts the toolchain's bundle next to the playground;
 #   and, in a job of its own, the playground in Chromium (playground_browser_check.py, with Playwright).
+# - The page of the vault's shell needs QEMU built for WebAssembly, the shell's firmware and a saved state of the two
+#   (ports/tfm/shell/browser/README.md). The job `shell` makes them, and caches QEMU, whose build takes some minutes.
+#   vault_shell_browser_check.py then tries the page in Chromium, Firefox and WebKit.
 # - On main, the built site is published to https://cardlang.github.io/cardlang/ (Pages, source: GitHub Actions).
 name: Guide
 
@@ -15,6 +18,11 @@ on:
       - "tests/guidecheck.py"
       - "tests/playground_check.py"
       - "tests/playground_browser_check.py"
+      - "tests/vault_shell_browser_check.py"
+      - "ports/**"
+      - "vm/**"
+      - "examples/device-vault/**"
+      - ".github/actions/zephyr/**"
       - "pyproject.toml"
       - "uv.lock"
       - "editors/vscode/syntaxes/**"
@@ -29,6 +37,11 @@ on:
       - "tests/guidecheck.py"
       - "tests/playground_check.py"
       - "tests/playground_browser_check.py"
+      - "tests/vault_shell_browser_check.py"
+      - "ports/**"
+      - "vm/**"
+      - "examples/device-vault/**"
+      - ".github/actions/zephyr/**"
       - "pyproject.toml"
       - "uv.lock"
       - "editors/vscode/syntaxes/**"
@@ -46,7 +59,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # What the page of the vault's shell runs: QEMU for WebAssembly, the firmware, and a saved state.
+  shell:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: ./.github/actions/zephyr
+      - name: Cache QEMU for WebAssembly
+        id: qemu
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/page
+          key: qemu-wasm-${{ hashFiles('ports/tfm/shell/browser/build_qemu.sh', 'ports/tfm/shell/browser/qemu-wait.patch', 'ports/tfm/shell/browser/qemu_devices.mak') }}
+      - name: Build QEMU for WebAssembly
+        if: steps.qemu.outputs.cache-hit != 'true'
+        run: ports/tfm/shell/browser/build_qemu.sh "$RUNNER_TEMP/qemu-wasm" "$RUNNER_TEMP/page"
+      - name: Build the shell
+        run: ports/tfm/shell/build.sh "$RUNNER_TEMP/shell"
+      - name: Save the state at the first prompt
+        run: |
+          mkdir "$RUNNER_TEMP/files"
+          cp "$RUNNER_TEMP"/page/qemu-system-arm.* "$RUNNER_TEMP/files/"
+          cp "$RUNNER_TEMP/shell/zephyr/tfm_merged.hex" "$RUNNER_TEMP/files/vault-shell.hex"
+          node ports/tfm/shell/browser/save_state.mjs "$RUNNER_TEMP/files" "$RUNNER_TEMP/files/vault-shell.hex" "$RUNNER_TEMP/files"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vault-shell
+          path: ${{ runner.temp }}/files
+          if-no-files-found: error
+
   build:
+    needs: shell
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -57,9 +104,14 @@ jobs:
         run: uv run python -I tests/guidecheck.py .
       - name: Check the playground's Python side, and that every example passes in it
         run: uv run python -I tests/playground_check.py .
+      - uses: actions/download-artifact@v8
+        with:
+          name: vault-shell
+          path: ${{ runner.temp }}/vault-shell
       - name: Build the site
         env:
           NO_MKDOCS_2_WARNING: "1"
+          CARDLANG_GUIDE_SHELL: ${{ runner.temp }}/vault-shell
         run: uv run mkdocs build --strict -f guide/mkdocs.yml
       - uses: actions/upload-pages-artifact@v5
         with:
@@ -81,9 +133,34 @@ jobs:
           NO_MKDOCS_2_WARNING: "1"
         run: uv run --no-sync python -I tests/playground_browser_check.py .
 
+  # The vault's shell, in each of the browsers that Playwright has.
+  vault_shell:
+    needs: shell
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: Install the package, the site's tools and Playwright
+        run: uv sync --locked --group browser
+      - name: Install the browser for Playwright
+        run: uv run --no-sync playwright install --with-deps ${{ matrix.browser }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: vault-shell
+          path: ${{ runner.temp }}/vault-shell
+      - name: Go through the page's commands
+        env:
+          NO_MKDOCS_2_WARNING: "1"
+          CARDLANG_GUIDE_SHELL: ${{ runner.temp }}/vault-shell
+        run: uv run --no-sync python -I tests/vault_shell_browser_check.py . --browser ${{ matrix.browser }}
+
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: [build, playground]
+    needs: [build, playground, vault_shell]
     runs-on: ubuntu-latest
     permissions:
       pages: write

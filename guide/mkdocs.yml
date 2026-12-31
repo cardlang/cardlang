@@ -47,6 +47,8 @@ extra_css:
 extra_javascript:
   - path: javascripts/playground.js
     type: module
+  - path: javascripts/vault-shell.js
+    type: module
 
 markdown_extensions:
   - admonition
@@ -76,6 +78,7 @@ nav:
       - 11. Coming from C or Java Card: 11-coming-from-c.md
   - Try it:
       - Playground: playground.md
+      - Attack a device vault: vault-shell.md
       - A passkey in your debugger: passkey.md
   - Reference:
       - Platform reference: reference-platform.md

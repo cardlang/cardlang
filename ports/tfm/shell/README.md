@@ -12,7 +12,7 @@ A new vault has to be provisioned, once. `vault lock` asks before it ends the pr
 
 ```text
 vault:~$ vault backend_key
-The vault now accepts commands signed by the demo backend.
+The vault now knows the backend's key. Next: vault lock, which puts it in use.
 vault:~$ vault lock
 This ends the provisioning for good: no new backend key and no CSR.
 Type yes to lock the vault: yes
@@ -119,6 +119,7 @@ These commands need two calls that a product must not have, so they are in the p
 - `src/fuzz_commands.c`: malformed calls, for testing ([below](#malformed-calls)).
 - `src/call_pause.c`: a pause after each call to the secure side, which one board's USB bridge needs ([below](#on-the-nrf54l15)).
 - `boards/`: the settings that differ between QEMU and the nRF54L15.
+- `browser/`: QEMU for WebAssembly, and what else the guide's page needs.
 - `west.yml`: the workspace's manifest, with the 9 repositories of Zephyr that the build needs.
 
 ## Building
@@ -159,6 +160,8 @@ qemu-system-arm -M mps2-an521 -nographic -device loader,file=<build folder>/zeph
 ```
 
 The Tab key completes commands. Ctrl-A, then X, ends QEMU. Its flash is RAM, so each start of QEMU is a new device, while a restart of the device keeps what is stored.
+
+The guide's page [Attack a device vault](https://cardlang.github.io/cardlang/vault-shell/) runs the same firmware in a browser. [`browser/`](browser/README.md) builds what it needs.
 
 ## Testing
 

@@ -132,11 +132,44 @@ Sizes and offsets show which variable a command changed, which is the point here
    **The kit's USB controller loses characters** that follow a pause of 1 to 3 ms, such as a call to the secure side makes: 43 of 60 answers to `vault info` were garbled. A busy wait of the same length does the same, and the controller's source has a receive timeout of 1 ms. On this board the shell now waits 3 ms after each call (`call_pause.c`). None of 340 answers was garbled after that. The test of step 7 has to send whole lines, since single characters sent faster than one every 2 ms get lost too.
 7. **A test,** `tests/tfm_shell.py`: it types the commands and checks the answers, on QEMU or a serial port, and verifies the signatures with `cryptography`. CI runs it on QEMU, in a job of its own. It also checks that a build without the option refuses the two demo calls.
 
-   **Done on 2026-12-31,** except that the CI job hasn't run yet: it runs with the next push. The test has three parts, each on a new device: the commands, the journal and, on request, malformed calls. On QEMU they run side by side, 117 to 120 checks in 7 seconds, on flash and on overwrite memory. The build without the option passes too, with 83. On the kit, 97 checks pass in 110 seconds, most of it for writing the chip three times. `tests/journal_reader.py` reads QEMU's flash through QEMU's own protocol, and on the kit the comparison is left out. Two more things than planned: the commands printed for OpenSSL also run as they are, and `--fuzz` sends malformed calls.
+   **Done on 2026-12-31.** The CI job passed on its first run. The test has three parts, each on a new device: the commands, the journal and, on request, malformed calls. On QEMU they run side by side, 117 to 120 checks in 7 seconds, on flash and on overwrite memory. The build without the option passes too, with 83. On the kit, 97 checks pass in 110 seconds, most of it for writing the chip three times. `tests/journal_reader.py` reads QEMU's flash through QEMU's own protocol, and on the kit the comparison is left out. Two more things than planned: the commands printed for OpenSSL also run as they are, and `--fuzz` sends malformed calls.
 
    To see that the test can fail, it ran on two firmwares broken on purpose. It noticed step 5's restart bug, an attack that changes nothing, wrong offsets in the journal's view, and a power cut that comes too late.
 8. **The browser trial (S6).** Build QEMU for WebAssembly, run the QEMU image from step 4 in a page on this PC, and measure three things: the time to the first prompt, the time of `vault sign`, and the size of the download. *Done when* the numbers are here and S6 is settled. At most two days, and nothing waits for it but the page.
+
+   **Done on 2026-12-31, in a day.** The shell runs in a browser tab, with QEMU 11.2 built by its own recipe for WebAssembly, for this one board. On a laptop with a Core i7-1360P:
+
+   | | Measured | Limit of S6 |
+   |---|---|---|
+   | First prompt, from a saved state | 0.2 to 1.0 s | 15 s |
+   | First prompt, with a full start | 5 s in Edge, 14 to 15 s in the app's slow phases | 15 s |
+   | `vault sign` | 1.1 to 1.3 s in Edge, 2.2 s on the efficient cores only, 3.6 s at worst | 3 s |
+   | A restart, as after `attack read secure` | 4 s, 11 s at worst | |
+   | `backend send`, the slowest command of the tour | 5.6 s | |
+   | Download, compressed with gzip | 5.8 MB, 5.1 of them QEMU | |
+
+   The worst values come from the browser inside the Claude app, which had fast and slow phases, about three times apart. The likely cause is that Windows moves a background window to slow cores, but no slow phase was caught together with the comparison loop, so this isn't proven. A slow phone or an old PC may be as slow.
+
+   **What it took:**
+   - *Waiting for input.* Emscripten's `ppoll` is a stub, and its `poll` aborts under Asyncify, so nothing typed arrived. A patch of about 70 lines gives QEMU a wait of its own.
+   - *Speed.* The recipe makes every function suspendable. Leaving out the interpreter and the processor's helpers (`ASYNCIFY_REMOVE`) made a signature a third faster.
+   - *The start.* The page loads a state of the machine that was saved at the prompt, 256 KB. Every reader then starts from the same device. The state belongs to one build of QEMU and of the image, so the build has to make it anew each time.
+   - *The headers.* A service worker of ten lines adds COOP and COEP. It was tried in Edge, on a server that sends neither.
+
+   Pointers, attacks, the backend and a power cut with the journal behave as on normal QEMU, and OpenSSL accepts a signature made in the browser. **Not tried:** Firefox, Safari, a phone, and the service worker next to the guide's playground. `tests/tfm_shell.py` can't drive the page yet. The trial's files are in `~/qemu-wasm/trial` in WSL, and nothing of them is in the repository.
 9. **The reader's way in.** A page in the guide under *Try it*: a tour of about ten commands, first on QEMU, then on the board. A reader should be able to start with one downloaded file and one command, without building anything (S4).
+
+   **Done on 2026-12-31, but not published.** The page is `guide/docs/vault-shell.md`, "Attack a device vault". Its text is a tour of nine command blocks, each with a button that types them, and the terminal stays in view next to it. The browser goes on from a saved state, and the first prompt took 1.5 s in Chromium on this PC, from a local server.
+
+   `ports/tfm/shell/browser/` builds what the page needs. Its script built QEMU from scratch in 6 minutes here. `tests/vault_shell_browser_check.py` goes through the tour in a browser, and then on to the playground, which isn't affected by the headers that QEMU needs. The guide's workflow builds all of it and runs the test in Chromium, Firefox and WebKit.
+
+   One thing differs from S4. The ready image is on the site, next to the page, and not attached to a GitHub release, so it's always the one that the page runs.
+
+   Still open:
+
+   - The test has only run in Chromium. Firefox and WebKit get their first run on GitHub, as do the changes to the workflows.
+   - Nobody has tried the page on a phone, only a window of a phone's size.
+   - Publishing the page also publishes a build of QEMU, and the GPL asks for its source to be offered with it.
 
 Steps 1 to 5 and 8 don't need the kit. The first version worth showing is after step 4.
 
@@ -170,8 +203,8 @@ Steps 1 to 5 and 8 don't need the kit. The first version worth showing is after 
 | S5 | Where the page goes | (a) in the guide, under *Try it*; (b) in `ports/tfm/` only | (a), with the build instructions in `ports/tfm/shell/README.md` |
 | S6 | Should the shell also run in the guide, in the reader's browser? | (a) yes, if the trial of step 8 shows a prompt within about 15 seconds and a signature within about 3, with the download of S4 kept beside it; (b) no, only the download | (a). A terminal is all it needs, and the reader installs nothing |
 
-S1 to S5 were decided on 2026-12-29, all as recommended.
+S1 to S5 were decided on 2026-12-29, all as recommended. S6 is (a): the trial of step 8 met its limits on 2026-12-31.
 
-**What is known about S6.** QEMU has been buildable for WebAssembly since version 10.1, which calls it experimental. It has no WebAssembly code generator, so the guest runs in QEMU's slow interpreter. A patched QEMU outside the project (`ktock/qemu-wasm`) has one. The speed with our image hasn't been measured. For comparison, on normal QEMU our test build takes 112 million instructions to start. QEMU's threads need two HTTP headers (COOP and COEP) that GitHub Pages doesn't send. A small service worker in the page can add them, and it must not disturb the guide's playground. QEMU is under GPLv2, so publishing the build means publishing its source and our build script too.
+**What is known about S6.** QEMU has been buildable for WebAssembly since version 10.1, which calls it experimental. It has no WebAssembly code generator, so the guest runs in QEMU's slow interpreter. A patched QEMU outside the project (`ktock/qemu-wasm`) has one. The speed with our image is in step 8. For comparison, on normal QEMU our test build takes 112 million instructions to start. QEMU's threads need two HTTP headers (COOP and COEP) that GitHub Pages doesn't send. A small service worker in the page can add them, and it must not disturb the guide's playground. QEMU is under GPLv2, so publishing the build means publishing its source and our build script too.
 
 Publishing the image and the page is asked for separately, when they're ready.

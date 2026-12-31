@@ -129,7 +129,7 @@ static int set_backend_key(const struct shell *shell, size_t argument_count, cha
 	}
 	status = cl_vault_set_backend_key(vault, point);
 	if (status == CL_VAULT_OK) {
-		shell_print(shell, "The vault now accepts commands signed by the demo backend.");
+		shell_print(shell, "The vault now knows the backend's key. Next: vault lock, which puts it in use.");
 	}
 	return cl_shell_report(shell, status);
 }

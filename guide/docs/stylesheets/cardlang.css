@@ -100,3 +100,28 @@
   border-color: var(--md-typeset-a-color); }
 [data-md-color-scheme="slate"] .md-typeset .cl-pg-bar .md-button--primary { color: #102031;
   background-color: var(--md-typeset-a-color); }
+
+/* The vault's shell (vault-shell.md, javascripts/vault-shell.js): the text, and next to it a terminal that stays in view. */
+.cl-shell-page { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 1.6rem; align-items: start; }
+.md-typeset .cl-shell { position: sticky; top: 3rem; }
+.cl-shell-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin-bottom: 0.4rem; }
+.md-typeset .cl-shell-bar .md-button { margin: 0; padding: 0.3em 1.2em; cursor: pointer; }
+.md-typeset .cl-shell-bar .md-button[hidden] { display: none; }
+.md-typeset .cl-shell-bar .md-button:disabled { opacity: 0.5; cursor: wait; }
+#cl-shell-status { flex: 1; min-width: 12rem; color: var(--md-default-fg-color--light); font-size: 0.7rem; }
+#cl-shell-terminal { width: 35.5rem; min-height: 21rem; padding: 0.4rem; overflow: auto; border-radius: 0.2rem;
+  background: #0B1724; }
+@media (max-width: 76em) {
+  .cl-shell-page { grid-template-columns: minmax(0, 1fr); }
+  .md-typeset .cl-shell { order: -1; z-index: 2; top: 2.4rem; padding: 0.4rem 0; background: var(--md-default-bg-color); }
+  #cl-shell-terminal { width: 100%; min-height: 0; height: 40vh; }
+}
+.md-typeset .cl-commands { position: relative; }
+.md-typeset .cl-shell-type { position: absolute; right: 2.2rem; top: 0.45rem; padding: 0.1rem 0.6rem; font-size: 0.65rem;
+  cursor: pointer; color: var(--md-typeset-a-color); border: 1px solid var(--md-typeset-a-color); border-radius: 0.1rem;
+  background: var(--md-code-bg-color); }
+.md-typeset .cl-shell-type:disabled { opacity: 0.4; cursor: not-allowed; }
+[data-md-color-scheme="slate"] .md-typeset .cl-shell-bar .md-button { color: var(--md-typeset-a-color);
+  border-color: var(--md-typeset-a-color); }
+[data-md-color-scheme="slate"] .md-typeset .cl-shell-bar .md-button--primary { color: #102031;
+  background-color: var(--md-typeset-a-color); }

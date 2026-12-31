@@ -42,7 +42,7 @@ static void report_refusal(const struct shell *shell, uint16_t error_code)
 {
 	shell_error(shell, "The vault refused: %s.", cl_vault_error_name(error_code));
 	if (error_code == CL_VAULT_ERROR_NOT_PROVISIONED) {
-		shell_print(shell, "Provision it first: vault backend_key, then vault lock.");
+		shell_print(shell, "It works once it's locked: vault backend_key (if not done yet), then vault lock.");
 	} else if (error_code == CL_VAULT_ERROR_LOCKED) {
 		shell_print(shell, "Its provisioning is over, and only a new device starts again.");
 	}

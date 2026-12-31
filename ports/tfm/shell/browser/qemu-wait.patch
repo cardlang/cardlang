@@ -1,0 +1,120 @@
+A wait for input in QEMU 11.2.0 that works when Emscripten builds it (build_qemu.sh). Changed lines keep the licence of
+the file they are in: MIT for the two timer files, and GPL version 2 or later for the event notifier.
+
+--- a/util/qemu-timer.c
++++ b/util/qemu-timer.c
+@@ -36,7 +36,7 @@
+ #include <pthread.h>
+ #endif
+ 
+-#ifdef CONFIG_PPOLL
++#if defined(CONFIG_PPOLL) && !defined(EMSCRIPTEN)
+ #include <poll.h>
+ #endif
+ 
+@@ -321,12 +321,70 @@
+ }
+ 
+ 
++#ifdef EMSCRIPTEN
++#include <poll.h>
++#include <emscripten.h>
++#include <emscripten/threading.h>
++
++/*
++ * Emscripten's poll() suspends the browser's main thread through Asyncify, which aborts there. So look at the files on
++ * the main thread without waiting, and wait here, until a notifier is set or for at most WASM_POLL_MS, for the terminal.
++ */
++#define WASM_POLL_MS 10
++static _Atomic uint32_t wasm_wake_count;
++
++void wasm_wake(void)
++{
++    wasm_wake_count++;
++    emscripten_futex_wake(&wasm_wake_count, INT_MAX);
++}
++
++static int wasm_poll_now(GPollFD *fds, guint nfds)
++{
++    return MAIN_THREAD_EM_ASM_INT({
++        var count = 0;
++        for (var i = 0; i < $1; i++) {
++            var at = $0 + i * 8;
++            var stream = FS.getStream(HEAP32[at / 4]);
++            var flags = !stream ? 32 : stream.stream_ops.poll ? stream.stream_ops.poll(stream, -1) : 5;
++            flags &= HEAP16[at / 2 + 2] | 24 | 32;
++            HEAP16[at / 2 + 3] = flags;
++            if (flags) count++;
++        }
++        return count;
++    }, fds, nfds);
++}
++
++static int wasm_poll(GPollFD *fds, guint nfds, int64_t timeout)
++{
++    int64_t end = timeout < 0 ? INT64_MAX : get_clock() + timeout;
++    for (;;) {
++        uint32_t seen = wasm_wake_count;
++        int count = wasm_poll_now(fds, nfds);
++        int64_t left = end - get_clock();
++        if (count || left <= 0) {
++            return count;
++        }
++        emscripten_futex_wait(&wasm_wake_count, seen, MIN(left / 1e6, WASM_POLL_MS));
++    }
++}
++
++/* GLib's own loops call ppoll(), which Emscripten only has as a stub. This one takes its place. */
++int ppoll(struct pollfd *fds, nfds_t nfds, const struct timespec *timeout, const sigset_t *mask)
++{
++    return wasm_poll((GPollFD *)fds, nfds, timeout ? timeout->tv_sec * 1000000000LL + timeout->tv_nsec : -1);
++}
++#endif
++
+ /* qemu implementation of g_poll which uses a nanosecond timeout but is
+  * otherwise identical to g_poll
+  */
+ int qemu_poll_ns(GPollFD *fds, guint nfds, int64_t timeout)
+ {
+-#ifdef CONFIG_PPOLL
++#ifdef EMSCRIPTEN
++    return wasm_poll(fds, nfds, timeout);
++#endif
++#if defined(CONFIG_PPOLL) && !defined(EMSCRIPTEN)
+     if (timeout < 0) {
+         return ppoll((struct pollfd *)fds, nfds, NULL, NULL);
+     } else {
+--- a/include/qemu/timer.h
++++ b/include/qemu/timer.h
+@@ -754,6 +754,11 @@
+  */
+ int qemu_timeout_ns_to_ms(int64_t ns);
+ 
++#ifdef EMSCRIPTEN
++/* Ends a wait in qemu_poll_ns(), for an event notifier. */
++void wasm_wake(void);
++#endif
++
+ /**
+  * qemu_poll_ns:
+  * @fds: Array of file descriptors
+--- a/util/event_notifier-posix.c
++++ b/util/event_notifier-posix.c
+@@ -15,6 +15,7 @@
+ #include "qemu/cutils.h"
+ #include "qemu/event_notifier.h"
+ #include "qemu/main-loop.h"
++#include "qemu/timer.h"
+ 
+ #ifdef CONFIG_EVENTFD
+ #include <sys/eventfd.h>
+@@ -127,6 +128,9 @@
+         ret = write(e->wfd, &value, sizeof(value));
+     } while (ret < 0 && errno == EINTR);
+ 
++#ifdef EMSCRIPTEN
++    wasm_wake();
++#endif
+     /* EAGAIN is fine, a read must be pending.  */
+     if (ret < 0 && errno != EAGAIN) {
+         return -errno;
