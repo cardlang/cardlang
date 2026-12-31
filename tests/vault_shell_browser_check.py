@@ -36,6 +36,7 @@ START_MS = 120_000                   # for the downloads and the first prompt
 BLOCK_MS = 120_000                   # for the commands of one block, with a restart in some
 PLAYGROUND_MS = 180_000              # for Pyodide's first load, from the CDN
 SITE_URL = "https://cardlang.github.io/cardlang/"
+FIREFOX_ABORTED = "status=2152398850"             # NS_BINDING_ABORTED: a font that was still loading when the page was left
 GITHUB_API = "https://api.github.com/"   # the theme asks it for the repository's figures, and it limits how often
 
 # What the terminal must show after each block, by the block's first command.
@@ -184,7 +185,7 @@ def main():
         browser = getattr(p, args.browser).launch()
         page = browser.new_page(viewport={"width": 1440, "height": 900})
         page.on("console", lambda m: errors.append(f"{m.text} at {m.location.get('url')}") if m.type == "error" and
-                not m.location.get("url", "").startswith(GITHUB_API) else None)
+                not m.location.get("url", "").startswith(GITHUB_API) and FIREFOX_ABORTED not in m.text else None)
         page.on("pageerror", lambda e: errors.append(str(e)))
         try:
             try_page(page, base)
