@@ -16,6 +16,7 @@ if (!outputFolder) {
   process.exit(2);
 }
 const LIMIT_MS = 180_000;
+const MONITOR_LINE = /^\{"(QMP|timestamp)".*\r?\n/gm; // QEMU's monitor, on the same terminal
 const qemu = pathToFileURL(resolve(qemuFolder, "qemu-system-arm.js")).href;
 const image = new Uint8Array(readFileSync(imageFile));
 
@@ -52,6 +53,6 @@ await second.until(/phase +provisioning[^]*vault:~\$ /);
 
 mkdirSync(outputFolder, { recursive: true });
 writeFileSync(join(outputFolder, "state.gz"), gzipSync(state, { level: 9 }));
-writeFileSync(join(outputFolder, "start.txt"), start);
+writeFileSync(join(outputFolder, "start.txt"), start.replace(MONITOR_LINE, ""));
 console.log(`saved the state, ${state.length} bytes, and a device that starts from it answers`);
 process.exit(0);

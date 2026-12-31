@@ -106,7 +106,9 @@ def try_page(page, base):
     page.click("#cl-shell-start")
     page.wait_for_selector(".cl-shell-type:not([disabled])", timeout=START_MS)
     check(f"the device starts, in {time.monotonic() - began:.1f} s", "Running" in page.inner_text("#cl-shell-status"))
-    check("the terminal shows how it started", "Booting TF-M" in page.evaluate(TEXT), page.evaluate(TEXT))
+    text = page.evaluate(TEXT)
+    check("the terminal shows how the device started", "Booting Zephyr" in text, text)
+    check("and nothing of QEMU's own", not re.search("QMP|qemu|save_state", text), text)
 
     seen = page.evaluate(TEXT).rstrip()
     for block in page.locator(".cl-commands").all():
@@ -138,6 +140,16 @@ def try_page(page, base):
     check("New device starts again", "counter 7" not in page.evaluate(TEXT), page.evaluate(TEXT))
 
 
+def try_search(page):
+    page.fill(".md-search__input", "outcome")
+    try:
+        page.wait_for_selector(".md-search-result__item", state="attached", timeout=30_000)
+        check("the guide's search works on the page", True)
+    except Error as e:
+        check("the guide's search works on the page", False, e)
+    page.keyboard.press("Escape")
+
+
 def try_playground(page):
     page.evaluate("document.querySelector(\"a[href$='playground/']\").click()")
     page.wait_for_url("**/playground/")
@@ -167,6 +179,7 @@ def main():
         page.on("pageerror", lambda e: errors.append(str(e)))
         try:
             try_page(page, base)
+            try_search(page)
             try_playground(page)
         except Error as e:
             check("the page goes on", False, f"{e}\n{errors}")

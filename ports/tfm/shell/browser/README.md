@@ -6,6 +6,7 @@ The guide's page [Attack a device vault](../../../../guide/docs/vault-shell.md) 
 - `qemu-wait.patch` changes how QEMU waits for input. Without it, nothing that is typed reaches the device.
 - `qemu_devices.mak` lists the devices that are compiled.
 - `device.js` starts the firmware, in a page or in Node.js, and connects its serial port.
+- `firmware_licences.sh` collects the licences of what the firmware contains.
 - `save_state.mjs` starts the firmware once and saves the device's state at the first prompt. The page goes on from there, so the reader waits about a second instead of 5 to 20.
 
 ## Building it
@@ -15,6 +16,7 @@ On Linux, with the tools that `build_qemu.sh` names at its top. The script downl
 ```bash
 ports/tfm/shell/browser/build_qemu.sh <work folder> <page folder>
 cp <build folder>/zephyr/tfm_merged.hex <page folder>/vault-shell.hex
+ports/tfm/shell/browser/firmware_licences.sh <page folder>
 node ports/tfm/shell/browser/save_state.mjs <page folder> <page folder>/vault-shell.hex <page folder>
 ```
 
@@ -32,4 +34,8 @@ QEMU runs in several threads with shared memory. Browsers only allow that on a p
 
 ## Licences
 
-QEMU is under the GNU GPL, version 2, and the changes in `qemu-wait.patch` are under the licences of the files they change. Whoever publishes the built files has to offer their source as well: the archives and the revision that `build_qemu.sh` names, the patch, and the scripts here. The libraries built into QEMU have licences of their own: GLib (LGPL 2.1 or later), PCRE2 (BSD), libffi and Pixman (MIT), zlib, and libfdt (GPL 2 or BSD).
+QEMU is under the GNU GPL, version 2, and the changes in `qemu-wait.patch` are under the licences of the files they change. The site offers the licence texts next to the files, in `licences-qemu.txt` and `licences-firmware.txt`.
+
+Whoever publishes a build of QEMU has to offer its source as well. Ours is in the release [`qemu-wasm-11.2.0-1`](https://github.com/cardlang/cardlang/releases/tag/qemu-wasm-11.2.0-1): the archives that `build_qemu.sh` puts in `<work folder>/sources`, and this folder. When `build_qemu.sh`, the patch or the device list changes, make a new release before the change reaches `main`, since that publishes the site. Then change the release's name here and on the page.
+
+`device.js` and the page's `vault-shell.js` run in one page with QEMU. You can use these two under the [MIT licence](LICENSE-MIT) instead of the repository's Apache License 2.0, which isn't compatible with GPL version 2.

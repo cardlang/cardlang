@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
 // The page of the vault's shell (docs/vault-shell.md): a terminal on a device that QEMU emulates in the browser, and a
 // button on each of the page's command blocks, which types them. guide/hooks.py puts the files of QEMU, the firmware and
 // the saved state next to the page, and device.js, which starts them (ports/tfm/shell/browser/). The terminal, xterm.js,

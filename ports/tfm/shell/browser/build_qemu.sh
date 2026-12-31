@@ -4,7 +4,8 @@
 #   ports/tfm/shell/browser/build_qemu.sh <work folder> <output folder>
 #
 # It downloads the sources and Emscripten into the work folder, 540 MB, checks their SHA-256, and ends with
-# qemu-system-arm.js and qemu-system-arm.wasm in the output folder. It follows QEMU's own recipe,
+# qemu-system-arm.js, qemu-system-arm.wasm and licences-qemu.txt in the output folder. The sources it used are then in
+# <work folder>/sources, for a release (README.md). It follows QEMU's own recipe,
 # tests/docker/dockerfiles/emsdk-wasm64-cross.docker, without Docker, and differs from it in three ways:
 # - qemu-wait.patch, without which nothing typed arrives;
 # - the interpreter and the processor's helpers can't be suspended (NOT_SUSPENDED), which makes them a third faster;
@@ -27,7 +28,8 @@ NOT_SUSPENDED+='probe_access*,store_helper*,load_helper*,float*,vfp_*,mttcg_*,rr
 
 target=$work/target
 cd "$work"
-mkdir -p downloads "$target/lib"
+rm -rf sources
+mkdir -p downloads sources "$target/lib"
 
 # fetch <folder> <SHA-256> <address>: downloads an archive once, checks it, and unpacks it into the folder.
 fetch() {
@@ -36,6 +38,7 @@ fetch() {
         curl -fsSL --retry 3 -o "$file" "$3"
         echo "$2  $file" | sha256sum -c -
     fi
+    [ "$1" = emscripten ] || cp "$file" "sources/$(basename "$3")"
     rm -rf "${work:?}/$1"
     mkdir "$1"
     tar -xf "$file" -C "$1" --strip-components=1
@@ -55,6 +58,7 @@ fetch zlib d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3 \
 git init -q qemu/subprojects/dtc
 git -C qemu/subprojects/dtc fetch -q --depth 1 https://gitlab.com/qemu-project/dtc.git "$DTC"
 git -C qemu/subprojects/dtc checkout -q FETCH_HEAD
+git -C qemu/subprojects/dtc archive --prefix=dtc/ -o "$work/sources/dtc-$DTC.tar.gz" FETCH_HEAD
 
 # Emscripten, and the Meson that comes with QEMU.
 [ -d venv ] || python3 -m venv venv
@@ -121,6 +125,7 @@ emar rcs "$target/lib/libresolv.a" stub/resolver.o
 # Emscripten declares these two, and has neither.
 sed -i -E '/#define HAVE_(POSIX_SPAWN|PTHREAD_GETNAME_NP) 1/d' build/config.h
 meson install -C build)
+cp glib/subprojects/packagecache/pcre2* sources/          # Meson fetches it for GLib, and checks it
 
 # QEMU itself, for engines without 64-bit memory too.
 patch -d qemu -p1 < "$here/qemu-wait.patch"
@@ -138,3 +143,23 @@ ninja qemu-system-arm.js
 
 cp qemu-system-arm.js "$out/"
 "$work/emscripten/bin/llvm-strip" -o "$out/qemu-system-arm.wasm" qemu-system-arm.wasm
+
+# licence <name> <file>...
+licence() {
+    printf '\n======== %s ========\n\n' "$1"
+    cat "${@:2}"
+}
+cd "$work"
+{
+    echo "qemu-system-arm.js and qemu-system-arm.wasm are QEMU $QEMU, changed by qemu-wait.patch, with the libraries below."
+    licence "QEMU" qemu/LICENSE qemu/COPYING qemu/COPYING.LIB
+    licence "GLib" glib/COPYING
+    licence "PCRE2" glib/subprojects/pcre2-*/LICENCE
+    licence "libffi" libffi/LICENSE
+    licence "Pixman" pixman/COPYING
+    licence "zlib" zlib/LICENSE
+    licence "libfdt" qemu/subprojects/dtc/README.license qemu/subprojects/dtc/BSD-2-Clause
+    licence "Emscripten" emscripten/emscripten/LICENSE
+    licence "musl, from Emscripten" emscripten/emscripten/system/lib/libc/musl/COPYRIGHT
+    licence "compiler-rt, from Emscripten" emscripten/emscripten/system/lib/compiler-rt/LICENSE.TXT
+} > "$out/licences-qemu.txt"

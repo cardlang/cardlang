@@ -128,7 +128,7 @@ The same shell runs on Nordic's nRF54L15. We use Makerdiary's Connect Kit, and [
 
 ## The software on this page
 
-QEMU is free software under the GNU General Public License, version 2. This page runs QEMU 11.2.0 with a small patch. The [patch and the build script](https://github.com/cardlang/cardlang/tree/main/ports/tfm/shell/browser), which names the sources of QEMU and its libraries, are in our repository. The terminal is [xterm.js](https://xtermjs.org/), from the jsDelivr CDN.
+QEMU is free software under the GNU General Public License, version 2. This page runs QEMU 11.2.0 with a small patch. You can download [the source of this build](https://github.com/cardlang/cardlang/releases/tag/qemu-wasm-11.2.0-1), with its libraries, the patch and the build script. The licences are in two files, one for [QEMU](https://cardlang.github.io/cardlang/vault-shell/licences-qemu.txt) and one for [the firmware](https://cardlang.github.io/cardlang/vault-shell/licences-firmware.txt). The terminal is [xterm.js](https://xtermjs.org/), from the jsDelivr CDN.
 
 </div>
 <div class="cl-shell" id="cl-shell" markdown="0">

@@ -165,11 +165,11 @@ Sizes and offsets show which variable a command changed, which is the point here
 
    One thing differs from S4. The ready image is on the site, next to the page, and not attached to a GitHub release, so it's always the one that the page runs.
 
-   Still open:
+   Publishing the page also publishes a build of QEMU, and the GPL asks for its source to be offered with it. The source is in the GitHub release `qemu-wasm-11.2.0-1`, and the licence texts are next to the page. The two scripts that run in the page with QEMU can also be used under the MIT licence, because Apache 2.0 isn't compatible with GPL version 2.
 
-   - The test has only run in Chromium. Firefox and WebKit get their first run on GitHub, as do the changes to the workflows.
-   - Nobody has tried the page on a phone, only a window of a phone's size.
-   - Publishing the page also publishes a build of QEMU, and the GPL asks for its source to be offered with it.
+   In the first run on GitHub, the tour passed in all three browsers. WebKit didn't load the guide's search on this page, so the page now has its own copy of that script. GitHub's firmware also printed less than the one on this PC, whose build folder still had older settings from before step 6, with isolation level 1 and not 2. After a build from scratch, all of the shell's tests passed here again. When a build's settings files move, delete the build folder.
+
+   Still open: nobody has tried the page on a phone, only in a window of a phone's size.
 
 Steps 1 to 5 and 8 don't need the kit. The first version worth showing is after step 4.
 

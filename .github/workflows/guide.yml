@@ -85,6 +85,8 @@ jobs:
           mkdir "$RUNNER_TEMP/files"
           cp "$RUNNER_TEMP"/page/qemu-system-arm.* "$RUNNER_TEMP/files/"
           cp "$RUNNER_TEMP/shell/zephyr/tfm_merged.hex" "$RUNNER_TEMP/files/vault-shell.hex"
+          cp "$RUNNER_TEMP/page/licences-qemu.txt" "$RUNNER_TEMP/files/"
+          ports/tfm/shell/browser/firmware_licences.sh "$RUNNER_TEMP/files"
           node ports/tfm/shell/browser/save_state.mjs "$RUNNER_TEMP/files" "$RUNNER_TEMP/files/vault-shell.hex" "$RUNNER_TEMP/files"
       - uses: actions/upload-artifact@v7
         with:
