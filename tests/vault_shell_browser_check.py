@@ -35,6 +35,8 @@ from cardlang import layout
 START_MS = 120_000                   # for the downloads and the first prompt
 BLOCK_MS = 120_000                   # for the commands of one block, with a restart in some
 PLAYGROUND_MS = 180_000              # for Pyodide's first load, from the CDN
+SITE_URL = "https://cardlang.github.io/cardlang/"
+FIREFOX_ABORTED = "status=2152398850"             # NS_BINDING_ABORTED: a font that was still loading when the page was left
 GITHUB_API = "https://api.github.com/"   # the theme asks it for the repository's figures, and it limits how often
 
 # What the terminal must show after each block, by the block's first command.
@@ -99,9 +101,13 @@ def check_signature(text):
 
 
 def try_page(page, base):
-    page.goto(base)
-    page.click("a[href$='vault-shell/']")            # Material's instant navigation, which loads no new document
+    with page.expect_response("**/sitemap.xml"):
+        page.goto(base)
+    page.wait_for_timeout(500)                       # until the theme has read the site map
+    page.evaluate("window.sameDocument = true")
+    page.click("a[href$='vault-shell/']")
     page.wait_for_selector("#cl-shell-start")
+    check("the theme's instant navigation goes to the page", page.evaluate("window.sameDocument === true"))
     began = time.monotonic()
     page.click("#cl-shell-start")
     page.wait_for_selector(".cl-shell-type:not([disabled])", timeout=START_MS)
@@ -171,12 +177,15 @@ def main():
     if site is None:
         return 1
     server, base = serve(site)
+    # The theme only navigates without loading a new document to pages that the site map has, under this address.
+    sitemap = site / "sitemap.xml"
+    sitemap.write_text(sitemap.read_text(encoding="utf-8").replace(SITE_URL, base), encoding="utf-8")
     errors = []
     with sync_playwright() as p:
         browser = getattr(p, args.browser).launch()
         page = browser.new_page(viewport={"width": 1440, "height": 900})
         page.on("console", lambda m: errors.append(f"{m.text} at {m.location.get('url')}") if m.type == "error" and
-                not m.location.get("url", "").startswith(GITHUB_API) else None)
+                not m.location.get("url", "").startswith(GITHUB_API) and FIREFOX_ABORTED not in m.text else None)
         page.on("pageerror", lambda e: errors.append(str(e)))
         try:
             try_page(page, base)

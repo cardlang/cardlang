@@ -82,8 +82,7 @@ async function start() {
   element("cl-shell-start").disabled = true;
   if (!window.crossOriginIsolated) {
     status("Preparing the page…");
-    await navigator.serviceWorker.register(new URL("sw.js", FILES));
-    await navigator.serviceWorker.ready;
+    await activated(await navigator.serviceWorker.register(new URL("sw.js", FILES)));
     sessionStorage.setItem(STARTING, "yes");
     location.reload();
     return;
@@ -119,6 +118,20 @@ async function start() {
   element("cl-shell-start").hidden = true;
   setButtons(true);
   terminal.focus();
+}
+
+// Waits for the service worker of a registration. navigator.serviceWorker.ready would wait for ever if the reader came
+// through a link in the guide: the document is then still the one of the first page, which has no service worker.
+function activated(registration) {
+  const worker = registration.active ?? registration.waiting ?? registration.installing;
+  return new Promise((resolve, reject) => {
+    const look = () => {
+      if (worker.state === "activated") resolve();
+      if (worker.state === "redundant") reject(new Error("The service worker didn't start."));
+    };
+    worker.addEventListener("statechange", look);
+    look();
+  });
 }
 
 function style(address) {
