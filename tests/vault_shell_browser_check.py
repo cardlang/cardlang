@@ -141,7 +141,8 @@ def try_page(page, base):
 
 
 def try_search(page):
-    page.fill(".md-search__input", "outcome")
+    page.click(".md-search__input")
+    page.keyboard.type("outcome")                    # the theme looks at the text when a key is released
     try:
         page.wait_for_selector(".md-search-result__item", state="attached", timeout=30_000)
         check("the guide's search works on the page", True)

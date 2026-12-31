@@ -6,7 +6,9 @@ self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
 async function withHeaders(request) {
-  const response = await fetch(request);
+  let response = await fetch(request);
+  // "Not changed", since the browser has a copy. That copy may not have the headers, so get the file itself.
+  if (response.status === 304) response = await fetch(request.url);
   if (response.type === "opaque" || response.type === "opaqueredirect") return response;
   const headers = new Headers(response.headers);
   headers.set("Cross-Origin-Opener-Policy", "same-origin");
