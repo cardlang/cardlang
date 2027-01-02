@@ -42,13 +42,13 @@ GITHUB_API = "https://api.github.com/"   # the theme asks it for the repository'
 # What the terminal must show after each block, by the block's first command.
 EXPECTED = {
     "vault info": [r"phase +provisioning", "BEGIN PUBLIC KEY"],
-    "vault backend_key": ["The vault is locked and in use"],
+    "vault backend_key": ["The vault is locked"],
     "vault sign hello": [r"signature  \S+", "openssl dgst"],
-    'vault seal wifi "my password"': [r"^my password$", "The vault refused: BadBlob"],
-    "attack rollback wifi": ["The vault refused: RolledBack"],
-    'backend send "open the door"': ["The vault accepted it", "The vault refused: Replayed"],
-    "attack read ordinary": ["It has 0x600df00d", r"to read it: +status -\d+", r"to change it: +status -\d+"],
-    "attack read secure": [r"[Ss]ecure ?[Ff]ault", r"phase +locked, in use", r"signatures +1"],
+    'vault seal wifi "my password"': [r"^010000000000[0-9a-f]+", r"^my password$"],
+    "attack flip wifi 40": ["The vault refused: BadBlob"],
+    "vault counter inc 0": ["counter 0 is at 1", r"^010000000001[0-9a-f]+", r"^new password$"],
+    "vault unseal wifi": ["The vault refused: RolledBack", "byte 5 was 00, and is now 01", "The vault refused: BadBlob"],
+    'backend send "start the pump"': ["The vault accepted it", "The vault refused: Replayed"],
     "journal cut": ["counter 1 is at 0", "NOT A VALID RECORD"],
 }
 
@@ -129,6 +129,7 @@ def try_page(page, base):
         missing = [w for w in EXPECTED.pop(command, ["a block that this test knows"]) if not re.search(w, answer, re.MULTILINE)]
         check(f"{command}, in {time.monotonic() - began:.1f} s", not missing, f"no {missing} in {answer}")
     check("every expected block is on the page", not EXPECTED, list(EXPECTED))
+    check("the page shows no HTML tags", "</div>" not in page.inner_text("article"))
     check_signature(seen)
 
     page.click("#cl-shell-terminal")

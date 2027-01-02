@@ -47,7 +47,8 @@ static int report(const struct shell *shell, psa_status_t status)
 		return 0;
 	}
 	if (status == PSA_ERROR_NOT_SUPPORTED) {
-		shell_error(shell, "This firmware doesn't show its journal: it's built without CARDLANG_TFM_DEMO.");
+		shell_error(shell,
+			    "This firmware can't show its journal, because it's built without CARDLANG_TFM_DEMO.");
 	} else {
 		shell_error(shell, "TF-M refused the call, with status %d.", (int)status);
 	}
@@ -98,7 +99,8 @@ static void print_record(const struct shell *shell, const cl_log_record *record)
 			    position);
 		break;
 	default:
-		shell_print(shell, "  at %4u  NOT A VALID RECORD: the log ends here", position);
+		shell_print(shell, "  at %4u  NOT A VALID RECORD: the log ends here, and this change doesn't count",
+			    position);
 		break;
 	}
 }
@@ -107,8 +109,10 @@ static void print_record(const struct shell *shell, const cl_log_record *record)
 static void print_missing_commit(const struct shell *shell, open_commit *open)
 {
 	if (open->commit != NO_COMMIT) {
-		shell_print(shell, "  Commit %u is missing, so its %u segments don't count: none of them happened.",
-			    (unsigned int)open->commit, (unsigned int)open->count);
+		shell_print(
+			shell,
+			"  Commit %u is missing, so its %u segments don't count. The data is as it was before them.",
+			(unsigned int)open->commit, (unsigned int)open->count);
 	}
 	*open = (open_commit){0};
 }
@@ -456,7 +460,7 @@ static int start_watching(const struct shell *shell, cl_vault *vault)
 		vault->on_answer = show_changes;
 		/* The shell is never changed through this pointer. */
 		vault->on_answer_context = (void *)(uintptr_t)shell;
-		shell_print(shell, "After each call to the vault, its new records in the flash are shown.");
+		shell_print(shell, "After each call to the vault, the shell now shows the new records in the flash.");
 	}
 	return report(shell, status);
 }
@@ -493,18 +497,17 @@ static int cut_power(const struct shell *shell, size_t argument_count, char **ar
 		return -EINVAL;
 	}
 	if (place == 0U) {
-		shell_error(shell, "1 is the next commit.");
+		shell_error(shell, "Commits count from 1, the next one.");
 		return -EINVAL;
 	}
 	result = report(shell, cl_journal_cut_commit(place));
 	if (result == 0) {
-		shell_print(shell,
-			    "Commit %u from now will be cut: half of its record is written, then the device "
-			    "restarts.",
+		shell_print(shell, "The power will fail at commit %u from now, when half of its record is written.",
 			    (unsigned int)place);
-		shell_print(shell, "Now change something, with vault backend_key or vault counter inc 0. After the "
-				   "restart, see journal show.");
-		shell_print(shell, "This cut is simulated. On a board, pull the cable for a real one.");
+		shell_print(shell,
+			    "Now have the vault store something, for example with vault backend_key or vault counter");
+		shell_print(shell, "inc 0. The device then restarts, and journal show has what is left.");
+		shell_print(shell, "This power cut is simulated. On a board, you can pull the cable instead.");
 	}
 	return result;
 }
@@ -518,4 +521,4 @@ SHELL_STATIC_SUBCMD_SET_CREATE(JOURNAL_COMMANDS,
 					     "[n]: cut the power in the middle of the next commit, or of the n-th",
 					     cut_power, 1, 1),
 			       SHELL_SUBCMD_SET_END);
-SHELL_CMD_REGISTER(journal, &JOURNAL_COMMANDS, "How the vault's data is stored, never the data itself", NULL);
+SHELL_CMD_REGISTER(journal, &JOURNAL_COMMANDS, "How the vault's data is stored, but never the data itself", NULL);

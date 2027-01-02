@@ -44,7 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from journal_reader import Region                         # noqa: E402
 
 PROMPT = "vault:~$ "
-STARTED = "The Tab key lists the commands."      # the last line that the shell prints when the device starts
+STARTED = "The Tab key lists the commands"      # the last line that the shell prints when the device starts
 FLASH_ADDR, FLASH_SIZE = 0x0030B000, 32 * 4096   # the journal's region on AN521, at its normal-world address
 ATTEST_LABEL = b"CardLang device-vault attest v1"
 TERMINAL_CODES = re.compile(r"\x1b(\[[0-9;?]*[A-Za-z]|[78])")
@@ -268,13 +268,13 @@ def lock_vault(device, answer="yes"):
 def provision(checks, device):
     """The new vault, up to its lock. The result is the device's public key, in PEM."""
     checks.answer(device, "vault info", r"^phase +provisioning$", r"^signatures +0$")
-    checks.answer(device, "vault sign hello", "NotProvisioned")
+    checks.answer(device, "vault sign hello", "NotProvisioned", "once it's locked")
     key = pem_in(checks.answer(device, "vault pubkey", "BEGIN PUBLIC KEY"))
     check_request(checks, checks.answer(device, "vault csr sensor-17", "BEGIN CERTIFICATE REQUEST"), key)
     checks("no lock without a backend key", "NoBackendKey" in (text := lock_vault(device)), text)
-    checks.answer(device, "vault backend_key", "now knows the backend.s key")
+    checks.answer(device, "vault backend_key", "now has the server's public key")
     checks("no lock without a yes", "isn't locked" in (text := lock_vault(device, "no")), text)
-    checks("the lock", "locked and in use" in (text := lock_vault(device)), text)
+    checks("the lock", "The vault is locked" in (text := lock_vault(device)), text)
     checks.answer(device, "vault csr late", "Locked")
     checks.answer(device, "vault info", r"^phase +locked, in use$")
     return key
@@ -326,14 +326,15 @@ def run_counter(checks, device):
 
 def attack(checks, device, blob):
     checks.answer(device, "attack replay", "no command to replay")
-    checks.answer(device, 'backend send "open the door"', "command 1", "accepted")
+    checks.answer(device, 'backend send "start the pump"', "command 1", "accepted")
     checks.answer(device, "backend send again", "command 2", "accepted")
-    checks.answer(device, "attack replay", "Command 2", "The vault refused: Replayed")
+    checks.answer(device, "attack replay", "recorded command 2", "The vault refused: Replayed", "already accepted")
     checks.answer(device, "tfm version", r"\d+\.\d+\.\d+")
     checks.answer(device, "tfm random", "^[0-9a-f]{32}$")
     checks.answer(device, "tfm random 99", "1 to 64")
-    checks.answer(device, "tfm key", "It signs", "refused: not permitted")
-    checks.answer(device, "attack pointer", r"read it: +status -\d+", r"change it: +status -\d+", "refused both")
+    checks.answer(device, "tfm key", "It signs", "refuses to export it, with status -133")
+    checks.answer(device, "attack pointer", r"in the shell's memory: +status 0", r"get a copy of it: +status -\d+",
+                  r"overwrite it: +status -\d+", "refused the other two")
     places = range(0, len(blob) // 2, 9)
     refused = [i for i in places if "The vault refused: " in device.run(f"attack flip wifi {i}")]
     checks("attack flip wifi, a byte in 9", refused == list(places), f"only {refused}")
@@ -341,7 +342,10 @@ def attack(checks, device, blob):
     checks.answer(device, "attack flip wifi 999", "has bytes 0 to")
     checks.answer(device, "attack export_key", "refused all 32 calls")
     checks.answer(device, "attack session", "the record of the boot stays")
-    checks.answer(device, "attack rollback wifi", "The vault refused: RolledBack")
+    checks.answer(device, "attack rollback wifi", "sealed when counter 0 was at 0", "raises the counter to 1",
+                  "The vault refused: RolledBack")
+    checks.answer(device, "vault seal newer text", "has the value of counter 0 in it, which is 1 now")
+    checks.answer(device, "attack flip wifi 5", "byte 5 was 00, and is now 01", "The vault refused: BadBlob")
     checks.answer(device, "attack read ordinary", "It has 0x600df00d")
 
 
@@ -462,7 +466,7 @@ class JournalView:
         """Cuts the power at a commit of a command. The old state must be there after the restart."""
         name = f"a cut of {line}"
         before = self.data()
-        self.checks.answer(self.device, f"journal cut {commit}", f"^Commit {commit} from now will be cut")
+        self.checks.answer(self.device, f"journal cut {commit}", f"^The power will fail at commit {commit} from now")
         if asks:
             start = self.device.type(line)
             self.device.wait("Type yes", start)
@@ -499,10 +503,10 @@ def check_journal(checks, device):
     view.cut("vault backend_key")
     checks.answer(device, "journal show", "is missing, so its 2 segments don't count")
     checks("the vault has no backend key then", "NoBackendKey" in (text := lock_vault(device)), text)
-    checks.answer(device, "vault backend_key", "now knows the backend.s key")
+    checks.answer(device, "vault backend_key", "now has the server's public key")
     view.cut("vault lock", asks=True)
     checks.answer(device, "vault info", r"^phase +provisioning$")
-    checks("the lock works then", "locked and in use" in (text := lock_vault(device)), text)
+    checks("the lock works then", "The vault is locked" in (text := lock_vault(device)), text)
 
     checks.answer(device, "journal watch on", "new records")
     for line, stores in (("vault counter inc 0", True), ("vault sign text", True), ("backend send hi", True),
@@ -528,8 +532,8 @@ def check_no_journal(checks, device):
     """A build without the demo calls: nothing shows the journal or cuts the power."""
     for line in ("journal show", "journal watch on", "journal cut"):
         checks.answer(device, line, "built without CARDLANG_TFM_DEMO")
-    checks.answer(device, "vault backend_key", "now knows the backend.s key")
-    checks("the lock", "locked and in use" in (text := lock_vault(device)), text)
+    checks.answer(device, "vault backend_key", "now has the server's public key")
+    checks("the lock", "The vault is locked" in (text := lock_vault(device)), text)
 
 
 # ------------------------------------------------------------------ malformed calls

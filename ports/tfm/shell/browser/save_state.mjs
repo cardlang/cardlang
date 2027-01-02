@@ -44,7 +44,7 @@ async function run(options) {
 }
 
 const first = await run({ monitor: true });
-const start = await first.until(/The Tab key lists the commands\.[^]*vault:~\$ /);
+const start = await first.until(/The Tab key lists the commands[^]*vault:~\$ /);
 const state = await first.device.save();
 
 const second = await run({ state });

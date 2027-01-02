@@ -9,16 +9,16 @@
 
 int main(void)
 {
-	printk("\nA shell in the normal world of a TrustZone-M device, with CardLang's device vault on the secure "
-	       "side.\n"
+	printk("\nThis device has two worlds, which its hardware keeps apart. You're in the normal world, in a shell\n"
+	       "on Zephyr. The secure world runs TF-M, and in it the device vault, an applet written in CardLang.\n\n"
 	       "This is a demo: there is no secure boot, and the debug port is open.\n");
 	if (IS_ENABLED(CONFIG_QEMU_TARGET)) {
-		printk("On QEMU nothing is secret: TF-M has its development keys, and a random generator with a fixed "
-		       "seed.\n");
+		printk("On QEMU nothing is secret, because TF-M uses its development keys and predictable random "
+		       "numbers.\n");
 	}
-	printk("Try: vault info, tfm key, attack read secure. The Tab key lists the commands.\n");
+	printk("Start with vault info. The Tab key lists the commands, and help explains them.\n");
 	if (cl_shell_open_vault() != CL_VAULT_OK) {
-		printk("The vault can't be used: this firmware has none that can run on the stored data.\n");
+		printk("The vault can't be used, because this firmware has none that can run on the stored data.\n");
 	}
 	return 0;
 }

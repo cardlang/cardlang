@@ -4,7 +4,7 @@ A port runs the CardLang VM on a platform. The VM (`vm/`) is a library: it leave
 
 | Folder | What it is |
 |---|---|
-| [`tfm/`](tfm/README.md) | **Trusted Firmware-M,** for microcontrollers with TrustZone-M: the VM in a secure partition that holds several applets. It runs on QEMU and on Nordic's nRF54L15. Each board has its instructions in `tfm/boards/` |
+| [`tfm/`](tfm/README.md) | **Trusted Firmware-M,** for microcontrollers with TrustZone-M: the VM in a secure partition that holds several applets. It runs on QEMU and on Nordic's nRF54L15. Each board has its instructions in `tfm/boards/`. The guide's page [CardLang on TF-M](https://cardlang.github.io/cardlang/vault-shell/) shows it in a browser |
 | [`host/`](host/README.md) | **A PC, for the tests:** a HAL over Mbed TLS, and the library through which the test harness drives the VM |
 | [`journal/`](journal/README.md) | **The storage journal,** not a port but a library for them: atomic updates, transactions and recovery after a power cut, on raw flash, RRAM or MRAM. It needs nothing of the VM's |
 

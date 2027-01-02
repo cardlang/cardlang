@@ -48,15 +48,17 @@ static int send_text(const struct shell *shell, size_t argument_count, char **ar
 	has_message = false;
 	signing = cl_backend_sign(device, (const uint8_t *)text, strlen(text), &last_message);
 	if (signing != PSA_SUCCESS) {
-		shell_error(shell, "The backend couldn't sign: TF-M's status %d.", (int)signing);
+		shell_error(shell, "The server couldn't sign: TF-M's status is %d.", (int)signing);
 		return -EIO;
 	}
 	has_message = true;
-	shell_print(shell, "The backend signed command %u: %s", (unsigned int)last_message.sequence, text);
+	shell_print(shell, "The server signed command %u: %s", (unsigned int)last_message.sequence, text);
 
 	status = cl_backend_deliver(vault, &last_message, digest);
 	if (status == CL_VAULT_OK) {
-		shell_print(shell, "The vault accepted it, so the firmware may act on it.");
+		shell_print(shell,
+			    "The vault accepted it: the server signed it for this device, and its number is new.");
+		shell_print(shell, "The firmware of a real product would now carry it out. This demo only checks it.");
 	}
 	return cl_shell_report(shell, status);
 }
@@ -67,6 +69,6 @@ SHELL_STATIC_SUBCMD_SET_CREATE(BACKEND_COMMANDS,
 					     send_text, 2, 0),
 			       SHELL_SUBCMD_SET_END);
 SHELL_CMD_REGISTER(backend, &BACKEND_COMMANDS,
-		   "Plays the server, which signs commands for the vault. In a product, the server keeps its "
-		   "private key to itself; this demo key is a published one.",
+		   "Plays the server that signs commands for the device. The demo's private key is a published "
+		   "one. In a product, only the server has it.",
 		   NULL);

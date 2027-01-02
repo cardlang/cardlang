@@ -125,3 +125,11 @@
   border-color: var(--md-typeset-a-color); }
 [data-md-color-scheme="slate"] .md-typeset .cl-shell-bar .md-button--primary { color: #102031;
   background-color: var(--md-typeset-a-color); }
+/* The boxes that show what runs where, one inside the other. */
+.md-typeset .cl-worlds { margin: 1em 0; font-size: 0.68rem; line-height: 1.4; text-align: center; }
+.cl-worlds div { margin-top: 0.4rem; padding: 0.4rem; border: 1px solid var(--md-default-fg-color--lighter);
+  border-radius: 0.2rem; }
+.cl-worlds .cl-worlds-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; padding: 0; border: 0; }
+.cl-worlds .cl-worlds-pair > div { margin-top: 0; }
+.cl-worlds .cl-worlds-secure { border: 2px solid var(--md-typeset-a-color); }
+.cl-worlds .cl-worlds-end { font-weight: 700; background: var(--md-code-bg-color); }

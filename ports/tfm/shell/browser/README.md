@@ -1,6 +1,10 @@
 # The shell in a browser
 
-The guide's page [Attack a device vault](../../../../guide/docs/vault-shell.md) runs the shell of the folder above in the reader's browser, on QEMU built for WebAssembly. This folder builds what the page needs. The site's build copies the result next to the page (`guide/hooks.py`), and the workflow `.github/workflows/guide.yml` does all of it on GitHub.
+The guide's page [CardLang on TF-M](../../../../guide/docs/vault-shell.md) lets readers use the shell of the folder above without installing anything. The browser runs QEMU, compiled to WebAssembly, and QEMU runs the shell's firmware. This folder builds what the page needs for that: QEMU, the firmware, a saved state of the device, and the licences.
+
+GitHub does all of it for the published site, in the workflow `.github/workflows/guide.yml`. You only need to do it yourself to try a change to the page or to the shell in it.
+
+## The files
 
 - `build_qemu.sh` builds QEMU 11.2.0 with Emscripten and only the MPS2 boards. It's based on QEMU's own recipe for WebAssembly.
 - `qemu-wait.patch` changes how QEMU waits for input. Without it, nothing that is typed reaches the device.
@@ -8,6 +12,7 @@ The guide's page [Attack a device vault](../../../../guide/docs/vault-shell.md) 
 - `device.js` starts the firmware, in a page or in Node.js, and connects its serial port.
 - `firmware_licences.sh` collects the licences of what the firmware contains.
 - `save_state.mjs` starts the firmware once and saves the device's state at the first prompt. The page goes on from there, so the reader waits about a second instead of 5 to 20.
+- `LICENSE-MIT` is for `device.js` and one script of the page ([below](#licences)).
 
 ## Building it
 
@@ -20,7 +25,7 @@ ports/tfm/shell/browser/firmware_licences.sh <page folder>
 node ports/tfm/shell/browser/save_state.mjs <page folder> <page folder>/vault-shell.hex <page folder>
 ```
 
-A saved state belongs to one build of QEMU and one of the firmware, so save it again when either changes. Then look at the site with:
+A saved state belongs to one build of QEMU and one of the firmware, so save it again when either changes. The site's build copies the page folder next to the page (`guide/hooks.py`), if you name it:
 
 ```bash
 CARDLANG_GUIDE_SHELL=<page folder> uv run mkdocs serve -f guide/mkdocs.yml

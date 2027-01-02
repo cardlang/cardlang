@@ -89,7 +89,7 @@ static int try_key(const struct shell *shell, size_t argument_count, char **argu
 	psa_set_key_algorithm(&attributes, PSA_ALG_ECDSA(PSA_ALG_SHA_256));
 	status = psa_generate_key(&attributes, &key);
 	if (status == PSA_SUCCESS) {
-		shell_print(shell, "TF-M generated a P-256 key that may only sign.");
+		shell_print(shell, "TF-M made a P-256 key pair whose private key may only be used to sign.");
 		status = use_key(shell, key, &exported);
 		/* It was for this one command. If this fails, the key stays until the next start. */
 		(void)psa_destroy_key(key);
@@ -99,15 +99,18 @@ static int try_key(const struct shell *shell, size_t argument_count, char **argu
 		return -EIO;
 	}
 	if (exported != PSA_ERROR_NOT_PERMITTED) {
-		shell_error(shell, "Its export wasn't refused as it should be: status %d.", (int)exported);
+		shell_error(shell, "TF-M should have refused to export it, but its status is %d.", (int)exported);
 		return -EIO;
 	}
-	shell_print(shell, "Its export is refused: not permitted (%d).", (int)exported);
+	shell_print(shell, "TF-M refuses to export it, with status %d (not permitted), so the private key stays there.",
+		    (int)exported);
 	return 0;
 }
 
-SHELL_STATIC_SUBCMD_SET_CREATE(TFM_COMMANDS, SHELL_CMD_ARG(version, NULL, "Versions", show_version, 1, 0),
-			       SHELL_CMD_ARG(random, NULL, "[count]: random bytes", show_random, 1, 1),
-			       SHELL_CMD_ARG(key, NULL, "A key that signs, but can't be exported", try_key, 1, 0),
+SHELL_STATIC_SUBCMD_SET_CREATE(TFM_COMMANDS,
+			       SHELL_CMD_ARG(version, NULL, "The versions of TF-M and of the vault's service",
+					     show_version, 1, 0),
+			       SHELL_CMD_ARG(random, NULL, "[count]: random bytes from TF-M", show_random, 1, 1),
+			       SHELL_CMD_ARG(key, NULL, "Make a key that signs, but can't be exported", try_key, 1, 0),
 			       SHELL_SUBCMD_SET_END);
-SHELL_CMD_REGISTER(tfm, &TFM_COMMANDS, "Trusted Firmware-M, which the vault stands on", NULL);
+SHELL_CMD_REGISTER(tfm, &TFM_COMMANDS, "Trusted Firmware-M (TF-M), used directly, without the vault", NULL);
