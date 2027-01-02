@@ -35,8 +35,14 @@ cl_vault *cl_shell_vault(const struct shell *shell);
 /** Says why a call failed. Returns what a command returns to the shell: 0 if the call succeeded. */
 int cl_shell_report(const struct shell *shell, cl_vault_status status);
 
+/** Says why the vault refuses with this error, for the errors whose name may not be enough. */
+void cl_shell_explain_refusal(const struct shell *shell, uint16_t error_code);
+
 /** The blob of this name, or NULL if there is none, which the function then says. */
 cl_named_blob *cl_shell_find_blob(const struct shell *shell, const char *name);
+
+/** The value that the blob's counter had when the blob was sealed. */
+uint32_t cl_shell_blob_counter_value(const cl_named_blob *blob);
 
 /** A place for a blob of this name, its old one or a new one. NULL if there is none, and the function says why. */
 cl_named_blob *cl_shell_place_for_blob(const struct shell *shell, const char *name);

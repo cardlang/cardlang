@@ -33,10 +33,12 @@
 #define CL_VAULT_COMMAND_LABEL "CardLang device-vault command v1"
 
 /* A sealed blob is this much longer than its data, and longer still if it's sealed to PCRs. */
-#define CL_VAULT_BLOB_OVERHEAD     35U
-#define CL_VAULT_BLOB_PCR_OVERHEAD 67U
+#define CL_VAULT_BLOB_OVERHEAD      35U
+#define CL_VAULT_BLOB_PCR_OVERHEAD  67U
 /* Where a blob says which counter it's tied to. */
-#define CL_VAULT_BLOB_COUNTER      1U
+#define CL_VAULT_BLOB_COUNTER       1U
+/* Where a blob has that counter's value when it was sealed, big-endian. */
+#define CL_VAULT_BLOB_COUNTER_VALUE 2U
 
 /** What a call to the vault came to. */
 typedef enum {

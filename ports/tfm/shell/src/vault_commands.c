@@ -124,12 +124,13 @@ static int set_backend_key(const struct shell *shell, size_t argument_count, cha
 	}
 	exported = cl_backend_get_public_key(point);
 	if (exported != PSA_SUCCESS) {
-		shell_error(shell, "The backend has no key: TF-M's status %d.", (int)exported);
+		shell_error(shell, "The server has no key: TF-M's status is %d.", (int)exported);
 		return -EIO;
 	}
 	status = cl_vault_set_backend_key(vault, point);
 	if (status == CL_VAULT_OK) {
-		shell_print(shell, "The vault now knows the backend's key. Next: vault lock, which puts it in use.");
+		shell_print(shell,
+			    "The vault now has the server's public key, to check its commands with. Next: vault lock.");
 	}
 	return cl_shell_report(shell, status);
 }
@@ -147,7 +148,9 @@ static int lock_vault(const struct shell *shell, size_t argument_count, char **a
 		return -ENODEV;
 	}
 
-	shell_print(shell, "This ends the provisioning for good: no new backend key and no CSR.");
+	shell_print(shell,
+		    "This ends the provisioning for good. The vault can then be used, but the server's key can't");
+	shell_print(shell, "be changed any more.");
 	shell_fprintf(shell, SHELL_NORMAL, "Type yes to lock the vault: ");
 	if (shell_readline(shell, answer, sizeof answer, K_FOREVER) < 0 || strcmp((const char *)answer, yes) != 0) {
 		shell_print(shell, "The vault isn't locked.");
@@ -156,7 +159,7 @@ static int lock_vault(const struct shell *shell, size_t argument_count, char **a
 
 	status = cl_vault_lock(vault);
 	if (status == CL_VAULT_OK) {
-		shell_print(shell, "The vault is locked and in use.");
+		shell_print(shell, "The vault is locked. It now signs, seals data and checks the server's commands.");
 	}
 	return cl_shell_report(shell, status);
 }
@@ -279,8 +282,9 @@ static int seal_text(const struct shell *shell, size_t argument_count, char **ar
 	blob->length = sealed.length;
 
 	cl_shell_print_hex(shell, "", blob->data, blob->length);
-	shell_print(shell, "The shell keeps this blob as %s, in ordinary RAM. Only this vault can open it.",
-		    blob->name);
+	shell_print(shell, "That's the wrapped text, called a blob. Only this vault can open it.");
+	shell_print(shell, "It has the value of counter %u in it, which is %u now. The shell keeps it as %s.",
+		    (unsigned int)counter, (unsigned int)cl_shell_blob_counter_value(blob), blob->name);
 	return 0;
 }
 
@@ -383,7 +387,8 @@ static int run_counter(const struct shell *shell, size_t argument_count, char **
 	if (vault == NULL || !cl_shell_read_number(shell, arguments[FIRST_ARGUMENT], &counter)) {
 		return -EINVAL;
 	}
-	shell_print(shell, "Pull the cable whenever you like. The Enter key stops it.");
+	shell_print(shell,
+		    "The counter goes up until you press Enter. On a board, you can pull the cable at any moment.");
 	while (result == 0 && key == -ETIMEDOUT) {
 		result = print_counter(shell, cl_vault_increment_counter(vault, counter, &value), counter, value);
 		/* Only a wake-up ends a sleep early, and nothing wakes this thread. */
@@ -422,6 +427,7 @@ static int extend_pcr(const struct shell *shell, size_t argument_count, char **a
 	size_t length;
 	uint8_t measurement[CL_VAULT_DIGEST_SIZE];
 	uint8_t value[CL_VAULT_DIGEST_SIZE];
+	cl_vault_status status;
 	cl_vault *vault = cl_shell_vault(shell);
 
 	(void)argument_count;
@@ -433,34 +439,43 @@ static int extend_pcr(const struct shell *shell, size_t argument_count, char **a
 		shell_error(shell, "The shell couldn't hash the text.");
 		return -EIO;
 	}
-	return print_pcr(shell, cl_vault_extend_pcr(vault, pcr, measurement, value), value);
+	status = cl_vault_extend_pcr(vault, pcr, measurement, value);
+	if (status == CL_VAULT_OK) {
+		shell_print(shell,
+			    "PCR %u now has the SHA-256 of its old value and the text's SHA-256:", (unsigned int)pcr);
+	}
+	return print_pcr(shell, status, value);
 }
 
-SHELL_STATIC_SUBCMD_SET_CREATE(COUNTER_COMMANDS,
-			       SHELL_CMD_ARG(read, NULL, "<counter 0-7>", read_counter, ONE_ARGUMENT, 0),
-			       SHELL_CMD_ARG(inc, NULL, "<counter>: add 1", increment_counter, ONE_ARGUMENT, 0),
-			       SHELL_CMD_ARG(raise, NULL, "<counter> <value>: go up to a value", raise_counter,
-					     TWO_ARGUMENTS, 0),
-			       SHELL_CMD_ARG(run, NULL, "<counter>: add 1 until Enter is pressed, or the power is cut",
-					     run_counter, ONE_ARGUMENT, 0),
-			       SHELL_SUBCMD_SET_END);
+SHELL_STATIC_SUBCMD_SET_CREATE(
+	COUNTER_COMMANDS, SHELL_CMD_ARG(read, NULL, "<counter 0-7>: show its value", read_counter, ONE_ARGUMENT, 0),
+	SHELL_CMD_ARG(inc, NULL, "<counter>: add 1", increment_counter, ONE_ARGUMENT, 0),
+	SHELL_CMD_ARG(raise, NULL, "<counter> <value>: go up to a value", raise_counter, TWO_ARGUMENTS, 0),
+	SHELL_CMD_ARG(run, NULL, "<counter>: add 1 until Enter is pressed, or the power is cut", run_counter,
+		      ONE_ARGUMENT, 0),
+	SHELL_SUBCMD_SET_END);
 
-SHELL_STATIC_SUBCMD_SET_CREATE(PCR_COMMANDS, SHELL_CMD_ARG(read, NULL, "<PCR 0-3>", read_pcr, ONE_ARGUMENT, 0),
+SHELL_STATIC_SUBCMD_SET_CREATE(PCR_COMMANDS,
+			       SHELL_CMD_ARG(read, NULL, "<PCR 0-3>: show its value", read_pcr, ONE_ARGUMENT, 0),
 			       SHELL_CMD_ARG(extend, NULL, "<PCR> <text>: record the text's SHA-256", extend_pcr,
 					     TWO_ARGUMENTS, 0),
 			       SHELL_SUBCMD_SET_END);
 
 SHELL_STATIC_SUBCMD_SET_CREATE(
-	VAULT_COMMANDS, SHELL_CMD_ARG(info, NULL, "The vault's state", show_info, NO_ARGUMENTS, 0),
+	VAULT_COMMANDS, SHELL_CMD_ARG(info, NULL, "The vault's phase, and how much it has", show_info, NO_ARGUMENTS, 0),
 	SHELL_CMD_ARG(pubkey, NULL, "The device's public key", show_public_key, NO_ARGUMENTS, 0),
 	SHELL_CMD_ARG(csr, NULL, "<name>: a certificate signing request, before the lock", make_csr, ONE_ARGUMENT, 0),
-	SHELL_CMD_ARG(backend_key, NULL, "Trust the demo backend, before the lock", set_backend_key, NO_ARGUMENTS, 0),
-	SHELL_CMD_ARG(lock, NULL, "End the provisioning, for good", lock_vault, NO_ARGUMENTS, 0),
+	SHELL_CMD_ARG(backend_key, NULL, "Give the vault the server's public key, before the lock", set_backend_key,
+		      NO_ARGUMENTS, 0),
+	SHELL_CMD_ARG(lock, NULL, "End the provisioning for good, and start using the vault", lock_vault, NO_ARGUMENTS,
+		      0),
 	SHELL_CMD_ARG(sign, NULL, "<text>: sign its SHA-256 with the device's key", sign_text, ONE_ARGUMENT, 0),
 	SHELL_CMD_ARG(attest, NULL, "<nonce>: sign a server's nonce of 16 to 64 characters", attest, ONE_ARGUMENT, 0),
-	SHELL_CMD_ARG(seal, NULL, "<name> <text> [counter] [PCRs, such as 0,2]: encrypt for this vault alone",
+	SHELL_CMD_ARG(seal, NULL,
+		      "<name> <text> [counter] [PCRs, such as 0,2]: wrap a text so that only this vault can open it",
 		      seal_text, TWO_ARGUMENTS, 2),
-	SHELL_CMD_ARG(unseal, NULL, "<name, or a blob in hex>", unseal_blob, ONE_ARGUMENT, 0),
+	SHELL_CMD_ARG(unseal, NULL, "<name, or a blob in hex>: unwrap a sealed text", unseal_blob, ONE_ARGUMENT, 0),
 	SHELL_CMD_ARG(counter, &COUNTER_COMMANDS, "Counters that only go up", NULL, NO_ARGUMENTS, 0),
-	SHELL_CMD_ARG(pcr, &PCR_COMMANDS, "The record of what booted", NULL, NO_ARGUMENTS, 0), SHELL_SUBCMD_SET_END);
-SHELL_CMD_REGISTER(vault, &VAULT_COMMANDS, "The device vault, on the secure side", NULL);
+	SHELL_CMD_ARG(pcr, &PCR_COMMANDS, "Registers that record what booted", NULL, NO_ARGUMENTS, 0),
+	SHELL_SUBCMD_SET_END);
+SHELL_CMD_REGISTER(vault, &VAULT_COMMANDS, "The device vault, an applet in the secure world", NULL);
