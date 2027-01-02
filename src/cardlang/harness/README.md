@@ -1,6 +1,14 @@
 # The execution harness
 
-One scenario runner for every CardLang execution backend (`vm/decisions.md` V-10). There are five backends, which run the same tests: `interp`, the reference interpreter; `pyvm`, the compiler and the Python VM; `cvm`, the C VM as built by CMake, in `ports/host/build` or the tree `CARDLANG_CVM_BUILD` names (`cvm_backend.py`, through cffi); `cvmj`, the same C VM with its partitions and keys in the storage journal on a simulated flash (`ports/host/README.md`). On `cvmj`, every session starts with a recovery from the flash, as after a restart, and an interrupted commit is a power cut in the flash simulator. The fifth, `tfm`, is the C VM in a secure partition of TF-M, on QEMU (`ports/tfm/README.md`): each card starts its own QEMU and loads the program's image into the partition's RAM. It needs `qemu-system-arm`, or the one `CARDLANG_QEMU` names, and the firmware's build, in `ports/tfm/upstream/build` or the folder `CARDLANG_TFM_BUILD` names.
+One scenario runner for every CardLang execution backend (`vm/decisions.md` V-10). There are five backends, which run the same tests:
+
+| Backend | What it runs |
+|---|---|
+| `interp` | The reference interpreter |
+| `pyvm` | The compiler and the Python VM |
+| `cvm` | The C VM, through cffi (`cvm_backend.py`). It's the CMake build in `ports/host/build`, or in the folder that `CARDLANG_CVM_BUILD` names |
+| `cvmj` | The same C VM, with its partitions and keys in the storage journal on a simulated flash (`ports/host/README.md`). Every session starts with a recovery from the flash, as after a restart, and an interrupted commit is a power cut in the flash simulator |
+| `tfm` | The C VM in a secure partition of TF-M, on QEMU (`ports/tfm/README.md`). Each card starts its own QEMU and loads the program's image into the partition's RAM. It needs `qemu-system-arm`, or the program that `CARDLANG_QEMU` names, and the firmware, in `ports/tfm/upstream/build` or the folder that `CARDLANG_TFM_BUILD` names |
 
 - `scenario.py`: the scenario runner, the binding encoders (`status_word`, `raw_envelope`), and the command line.
 - `backends.py`: the backend table and `build(name, files, binding=None)`.

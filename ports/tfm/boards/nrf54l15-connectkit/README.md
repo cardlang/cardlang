@@ -1,6 +1,8 @@
 # CardLang on Makerdiary's nRF54L15 Connect Kit
 
-The CARDLANG partition of [`ports/tfm/`](../../README.md) on Nordic's nRF54L15, a Cortex-M33 with 256 KB of RAM and 1.5 MB of RRAM. There are two builds, with the same partition, HAL and applets:
+How to build the [TF-M port](../../README.md) for Nordic's nRF54L15, write it to this board and run the checks on it. The nRF54L15 is a microcontroller with TrustZone-M, a Cortex-M33 processor, 256 KB of RAM and 1.5 MB of RRAM. If you'd like something to try by hand, build the shell on the device vault, which has [its own instructions](../../shell/README.md#on-the-nrf54l15).
+
+You can build the port in two ways, with the same CARDLANG partition, HAL and applets:
 
 | | Upstream TF-M | The nRF Connect SDK (NCS) |
 |---|---|---|
@@ -48,8 +50,6 @@ export CARDLANG_TFM_IMAGES=$(python3 tests/tfm_applets.py images <images folder>
 CARDLANG_TFM_TEST=ON ports/tfm/ncs/build.sh <build folder>
 ```
 
-With `CARDLANG_TFM_SHELL=ON`, the same script builds the shell on the device vault instead, to try by hand ([its README](../../shell/README.md#on-the-nrf54l15)).
-
 The firmware is `<build folder>/zephyr/tfm_merged.hex`, both sides in one file. At its first start, NCS writes random filler to two reserved slots of the chip's key store (KMU).
 
 ## Writing it to the kit, and running the checks
@@ -64,7 +64,7 @@ uv run python ports/tfm/boards/nrf54l15-connectkit/new_device.py <build folder>
 
 It erases first because pyOCD can't write to the chip while TF-M is on it. It also leaves the chip stopped, and the checks start it.
 
-The checks are those of QEMU, told where the board is. For a test build, with the console on `COM7` and the shell on `COM8`:
+The checks are the same as on QEMU. Environment variables tell them where the board is. For a test build, with the console on `COM7` and the shell on `COM8`:
 
 ```bash
 python=$PWD/.venv/bin/python                                  # on Windows: C:/<path>/.venv/Scripts/python.exe

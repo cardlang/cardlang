@@ -1,13 +1,17 @@
 # Device vault
 
-A service for the firmware of a microcontroller with TrustZone-M, written in CardLang against the Base Profile and its raw binding. The FIDO2 and PIV examples are smart-card applets, answering a reader. On a microcontroller, the caller is the device's own firmware, running in the normal world, and what it needs is somewhere to keep what it mustn't be able to leak or rewind: a key it can use but never read, secrets bound to this one device, counters that only go up, a record of what booted, and a way to tell a genuine command from the backend from a forged one.
+The device vault keeps the secrets of a connected device, such as a sensor or an irrigation controller, and does the work that needs them. It's written in CardLang against the Base Profile and its raw binding.
 
-The vault keeps all of that on the secure side. A compromised application in the normal world can ask the vault to sign, but can't take the key away. It can't open another device's sealed data, roll a counter back, open data sealed to a boot it didn't measure, or replay a command it once saw.
+It's meant for a microcontroller with TrustZone-M, which divides the chip into a normal world and a secure world. The device's firmware runs in the normal world, and calls the vault, which runs in the secure world. The firmware can use the device's private key through the vault, but never read it. It can have secrets wrapped with a key that only this device has. The vault also has counters that only go up and a record of what booted, and it checks that a command really comes from the *backend*, the server that manages the device.
+
+Malware in the firmware can ask the vault to sign, as the firmware could, but it can't take the key away. Nor can it open another device's sealed data, set a counter back, open data that was sealed to a different boot, or replay a command it has seen.
+
+The guide's page [CardLang on TF-M](https://cardlang.github.io/cardlang/vault-shell/) lets you try all this in your browser, on an emulated microcontroller.
 
 ## What it does
 
 - **Identity.** At installation the vault generates a P-256 key, the device key. Its private half never leaves the vault. The firmware can get the public key and a PKCS#10 certificate signing request for it, ask for signatures over 32-byte digests (the signature a TLS client makes during its handshake), and attest to a server's nonce. An attestation signs a fixed label, the nonce and the signature count, so it can never pass for a TLS signature. Every signature is counted.
-- **Sealed storage.** Up to 1024 bytes of data go in, and a blob only this vault can open comes out. The firmware keeps the blob wherever it likes. Each blob is tied to one of the counters: raising that counter retires every blob sealed before, which is how old secrets are retired after an update. A blob can also be sealed to the values of some of the PCRs, and then opens only while they have those values, after the same boot.
+- **Sealed storage.** Up to 1024 bytes of data go in, and a blob only this vault can open comes out. The firmware keeps the blob wherever it likes. Each blob is tied to one of the counters. When the firmware raises that counter, for example after an update, the vault no longer opens the blobs sealed before. A blob can also be sealed to the values of some of the PCRs, and then opens only while they have those values, after the same boot.
 - **Monotonic counters.** Eight `u32` counters that only go up, for firmware version floors, configuration generations or metering. A power cut leaves a counter at its old value or its new one.
 - **Measured boot.** Four platform configuration registers (PCRs), each a SHA-256 value. Each boot stage measures the next one and extends a PCR with the measurement: the PCR's new value is the SHA-256 of its old value and the measurement, so it records every measurement, in order, and can't be set to a value of the caller's choosing.
 - **Attested reads.** A counter or a PCR can be read with a nonce, and the vault then signs the value with the device key, so a server can check a device's firmware version floor or what it booted.

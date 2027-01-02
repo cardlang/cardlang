@@ -177,6 +177,8 @@ Steps 1 to 5 and 8 don't need the kit. The first version worth showing is after 
 
 **We attack it ourselves before anyone else does,** as part of step 5: every call of the service with bad lengths, bad pointers and calls out of order, typed from the shell or sent by a small fuzzer in the normal world.
 
+**After step 9: a prose pass on the texts.** The page became *CardLang on TF-M*. It first explains the microcontroller, the two worlds, TF-M and the vault, with a drawing, and follows one device, an irrigation controller, through the tour. The page about the passkey became *CardLang in a desktop simulator*. It starts with a scenario and a breakpoint, and connects the browser after that. Both keep their addresses. In the shell, each refusal now says what its error means, and each attack says what the attacker does. The READMEs of the port, the shell, the board and the vault start by saying what they are about.
+
 ## 5. What it doesn't claim
 
 - **There is no secure boot**, and the debug port is open. The demo is about attacks from the normal world, not about someone who can rewrite the chip.
